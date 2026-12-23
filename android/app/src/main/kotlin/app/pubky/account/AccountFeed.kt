@@ -10,6 +10,7 @@ import app.pubky.nexus.NexusRepository
 import app.pubky.pictures.PictureStore
 import app.pubky.pictures.Pictures
 import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.SessionLogin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,8 @@ class AccountFeed(
     private val stored: PictureStore? = pictures,
     /** What writes for it ([AccountGraph.composers]), which only the debug build passes; null shows no way to write. */
     private val composers: Composers.Factory? = null,
+    /** The one [AccountGraph] empties at a sign-out. */
+    private val recentSearches: RecentSearchStore? = null,
 ) : AccountData {
     /**
      * [feed] is null while no account may be shown. [isContinued] as long as every login so far was one this process found saved: its
@@ -61,7 +64,7 @@ class AccountFeed(
         if (signedIn == null || login != null) return
         if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
         login = signedIn
-        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn, composers)
+        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn, composers, recentSearches)
         _state.value = _state.value.copy(feed = feed)
     }
 

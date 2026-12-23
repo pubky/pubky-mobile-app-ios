@@ -11,11 +11,17 @@ import java.util.Locale
  * the parser's.
  */
 sealed interface PostLink {
-    data class Profile(val pubky: String) : PostLink
+    data class Profile(val pubky: String) : PostLink {
+        override fun toString(): String = "Profile(<redacted>)"
+    }
 
-    data class Tag(val label: String) : PostLink
+    data class Tag(val label: String) : PostLink {
+        override fun toString(): String = "Tag(<redacted>)"
+    }
 
-    data class Post(val author: String, val id: String) : PostLink
+    data class Post(val author: String, val id: String) : PostLink {
+        override fun toString(): String = "Post(<redacted>)"
+    }
 
     data class External(val url: WebUrl) : PostLink
 }

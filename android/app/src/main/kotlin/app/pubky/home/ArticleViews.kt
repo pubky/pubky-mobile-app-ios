@@ -61,11 +61,13 @@ import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.social.LocalTagging
 import app.pubky.social.TagTarget
+import app.pubky.ui.PicturePhase
 import app.pubky.ui.TestTags
 import app.pubky.ui.rememberPicture
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import java.io.File
 
 /**
  * An article in a list, in a repost and above a reply (iOS `ArticleCardView`, web `PostArticle`): the newspaper icon and the
@@ -96,7 +98,10 @@ internal fun ArticleCard(
         if (excerpt != null) {
             PostText(excerpt, mentionNames, links, maxLines = EXCERPT_LINES, modifier = Modifier.testTag(TestTags.ARTICLE_EXCERPT))
         }
-        if (cover != null) ArticlePicture(cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).spokenText(spokenCover))
+        if (cover != null) {
+            val file = localFile(remember(article, details) { PostCovers.coverAddress(article, details) })
+            ArticlePicture(cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).spokenText(spokenCover), file)
+        }
     }
 }
 
@@ -159,7 +164,9 @@ internal fun ArticleTop(post: TimelinePost, article: OpenArticle, now: Long, ope
             color = PubkyColors.Foreground,
             modifier = Modifier.testTag(TestTags.ARTICLE_TITLE).semantics(mergeDescendants = true) { heading() },
         )
-        if (article.cover != null) ArticlePicture(article.cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover))
+        if (article.cover != null) {
+            ArticlePicture(article.cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover), localFile(article.coverAddress))
+        }
     }
 }
 
@@ -172,6 +179,10 @@ internal fun ArticlePartRow(part: ArticlePart, isFirst: Boolean, mentionNames: M
             .cardPart()
             .padding(start = Spacing.s6, top = if (isFirst) PART_GAP else 0.dp, end = Spacing.s6),
     ) { Block(part, mentionNames, links, Modifier.testTag(TestTags.articleBlock(part.index))) }
+
+/** The same block in the composer's preview, which is no card and whose links do nothing. */
+@Composable
+internal fun PreviewedPart(part: ArticlePart, mentionNames: MentionNames) = Block(part, mentionNames, INERT_LINKS, Modifier.testTag(TestTags.articleBlock(part.index)))
 
 /**
  * What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item that offers the
@@ -262,7 +273,7 @@ private fun BlockText(
     isHeading: Boolean = false,
     around: @Composable (text: @Composable () -> Unit) -> Unit = { it() },
 ) {
-    val actions = rememberLinkActions(listOf(text), links, mentionNames, reachesAll = true)
+    val actions = if (links === INERT_LINKS) emptyList() else rememberLinkActions(listOf(text), links, mentionNames, reachesAll = true)
     Box(
         modifier.semantics(mergeDescendants = true) {
             if (isHeading) heading()
@@ -271,10 +282,14 @@ private fun BlockText(
     ) { around { PostText(text, mentionNames, links, maxLines = Int.MAX_VALUE, style = style, color = color) } }
 }
 
-/** A picture cropped to [shape]; its place stays while it loads and when it fails. */
+/** A picture cropped to [shape], from [file] if the device has it; its place stays while it loads and when it fails. */
 @Composable
-private fun ArticlePicture(url: String, shape: Float, modifier: Modifier) =
-    Picture(rememberPicture(url, PICTURE_POINTS), ContentScale.Crop, modifier.fillMaxWidth().aspectRatio(shape).clip(CardShape).background(PubkyColors.Secondary))
+internal fun ArticlePicture(url: String, shape: Float, modifier: Modifier, file: File? = null) =
+    ArticlePicture(rememberPicture(url, PICTURE_POINTS, file), shape, modifier)
+
+@Composable
+internal fun ArticlePicture(phase: PicturePhase, shape: Float, modifier: Modifier) =
+    Picture(phase, ContentScale.Crop, modifier.fillMaxWidth().aspectRatio(shape).clip(CardShape).background(PubkyColors.Secondary))
 
 private fun Modifier.quoteBar(): Modifier = drawBehind {
     val width = 2.dp.toPx()
@@ -282,7 +297,7 @@ private fun Modifier.quoteBar(): Modifier = drawBehind {
 }.padding(start = 2.dp + Spacing.s3)
 
 /** An accessibility item of its own, not a part of the card's. */
-private fun Modifier.picture(name: String): Modifier = semantics(mergeDescendants = true) {
+internal fun Modifier.picture(name: String): Modifier = semantics(mergeDescendants = true) {
     contentDescription = name
     role = Role.Image
 }
@@ -295,7 +310,7 @@ internal val BodyStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWei
 private val CodeStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp)
 
 /** Tailwind's `3xl` to `lg`, as iOS's `headingFont`. */
-private fun headingStyle(level: Int): TextStyle = when (level) {
+internal fun headingStyle(level: Int): TextStyle = when (level) {
     1 -> CardTitleStyle.copy(fontSize = 30.sp, lineHeight = 36.sp)
     2 -> CardTitleStyle.copy(fontSize = 24.sp, lineHeight = 32.sp)
     3 -> CardTitleStyle
@@ -305,7 +320,7 @@ private fun headingStyle(level: Int): TextStyle = when (level) {
 /** What stands between the title or the cover and the body, and between that and [ArticleEnd], beyond the list's own space. */
 private val PART_GAP = Spacing.s4 - Spacing.s3
 
-private const val COVER_SHAPE = 16f / 9f
+internal const val COVER_SHAPE = 16f / 9f
 private const val EXCERPT_LINES = 3
 private const val EXCERPT_LENGTH = 1_000
 

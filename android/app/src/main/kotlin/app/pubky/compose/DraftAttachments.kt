@@ -55,7 +55,8 @@ data class RefusedPicks(val reason: AttachmentRefusal, val count: Int)
 class DraftAttachments internal constructor(
     /** Null attaches nothing. */
     private val tools: AttachmentTools?,
-    private val limit: Int,
+    /** How many it holds: another number once the post is an article. */
+    private val limit: () -> Int,
     private val scope: CoroutineScope,
     private val changed: () -> Unit,
 ) {
@@ -73,7 +74,7 @@ class DraftAttachments internal constructor(
     val isLoading: Boolean get() = items.any { it.isLoading }
 
     /** How many more fit. */
-    val room: Int get() = if (tools == null) 0 else maxOf(0, limit - items.size)
+    val room: Int get() = if (tools == null) 0 else maxOf(0, limit() - items.size)
 
     /**
      * Takes in what was picked, as much as fits, each a loading item until its file is checked. The rest is refused without being looked at.
@@ -119,6 +120,15 @@ class DraftAttachments internal constructor(
         if (removed.attachment == null) return
         delete(removed.attachment)
         changed()
+    }
+
+    /** The post becomes an article, whose one picture is picked anew: all of them go, also those that still load, and it is said. */
+    internal fun dropForArticle() {
+        if (items.isEmpty()) return
+        stopLoading()
+        deleteAll()
+        clearRefused()
+        refuse(AttachmentRefusal.ARTICLE)
     }
 
     /** The picture of the item [id] has been sanitized; its original is deleted already. */

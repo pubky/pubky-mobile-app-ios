@@ -3,9 +3,11 @@ package app.pubky.debug
 import app.pubky.moderation.ModerationRules
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.HotTimeframe
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusFileDetails
+import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusHttpRequest
 import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusPost
@@ -24,6 +26,8 @@ import app.pubky.nexus.StreamSource
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -38,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/search/users/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -85,6 +89,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * With [withLongArticles] (the debug app) three articles as long as an article may be follow post 3: one of [LONG_ARTICLE_LENGTH] characters of
  * text, one of [LONG_ARTICLE_ITEMS] short list items, and one that shows its [LONG_ARTICLE_FILES] pictures [LONG_ARTICLE_PICTURES] times.
  *
+ * Hot: [SyntheticHot] has the tags and people of every reach and timeframe, and the posts are the feed's most popular ones. What is hot of all
+ * time takes [SLOW] times as long as anything else, so that another choice can overtake it.
+ *
+ * Search finds the feed's posts by their text, people by the start of their name and labels by theirs; tags are carried as the posts say, and the
+ * hot topics of [SyntheticHot] by all. A search for [SLOW_SEARCH] takes [SLOW] times as long.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
  * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
@@ -125,7 +135,13 @@ class SyntheticNexus(
          * the viewer's profile does.
          */
         failFilters: Int = 0,
+        /** The next this-many requests for hot tags or active people fail. */
+        failHot: Int = 0,
+        /** The next this-many requests of a search fail; a search for a text makes three. */
+        failSearch: Int = 0,
     ) {
+        val searchesToFail = AtomicInteger(failSearch)
+        val hotToFail = AtomicInteger(failHot)
         val filtersToFail = AtomicInteger(failFilters)
         val firstPagesToFail = AtomicInteger(failFirstPages)
         val olderPageRequests = AtomicInteger(0)
@@ -183,7 +199,7 @@ class SyntheticNexus(
         val posts = if (query.source == StreamSource.AUTHOR) {
             sorted(authored(query.authorId.orEmpty(), query.source.wire, query.kind), query.sorting.wire)
         } else {
-            listed(query.source.wire, query.kind, query.sorting.wire)
+            tagged(listed(query.source.wire, query.kind, query.sorting.wire), query.tags)
         }
         posts.map { it.details.compositeId }
     }
@@ -226,7 +242,10 @@ class SyntheticNexus(
                     else -> stream(it)
                 }
             }
-            "v1/stream/users" -> userStream(query(url))
+            "v1/stream/users" -> query(url).let { if (it["source"] == "influencers") activePeople(it) else userStream(it) }
+            "v1/tags/hot" -> hotTags(query(url))
+            "v1/search/users/by_tags" -> peopleTagged(query(url))
+            "v1/search/posts/by_content" -> postsWith(query(url))
             "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
             // Like Nexus, it knows nothing of v1 files.
@@ -236,6 +255,7 @@ class SyntheticNexus(
                 path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
                 path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
                 path.startsWith(NAME_SEARCH_PATH) -> search(path.removePrefix(NAME_SEARCH_PATH), query(url)) { it.name.orEmpty() }
+                path.startsWith(TAG_SEARCH_PATH) -> labels(URLDecoder.decode(path.removePrefix(TAG_SEARCH_PATH), "UTF-8"), query(url))
                 path.startsWith(ID_SEARCH_PATH) -> search(path.removePrefix(ID_SEARCH_PATH), query(url)) { it.id }
                 else -> NOT_FOUND
             }
@@ -300,6 +320,7 @@ class SyntheticNexus(
 
     /** The ids of the people whose [key] starts with what was typed, in any case, in the order of [key]. */
     private fun search(typed: String, query: Map<String, String>, key: (Author) -> String): NexusHttpResponse {
+        if (script.searchesToFail.failsNext()) throw IOException("synthetic search failure")
         val prefix = URLDecoder.decode(typed, "UTF-8")
         val found = people.values.filter { key(it).startsWith(prefix, ignoreCase = true) }.sortedBy { key(it).lowercase(Locale.ROOT) }
         return ok(ListSerializer(String.serializer()), found.take(query["limit"]?.toIntOrNull() ?: PAGE).map { it.id })
@@ -310,6 +331,68 @@ class SyntheticNexus(
         if (skip > 0) failListPage()
         val listed = people[query["user_id"]]?.let { related(it, query["source"].orEmpty()) }.orEmpty()
         return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+    }
+
+    private suspend fun labels(prefix: String, query: Map<String, String>): NexusHttpResponse {
+        startSearch(prefix)
+        val known = SyntheticHot.LABELS + MANY_TAGS.map { it.label } + postsById.values.flatMap { post -> post.tags.map { it.label } }
+        val found = known.distinct().filter { it.startsWith(prefix) }.sorted()
+        return ok(ListSerializer(String.serializer()), found.take(query["limit"]?.toIntOrNull() ?: PAGE))
+    }
+
+    /** The people with all of the tags; those who apply the hot ones also carry them. */
+    private suspend fun peopleTagged(query: Map<String, String>): NexusHttpResponse {
+        startSearch()
+        val labels = query["tags"].orEmpty().split(',')
+        val found = people.values.filter { person -> labels.all { label -> tagsOf(person).any { it.label == label } || (label in SyntheticHot.LABELS && person in SyntheticHot.TAGGERS) } }
+        return hits("user_id", found.map { it.id }, query)
+    }
+
+    private suspend fun postsWith(query: Map<String, String>): NexusHttpResponse {
+        val text = query["q"].orEmpty()
+        startSearch(text)
+        return hits("post_key", foundIds(text), query)
+    }
+
+    /** The composite ids of the feed's posts whose text has [text], newest first. */
+    fun foundIds(text: String): List<String> =
+        currentFeed().filter { it.details.deleted != true && text.lowercase(Locale.ROOT) in it.details.content.lowercase(Locale.ROOT) }.map { it.details.compositeId }
+
+    /** Answers after its time, which for [SLOW_SEARCH] is [SLOW] times as long, or fails. */
+    private suspend fun startSearch(text: String? = null) {
+        if (text.equals(SLOW_SEARCH, ignoreCase = true)) delay(latencyMillis * (SLOW - 1))
+        if (script.searchesToFail.failsNext()) throw IOException("synthetic search failure")
+    }
+
+    private fun hits(name: String, ids: List<String>, query: Map<String, String>): NexusHttpResponse {
+        val hits = buildJsonArray {
+            ids.take(query["limit"]?.toIntOrNull() ?: PAGE).forEachIndexed { index, id ->
+                addJsonObject {
+                    put(name, id)
+                    put("score", 1.0 / (index + 1))
+                }
+            }
+        }
+        return NexusHttpResponse(200, hits.toString().encodeToByteArray())
+    }
+
+    private suspend fun hotTags(query: Map<String, String>): NexusHttpResponse {
+        // Search asks without one: the tags of all time, at once and out of the script's reach.
+        val timeframe = if ("timeframe" in query) hot(query) else HotTimeframe.ALL_TIME
+        return ok(ListSerializer(NexusHotTag.serializer()), SyntheticHot.tags(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE))
+    }
+
+    private suspend fun activePeople(query: Map<String, String>): NexusHttpResponse {
+        val timeframe = hot(query)
+        return ok(ListSerializer(NexusUser.serializer()), SyntheticHot.people(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+    }
+
+    /** The timeframe [query] is about, once its time is up; or its failure. */
+    private suspend fun hot(query: Map<String, String>): HotTimeframe {
+        val timeframe = SyntheticHot.timeframe(query["timeframe"])
+        if (timeframe == HotTimeframe.ALL_TIME) delay(latencyMillis * (SLOW - 1))
+        if (script.hotToFail.failsNext()) throw IOException("synthetic hot failure")
+        return timeframe
     }
 
     private fun failListPage() {
@@ -337,6 +420,10 @@ class SyntheticNexus(
         val authors = if (source == "following" || source == "friends") related(VIEWER, source).map { it.id } else null
         return sorted(all.filter { it.isOf(kind) && (authors == null || it.details.author in authors) }, sorting)
     }
+
+    /** Those of [posts] with all of [labels]. A hot topic is on every one, so that there is a list long enough to page. */
+    private fun tagged(posts: List<NexusPost>, labels: List<String>): List<NexusPost> =
+        posts.filter { post -> labels.all { label -> label.startsWith(SyntheticHot.TOPIC) || post.tags.any { it.label == label } } }
 
     /** Without a [kind], everything but collections. */
     private fun NexusPost.isOf(kind: String?): Boolean = if (kind == null) details.kind != COLLECTION else details.kind == kind || (kind == ARTICLE && details.kind == "long")
@@ -373,10 +460,10 @@ class SyntheticNexus(
             throw IOException("synthetic first-page failure")
         } else if ((query["source"] != "wot" || query["sorting"] != "timeline" || "kind" in query) && script.filtersToFail.failsNext()) {
             throw IOException("synthetic filter failure")
-        } else {
+        } else if ("tags" !in query) {
             arrive()
         }
-        val shown = listed(query["source"].orEmpty(), query["kind"], query["sorting"])
+        val shown = tagged(listed(query["source"].orEmpty(), query["kind"], query["sorting"]), query["tags"]?.split(',').orEmpty())
         return ok(ListSerializer(NexusPost.serializer()), shown.drop(startOf(query, shown)).take(limit))
     }
 
@@ -451,8 +538,8 @@ class SyntheticNexus(
     private fun query(url: URI): Map<String, String> =
         url.rawQuery.orEmpty().split('&').filter { '=' in it }.associate {
             val (name, value) = it.split('=', limit = 2)
-            // Numbers and ids only: nothing here needs decoding.
-            name to value
+            // The app sends a plus sign as it is; a form's decoder would take it for a space.
+            name to URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
         }
 
     private fun ids(request: NexusHttpRequest, field: String): List<String> {
@@ -879,6 +966,10 @@ class SyntheticNexus(
         const val LONG_THREAD_POST = 5
         const val STEP_MILLIS = 7 * 60 * 1000L
         const val DEFAULT_LATENCY_MILLIS = 600L
+        const val SLOW = 5
+
+        /** The text whose search is slow. */
+        const val SLOW_SEARCH = "fixture"
         private const val DELETED_ORIGINAL = 900
         private const val MISSING_ORIGINAL = 901
         private const val ARRIVED_FROM = 1000
@@ -887,6 +978,7 @@ class SyntheticNexus(
         private const val POST_PATH = "v1/post/"
         private const val USER_PATH = "v1/user/"
         private const val NAME_SEARCH_PATH = "v1/search/users/by_name/"
+        private const val TAG_SEARCH_PATH = "v1/search/tags/by_prefix/"
         private const val ID_SEARCH_PATH = "v1/search/users/by_id/"
         private const val NOTE = "note"
         private const val COLLECTION = "collection"

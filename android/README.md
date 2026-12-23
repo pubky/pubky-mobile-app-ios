@@ -12,7 +12,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
+  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only; the others,
+  and these three elsewhere, show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
@@ -26,6 +27,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
   link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
+- Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
+- Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
@@ -75,7 +78,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
-  one in. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
+  one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
@@ -91,7 +94,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
-| `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post, and the service that writes it. No screen yet, and nothing constructs the service. |
+| `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post or an article, the service that writes it, and the composer. Only the debug build constructs the service. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
@@ -816,8 +819,8 @@ differently.
 - Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
 - What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser, in a task of
   its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen, and a mention or a link to a profile
-  opens that profile; a tag has no screen yet, so its text looks like the text around it, takes no taps of its own (a tap
-  there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
+  opens that profile; a hashtag opens [Search](#search) with it. A link nothing can open looks like the text around it, takes no taps of
+  its own (a tap there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
 - A link takes the taps on its own words only. By default Compose widens it to 48 dp, over the words of the lines above and
   below; `PostText` turns that off, as Compose's own flag for it, off in foundation 1.13.1, would.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
@@ -937,8 +940,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute yet: it writes. Tags have no search
-  button. The avatar does not enlarge yet.
+- No Mute yet: it writes. The avatar does not enlarge yet.
 - The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
@@ -954,6 +956,81 @@ Where it departs from iOS:
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
 and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
+
+### Hot
+
+`app.pubky.hot` is the iPhone app's `HotView` with `HotModel` (`HotViewModel`) and `HotFilterDrawerView`: three tabs under one
+filter. Only the debug and benchmark builds can reach it, and it only reads.
+
+- Tags: the first three hot tags as cards, with their place, up to three of the people who applied them and how many posts carry
+  them, then the rest, up to 40 in all, as chips with their counts. Users: ten people, on the cards of a profile's lists. Posts: the most
+  popular ones, in Home's list, so they page, and hide what Home's hides ([Moderation and mutes](#moderation-and-mutes)).
+- The drawer is Home's, with Reach (All, My network, Following, Friends) and Timeframe (Today, This week, This month, All time);
+  Hot starts from All and This month. The posts follow the reach only, as on iOS.
+- Everything loads together when Hot is first shown, each list cache first (tags and people stay fresh for five minutes) and with its own
+  loading, empty and error state. Retry, and a pull on Tags or Users, load all three again; a refresh that fails under a list says nothing.
+  Who the people on the cards are is asked for after the tags; until it is known, or when that fails, a card shows the first letter of their pubky.
+- Only the newest answer is shown. `HotViewModel.load` ends the load before it for the same list, so an older filter's or an older
+  refresh's answer or failure, however late, changes nothing. Posts have Home's rule for it.
+- A login's end drops everything still out: `NexusReader` neither shows nor stores it, and it is not told as a failure.
+- Navigation: a post or a person opens on Hot's own back stack, by [Home's rules](#post-detail) (`OPENERS`). Coming back, another destination and
+  rotation keep the tab, the filter, an open drawer and each tab's place, and ask for nothing. After process death they come back too, over the
+  lists read again; as on Home, later pages are not cached, so a place past the first page of posts comes back as the top. A normal launch
+  starts from the default.
+- Accessibility: a card says its place, its tag and its count; each person on it is a button of their own ("Open profile of …");
+  tabs say whether they are selected. Everything that can be touched is at least 48 dp. From 1.5 times the font size a tab's name goes under its icon.
+
+Where it departs from iOS:
+
+- A tag opens [Search](#search) with it, as on web; iOS opens the tag's own feed.
+- The people on a card stand beside each other, each in a 48 dp target, not overlapped, and go under the name where they do not
+  fit beside it. The whole card of a user opens them, as in a profile's lists.
+- Each tab keeps its place when another is chosen; iOS starts it from the top.
+- iOS lets the request of a filter that was left finish, stores its answer and does not show it. Here it is ended, so nothing of it is stored.
+- The logo, the discovery button and the drawer's width are as on [Home](#filters).
+- The web leaves muted people out of the active users and the cards. iOS does not, and neither does this.
+
+Covered by `HotViewModelTest` and `SyntheticNexusTest` (JVM) and by `HotJourneyTest` (emulator).
+
+### Search
+
+`app.pubky.search` is the iPhone app's `SearchView` with `SearchModel` (`SearchViewModel`). Only the debug and benchmark builds can reach it, and of the
+network it only reads.
+
+- With nothing typed it offers the last eight searches, with Clear, and three hot tags. A text is searched for 300 ms after the last letter, or at
+  once with the keyboard's search key: up to ten tags that start with it, ten people whose name does, and ten posts that contain it. What
+  one of the three could not answer is left out; only when all three fail does it say so, with Try again.
+- A `#word` and the search key, or a tag that is tapped, becomes a chip in the field. With chips Search shows the people, the collections and the posts that
+  carry all of them; the posts page as Home's do, and typing suggests more tags. The "x" at the end of the field clears the text and the chips.
+- Only the newest search is shown. `SearchViewModel` ends the search before it with every change of the text (`stop`) or the chips (`endTags`), so an
+  older answer or failure, however late, changes nothing. A space at the end of the text is no change.
+- A login's end drops everything still out, as in Hot.
+- Recent searches (`RecentSearchStore`): remembered with the search key, when a person that was found is opened, and when a tag is
+  chosen, the same text in another case once. As on iOS they stay on the device, for each account by itself: a login that ended by itself and
+  another account signing in leave them, and an explicit sign-out removes everybody's. One file per account in `noBackupFilesDir/recent-searches`, so not in a backup;
+  the synthetic feed has its own in `recent-searches-synthetic`.
+- Muted people and their posts are found, and flagged posts are blurred, as on iOS. A post the viewer has deleted is left out; one Nexus does not
+  know yet is not added.
+- A tag opens Search from post text, from Hot, from a person's card and from the button beside a tag on a profile (`LocalOpenTag`). It opens on top of the
+  screen it was tapped on, on that destination's back stack (`TagRoute`), so Back returns there; the bottom bar's own Search stays as it was.
+- What is found opens on the same back stack, by [Home's rules](#post-detail). A collection opens as one in Home does: its post, titled "Post", with
+  its card and its replies; the collection's own screen comes later.
+- Coming back, another destination and rotation keep the text, the chips and the place, and ask for nothing. After process death they come
+  back too, over results that are asked for again; as on Home, later pages are not cached, so a place past the first page of posts comes back as the top.
+- Accessibility: each chip's "x" says "Remove #…"; what was found, nothing found and a failure are under headings or announced. Everything that can be touched is
+  at least 48 dp. From 1.5 times the font size people stand one to a row.
+
+Where it departs from iOS:
+
+- A tag opens Search with a chip, as on web, not a feed of its own; such a tag is not remembered as a search.
+- The field stays above the list; on iOS it scrolls with it. Its "x" stays at its end however many chips there are.
+- The hot tags are asked for alone, and kept for as long as a person's details; iOS reads them from its discovery page, with whom to follow.
+- People and collections with the chosen tags are shown as soon as both are there; iOS waits for the posts too.
+- A "#" alone looks up no tags or people, and posts with "#"; iOS asks for tags and people that start with nothing.
+- After process death the text and the chips are restored, and the place when the first page holds it, else the top. iOS starts empty.
+
+Covered by `SearchViewModelTest`, `RecentSearchStoreTest`, `AccountGraphTest`, `NexusEndpointsTest`, `PostLinkHandlerTest` and `SyntheticNexusTest` (JVM) and by `SearchJourneyTest`,
+`PostTextJourneyTest` and `ComposeRulesDeviceTest` (emulator).
 
 ### Pictures and attachments
 
@@ -1192,7 +1269,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
-- Searching for people by name or id finds all of the above, muted and flagged ones too.
+- Searching for people by name or id finds all of the above, muted and flagged ones too. Posts are found by their text, and tags by their start. The
+  posts with a tag are those that say so; the hot `topic-…` ones are on every post, so that their list pages, and the hot tags are on Ada, Bo and Cy too. A search for "fixture"
+  takes five times as long as any other.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -1200,10 +1279,13 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
-  filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
+  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, and `pubky.synthetic.failSearch` for a search, three requests
+  for a text. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+- Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
+  friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
+- Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
+  failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
   refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`).
@@ -1220,7 +1302,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1231,7 +1313,7 @@ app's activity).
 ([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
 transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
 makes a Nexus request.
-The bootstrap, bookmarks, hot, search and notifications come in later slices.
+The bootstrap, bookmarks and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -1731,6 +1813,10 @@ where `force-stop` and `-S` do not.
 | Post a photo | "+", "Add image", "Photo Library", choose a photo taken with location on, Post without text | The photo in the row, then "Post published" and the photo on top of Home at once and once after a refresh a minute later; on web too, and the file downloaded there names neither place nor camera | not run |
 | Post a file | "Add image", "Choose File", choose a PDF and an MP4 with a sentence, Post | Both named in the row; the MP4 plays in Home at once and a minute later; on web the MP4 plays and the PDF downloads | not run |
 | Retry a photo offline | Choose a photo, `airplane-mode enable`, Post; `disable`, Post again | The failure line with the photo still in the row, then one post with one photo | not run |
+| Article | "+", write a body with a #hashtag, "Add article"; a title; in Header a photo taken with location on; look at Preview; Publish Article | "Post published"; the article with its cover on top of Home and on its own screen at once and once after a refresh a minute later; on web with title, body, cover and tag, and the cover downloaded there names neither place nor camera | not run |
+| Edit an article | "More", "Edit post" on it, change title and body, Publish Article. The same on an article written on web, one of them from before v1 | "Post updated"; the new title and body with the same cover, on both screens and on web | not run |
+| Retry an article offline | A title, a body and a cover, `airplane-mode enable`, Publish Article; `disable`, again | The failure line with everything still there, then one article with its cover | not run |
+| Kill with an article | Half an article with a cover, go to the background, kill the app, open it | The editor with title, body and tags, without the cover | not run |
 | Follow | Follow someone from their profile; open a list they are in | "Following" at once in both, and after a refresh a minute later; on web they are among the people the viewer follows, and their posts are in Home under Following | not run |
 | Unfollow | Unfollow them from that list, then open their profile | "Follow" in both, also a minute later; on web they are gone from the list | not run |
 | Follow offline | `airplane-mode enable`, press Follow; `disable`, press again | "Follow" again with "Couldn't reach your homeserver…"; then "Following", and one follow on web | not run |
@@ -1747,7 +1833,7 @@ where `force-stop` and `-S` do not.
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
-| Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
+| Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile, preferences or recent searches file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
 ### The account against a testnet
 
@@ -1819,7 +1905,7 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 
 ## Writing posts
 
-`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts of text, pictures and files. Only the debug build constructs `PostWriteService`: for the
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts of text, pictures and files, and for articles. Only the debug build constructs `PostWriteService`: for the
 [synthetic feed](#synthetic-feed-debug), over a session that is a map in its own process, and for the [real account](#real-account-debug), over that
 login's session. So only the debug build, launched for the real account, can write to a real homeserver; the release, minified and
 benchmark builds have none of it.
@@ -1842,7 +1928,8 @@ the login it was made in, and the service of any other login refuses it and its 
    repost's tags go on the post it reposts.
 4. `prepareEdit` reads the newest stored version and has the crate put another text into it; everything else in it stays.
    `publish` writes it as a new version file beside the older ones.
-5. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
+5. `prepareArticle` and `prepareArticleEdit` do the same for an [article](#writing-articles).
+6. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
    call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
    iOS and web delete them once the deletion of a post nothing pointed at was accepted.
 
@@ -1854,9 +1941,35 @@ Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scr
 `ComposeRulesDeviceTest` for what Android's ICU decides, `SocialObjectsContractTest`, and
 [the testnet run](#the-account-against-a-testnet).
 
+### Writing articles
+
+The rules and the writes; [the article editor](#the-article-editor) is the screen for them.
+
+- **`ArticleRules`** are iOS's. A title of 100 and a body of 50,000 UTF-16 units at most, from the crate's limits, neither of them blank as
+  JavaScript trims; under 100 units before the body's limit, and at it, a line says so. A body that shows a picture the article does not have is stopped with iOS's
+  words: `attachment:n` typed by hand, a `blob:` or blobs address, or a file of the author's own. An edit may keep the slots its post has.
+- **What is read is what the reader shows**: `ArticleMarkdown` finds the images (`images`) and the plain text (`plainTexts`), whose hashtags become tags,
+  not those in headings, code, emphasis, links, image texts or the title. Its reading differs from Foundation's, which iOS asks, as listed under
+  [Articles and collections](#articles-and-collections): an image inside a block of HTML, which the reader shows as typed text around it, counts here, and so does an
+  address that iOS cannot make a URL of. The other way round, an address the reader does not find is not checked either: one written with a named
+  entity that `InlineMarkdown` does not know (it has `&colon;` and `&sol;`, not HTML's whole list), or an image by a reference whose definition has its address on the next line.
+- **`PostWriteService.prepareArticle`** has the crate build the envelope. The cover goes the way of any [attachment](#attachments), through
+  `AttachmentPublisher`, with the same rollback, resend and cancel; the article names it in `cover_image`, and its `attachments` stay empty.
+- **`prepareArticleEdit`** puts another title and body into the newest stored version, read anew. The crate keeps what it does not know, in the post and in
+  the envelope, but writes the cover it is given, so the stored one is read and passed on. As on iOS a stored `"cover_image": null` is left out of the new version; the
+  app and the specs never write one.
+- **A malformed article** goes through `prepareEdit` as text, as on iOS, without the limit of a post. The specs take only a whole envelope for it, so any
+  other text is refused.
+- **Until Nexus follows** the card and the article's own screen show the title, the body and the cover, this from the device's copy, which `LocalFiles` has by the address
+  the envelope names. An edit shows at once too: an open article is read again from the new text (`PostDetailViewModel.followEdit`).
+- The body is read on a background thread, both here and in the reader.
+
+Tests: `ArticleRulesTest`, `PostWriteServiceTest`, `AttachmentPublisherTest` (a cover rolled back, sent again, and the login's end during its upload), `LocalFilesTest`,
+`PublishedPostsTest` and `PostDetailViewModelTest` (JVM); `SocialObjectsContractTest` (emulator).
+
 ### The composer's state
 
-`ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`, without its articles,
+`ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`,
 in its four contexts (a post, a reply, a repost or quote, an edit). It belongs to one login and runs in a scope that outlives
 the activity.
 
@@ -1867,7 +1980,7 @@ the activity.
   (`ComposeRules.fittingEdit`). The cut lies between characters as they are in the new text, so none of a joined emoji lands by half; what does
   land can still join the emoji beside it. The counter, the derived tags and the mention search follow the text while it is composed. iOS leaves
   them alone until then and takes back a whole candidate that does not fit.
-- **What an edit replaced** is what the field says (`ComposerModel.inputTransformation`, which only reads), so after one edit no text the user did
+- **What an edit replaced** is what the field says (`LimitedText.inputTransformation`, which only reads), so after one edit no text the user did
   not replace is lost. When there were edits in several places before the text settled, as within one composition, all from the first place to the
   last counts as replaced: where the result runs over the limit, untouched text between them can be cut too. After undo and redo, which the field does not report, the old and the new text are compared, which can leave more than one answer.
   **Known limit:** when text sent by the keyboard starts or ends like the selection it replaces, that shared part counts as untouched, because
@@ -1894,7 +2007,7 @@ Tests (JVM): `ComposerModelTest` over the real write path and a scripted session
 
 `Composer` is iOS's `ComposerView` in a window of its own over the app, as the media viewer is: Cancel, the title and Post; the post a reply
 answers, the text beside the viewer's avatar, what is reposted, and the tags, which scroll; and above the keyboard the last failure, then the
-people suggested or the toolbar with "Add image", `@` and the counter. Articles are later work, so their control is not there.
+people suggested or the toolbar with "Add image", `@`, "Add article" in a new post, and the counter.
 
 - **Leaving.** Cancel and system back do the same: they ask when something would be lost, close when nothing would, and do nothing while a publish runs.
 - **What is answered, reposted or already attached is to look at only** (`ReadOnly`): one item for a listener, without links, buttons or
@@ -1910,6 +2023,56 @@ Tests (CI's emulator): `ComposerInputTest` is the keyboard itself, over the fiel
 across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed, a tag composed, `@` tapped
 from the tag field, and what the field says an edit replaced. `ComposerScreenTest` has the
 question, a failure and its line, the tags, 320 dp with twice the text size, and a moderated post above a reply and under a quote.
+
+### The article editor
+
+"Add article" in the toolbar of a new post turns it into an article, as on iOS and with no way back: the text becomes the body, and photos and files leave
+the draft with iOS's line, "Articles support one cover image". `ComposerModel` stays the one composer, with an `ArticleDraft` for the title and the part
+that is shown; the body is its text and the cover its one attachment. So everything above about the keyboard, the limit, publishing, failing and trying again holds here too.
+
+- **Four parts**, one at a time (`ArticleEditor.kt`): Content, Title, Header and Preview. The tags are under each. An article has no toolbar, no mentions and no
+  counter; under 100 characters before the body's limit, and at it, a line under the body says so and is announced.
+- **The title** takes 100 UTF-16 units and refuses whole what would run over, as on iOS (`LimitedText`). A longer one that another client wrote opens as it
+  is and only gets shorter.
+- **The cover** comes from the photo picker: one picture, sanitized like every other, with "Remove image". Anything else is refused, and the line names the picture
+  types only.
+- **The preview** is the reader's own renderer over what is typed, with links that do nothing. The body is read in the background and drawn as a lazy list, as
+  an open article is.
+- **Publish Article** needs a title and a body. The body is checked first (`ArticleRules.blocker`), in the background; one that shows a picture the article does not have
+  sends nothing, and iOS's line stays until the next edit.
+- **"Edit post"** on the viewer's own article opens the title and the body, without Header and without tags; the cover stays as it is. An article
+  whose envelope cannot be read opens as plain text, `long` or not, as on iOS: the field holds 2,000 characters of it or what it had, and only a whole envelope can be saved.
+- **A draft** comes back as an article with its title, body, tags and half-typed tag, and without its cover, as on iOS. One saved by a version without articles still opens.
+- **A rotation** keeps the part, both texts with their carets, and the cover. Nothing gives the title the focus back, and whether the focus or the keyboard survives is not tested.
+
+**Long bodies.** On the JVM of a development machine a letter typed into 50,000 characters usually costs the model under a millisecond, and 7 ms at most when the result
+has to be cut; what takes longer (hashtags, the check before a publish and the preview, up to 50 ms) runs in the background. The field itself lays its whole text out again for
+each letter, as Compose's fields do. `LongArticleComposerTest` logs how long that keeps the main thread of CI's emulator (tag `LongArticleComposer`) and fails at the
+5 seconds at which Android calls an app unresponsive. The debug build there, on 23 December 2026: 46 to 63 ms for a letter in 50,000 characters of short paragraphs and 21 to 115 ms in one paragraph of them, but 246 to 278 ms
+in 12,500 lines and 519 to 558 ms in 25,000, so typing in a body of very many lines lags. Pasting such a body took 130, 354 and 983 ms, going to the preview under 90 ms
+and back to the text 90, 397 and 455 ms. No phone has been measured.
+
+Where Android departs from iOS, and why:
+
+- The parts are tabs that scroll when the text is large, where iOS has a segmented control, which would cut the words off. Without a toolbar nothing is left of its bar.
+- "Add article" is disabled while a post is published, where iOS hides it: the row does not jump.
+- The hashtags of the body are read once it has rested for 0.3 seconds, because of its length; a publish reads them itself.
+- A word that the keyboard composed over the title's limit is cut to what fits: iOS sees it letter by letter and takes those that fit.
+- The preview of an edit shows the cover the article keeps. iOS looks for it among the post's files, where that of a v1 article is not, and shows none.
+- While the body names `attachment:0`, which stops a publish, iOS's preview leaves the cover out; Android's shows it.
+- TalkBack is offered no link actions in the preview, as its links do nothing. Picking a cover clears the line of the last failure, as attaching does in a post.
+
+**On a low screen**, less than 200 dp over the keyboard and twice that with twice the text size, the title line and the tabs scroll with the part and the failure line takes a quarter of the
+height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
+brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
+failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator reports a hardware keyboard and may never show its own: the run's output says so
+(`device-keyboard`), and no real keyboard has been checked by hand.
+
+Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
+
+Tests: `ArticleComposerTest`, `ComposerModelTest`, `ComposerDraftStoreTest`, `OpenArticleTest` and `PostMenuTest` (JVM); `ArticleJourneyTest`, which also reads the bytes uploaded for a cover with
+GPS data, `ComposerScreenTest` for 320 dp with twice the text size, and `LongArticleComposerTest` (CI's emulator, synthetic feed). The system's picker is not opened by a test, and
+nothing was tried with TalkBack speaking.
 
 ### The way in, and what comes after
 
@@ -1954,10 +2117,10 @@ undoes it; it is there also when that original is gone. A deleted post and a col
 - **What it offers** is `PostMenuEntries`, iOS's `PostMenuActions`: the link on pubky.app; the text, unless the post has none or its content is an
   article's or a collection's envelope; and on the viewer's own posts "Edit post" and "Delete post". A collection can be neither edited nor
   deleted. A locked post cannot be edited, as the edit would drop its lock, nor a repost whose original is not loaded. The cache has kept `lock` since
-  its first format, so no copy in it lacks one. Not there: "Report post", which has no form yet, and the edit of an article, which has no editor.
+  its first format, so no copy in it lacks one. Not there: "Report post", which has no form yet.
 - **After a copy** the pill shows a check for a moment, and accessibility services are told (`Announcer`). The text of a covered post is marked as
   sensitive, so that the system does not show it in its own preview.
-- **An edit** opens the composer with the text as it is now. It keeps the post's files and has no tags and no draft. As on iOS it shows the text of
+- **An edit** opens the composer with the text as it is now, and an article's in [its editor](#the-article-editor). It keeps the post's files and has no tags and no draft. As on iOS it shows the text of
   the viewer's own post also while the card covers it: "Edit post" is a deliberate step, and it needs the text.
 - **A deletion** is asked about first. The post is gone, or its placeholder there, before the request starts, and back when it fails, with iOS's line
   at the top of the screen for five seconds. The post's own screen closes when it is deleted there. Success is felt and said, not shown.
@@ -2135,7 +2298,7 @@ The composer records what is published and edited, and [`Composers.delete`](#the
 ### Drafts
 
 `ComposerDraftStore` keeps one `ComposerDraft` per account: what it is for (a post, or a reply or repost with that whole post, so that it
-reopens without a request), the text, the tags and the tag being typed. There is none of an edit and no photo or file in it. One file per account in
+reopens without a request), the text, an article's title, the tags and the tag being typed. There is none of an edit and no photo or file in it. One file per account in
 `noBackupFilesDir/composer-drafts`, written as the [viewer preferences](#viewer-preferences) are (`AccountFiles`, which both use).
 A damaged draft, or one that names another account, counts as none. An explicit sign-out removes every draft after the preferences
 and before the attachments and the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
@@ -2244,7 +2407,8 @@ permission. It is not there in an edit, and off while a post is published and on
 
 **A new post shows its files from the device** (`LocalFiles`, iOS's `LocalPostsModel`): in Home, on its own screen, in the viewer and in the
 players, for 15 minutes after it was published, also once Nexus has the post but not yet its files. The copies are deleted when a list
-is loaded or a post published after that, and at the end of the login. A video that is playing when the time is up starts again from the CDN, as on iOS.
+is loaded or a post published after that, and at the end of the login. When the time is up while a video plays in a
+card, it starts again from the CDN, as on iOS. In the full-screen viewer it stops, and the next Play uses the CDN; iOS keeps its playback state there.
 Content cannot lead to a file: the path goes beside the address, never in it, and `Pictures` and the player still refuse a `file:` address.
 A file that is no picture, video or audio opens its CDN address in the browser, as on iOS, which fails until the CDN has it.
 

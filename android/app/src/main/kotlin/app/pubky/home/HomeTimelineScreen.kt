@@ -162,16 +162,16 @@ internal fun HomeTimelineHost(
 
 /**
  * iOS's navbar: the filters button, then the app's name, which stands in for the logo and names the screen for TalkBack's
- * headings. The discovery button on the other side comes with its drawer.
+ * headings. The discovery button on the other side comes with its drawer. Hot has the same bar.
  */
 @Composable
-private fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester) {
+internal fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester, buttonTag: String = TestTags.HOME_FILTERS_BUTTON) {
     val opens = stringResource(R.string.home_filters_open)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
         IconButton(
             onClick = openFilters,
             modifier = Modifier
-                .testTag(TestTags.HOME_FILTERS_BUTTON)
+                .testTag(buttonTag)
                 .focusRequester(filtersButton)
                 // What activating it does; the action itself is the button's.
                 .semantics { onClick(label = opens, action = null) },

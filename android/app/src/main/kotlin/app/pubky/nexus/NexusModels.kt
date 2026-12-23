@@ -71,6 +71,8 @@ data class NexusTag(
     /** Legacy `/v0` field, omitted on `/v1`; [isTaggedBy] covers both. */
     val relationship: Boolean = false,
 ) {
+    override fun toString(): String = "NexusTag(<redacted>)"
+
     /** Whether [viewer] applied this tag. */
     fun isTaggedBy(viewer: String): Boolean = relationship || viewer in taggers
 }
@@ -252,14 +254,18 @@ data class NexusPostsByIdsBody(
     @SerialName("post_ids") val postIds: List<String>,
     @SerialName("viewer_id") val viewerId: String?,
     @SerialName("include_attachment_metadata") val includeAttachmentMetadata: Boolean,
-)
+) {
+    override fun toString(): String = "NexusPostsByIdsBody(<redacted>)"
+}
 
 @Serializable
 data class NexusUsersByIdsBody(
     @SerialName("user_ids") val userIds: List<String>,
     @SerialName("viewer_id") val viewerId: String?,
     val depth: Int,
-)
+) {
+    override fun toString(): String = "NexusUsersByIdsBody(<redacted>)"
+}
 
 @Serializable
 data class NexusFilesByIdsBody(

@@ -7,11 +7,13 @@ import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
 import app.pubky.rustadapter.ffi.postUri
 import app.pubky.rustadapter.ffi.userUri
+import app.pubky.rustadapter.ffi.v1CreateArticle
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreatePost
 import app.pubky.rustadapter.ffi.v1CreateTag
 import app.pubky.rustadapter.ffi.v1CreateUser
 import app.pubky.rustadapter.ffi.v1DeletionPaths
+import app.pubky.rustadapter.ffi.v1EditArticle
 import app.pubky.rustadapter.ffi.v1EditPost
 import app.pubky.rustadapter.ffi.v1ParseUri
 import app.pubky.rustadapter.ffi.v1PlanPostDelete
@@ -115,6 +117,23 @@ interface SocialObjects {
      */
     fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion
 
+    /** A new article: its title trimmed, its [body] as it is, and the address of its [cover]. As [createPost], every call makes another. */
+    fun createArticle(author: String, title: String, body: String, cover: String?): PostVersion
+
+    /**
+     * The next version of an article, as [editPost]'s of a post, with another title and body, **and with [cover] for its cover**: null
+     * takes away the one it had. What the crate does not know is kept, in the post and in its envelope.
+     */
+    fun editArticle(
+        author: String,
+        id: String,
+        headEditId: String,
+        storedJson: String,
+        title: String,
+        body: String,
+        cover: String?,
+    ): PostVersion
+
     /** [label] on the post or profile at [target]. Throws [InvalidObjectException]. */
     fun createTag(author: String, target: String, label: String): TagObject
 
@@ -180,6 +199,19 @@ object RustSocialObjects : SocialObjects {
 
     override fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion =
         built { v1EditPost(author, id, headEditId, storedJson, content).toVersion() }
+
+    override fun createArticle(author: String, title: String, body: String, cover: String?): PostVersion =
+        built { v1CreateArticle(author, title, body, cover, attachments = emptyList(), lock = null).toVersion() }
+
+    override fun editArticle(
+        author: String,
+        id: String,
+        headEditId: String,
+        storedJson: String,
+        title: String,
+        body: String,
+        cover: String?,
+    ): PostVersion = built { v1EditArticle(author, id, headEditId, storedJson, title, body, cover).toVersion() }
 
     override fun createTag(author: String, target: String, label: String): TagObject =
         built { v1CreateTag(author, target, label).let { TagObject(it.url, it.json) } }

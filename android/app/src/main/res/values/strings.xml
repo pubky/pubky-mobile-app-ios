@@ -349,6 +349,37 @@
     <string name="avatar_crop_picture">Picture. The part inside the circle becomes your avatar.</string>
     <string name="avatar_crop_cancel">Cancel</string>
     <string name="avatar_crop_done">Done</string>
+    <!-- Hot (iOS HotView, HotModel.Section, HotTimeframe). A count is "posts" also when it is one, as on iOS. -->
+    <string name="hot_tab_tags">Tags</string>
+    <string name="hot_tab_users">Users</string>
+    <string name="hot_tab_posts">Posts</string>
+    <string name="hot_tags_empty">No hot tags for this reach and timeframe.</string>
+    <string name="hot_users_empty">No active users for this reach and timeframe.</string>
+    <string name="hot_posts_empty_title">Nothing trending</string>
+    <string name="hot_posts_empty">Popular posts will show up here.</string>
+    <string name="filter_timeframe">Timeframe</string>
+    <string name="filter_timeframe_today">Today</string>
+    <string name="filter_timeframe_this_week">This week</string>
+    <string name="filter_timeframe_this_month">This month</string>
+    <string name="filter_timeframe_all_time">All time</string>
+    <plurals name="hot_posts_today">
+        <item quantity="one">%d posts today.</item>
+        <item quantity="other">%d posts today.</item>
+    </plurals>
+    <plurals name="hot_posts_this_week">
+        <item quantity="one">%d posts this week.</item>
+        <item quantity="other">%d posts this week.</item>
+    </plurals>
+    <plurals name="hot_posts_this_month">
+        <item quantity="one">%d posts this month.</item>
+        <item quantity="other">%d posts this month.</item>
+    </plurals>
+    <plurals name="hot_posts_all_time">
+        <item quantity="one">%d posts.</item>
+        <item quantity="other">%d posts.</item>
+    </plurals>
+    <!-- A featured tag for TalkBack: its place, the tag and one of the counts above. -->
+    <string name="hot_a11y_tag_card">%1$d. %2$s, %3$s</string>
     <!-- Someone in a list of people: two figures (iOS UserCardView). -->
     <string name="user_card_tags">Tags</string>
     <string name="user_card_posts">Posts</string>
@@ -474,6 +505,31 @@
     <string name="composer_a11y_collection">Collection: %1$s</string>
     <string name="composer_parent_repost">Reposted a post</string>
     <string name="composer_a11y_attached">Attached: %1$s</string>
+    <!-- The composer of an article (iOS ArticleComposerSections). -->
+    <string name="composer_add_article">Add article</string>
+    <string name="composer_title_article">New Article</string>
+    <string name="composer_title_edit_article">Edit Article</string>
+    <string name="composer_placeholder_article">Start writing your masterpiece</string>
+    <string name="composer_publish_article">Publish Article</string>
+    <string name="composer_publishing_article">Publishing</string>
+    <string name="composer_discard_article">Discard article?</string>
+    <string name="article_sections">Article sections</string>
+    <string name="article_section_content">Content</string>
+    <string name="article_section_title">Title</string>
+    <string name="article_section_header">Header</string>
+    <string name="article_section_preview">Preview</string>
+    <string name="article_cover_remove">Remove image</string>
+    <string name="article_cover_loading">Loading cover image</string>
+    <string name="article_one_cover">Articles support one cover image</string>
+    <string name="article_cover_taken">Articles support one cover image. Remove it first.</string>
+    <string name="article_untitled">Untitled article</string>
+    <string name="article_preview_empty">Nothing to preview yet.</string>
+    <!-- An article that is written (iOS ArticleRules): near its limit, and why it is not published. -->
+    <string name="article_limit_near">You\'re approaching the maximum character limit.</string>
+    <string name="article_limit_reached">You\'ve reached the maximum character limit.</string>
+    <string name="article_blocked_attachment">Articles cannot link files as attachment references directly. Remove them or insert the file again.</string>
+    <string name="article_blocked_blob">Articles cannot reference blob URLs. Insert the file through the editor instead.</string>
+    <string name="article_blocked_file">Some attachments reference files from outside this article. Remove them, or insert the files again so they upload fresh.</string>
     <!-- After a publish. -->
     <string name="home_compose">New post</string>
     <string name="publish_notice_post">Post published</string>
@@ -484,4 +540,19 @@
     <string name="publish_notice_tags_failed">Posted, but some tags couldn\'t be added.</string>
     <string name="publish_notice_view">View</string>
     <string name="publish_notice_dismiss">Dismiss</string>
+
+    <string name="search_add_tag">Add tag</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_a11y_remove_tag">Remove #%1$s</string>
+    <string name="search_recent">Recent searches</string>
+    <string name="search_clear_recent">Clear</string>
+    <string name="search_hot_tags">Hot tags</string>
+    <string name="search_tags">Tags</string>
+    <string name="search_people">People</string>
+    <string name="search_collections">Collections</string>
+    <string name="search_posts">Posts</string>
+    <string name="search_empty_title">No results</string>
+    <string name="search_nothing_found">Nothing matches “%1$s” yet.</string>
+    <string name="search_nothing_tagged">No posts tagged %1$s yet.</string>
+    <string name="profile_a11y_search_tag">Search #%1$s</string>
 </resources>

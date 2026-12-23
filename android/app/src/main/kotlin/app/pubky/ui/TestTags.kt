@@ -43,6 +43,36 @@ object TestTags {
 
     fun filterOption(section: String, rawValue: String): String = "filter.$section.$rawValue"
 
+    // Hot: the filters button, a tab by `HotSection.rawValue`, its lists, a featured tag by its place from 1 and one of its people.
+    const val HOT_FILTERS_BUTTON = "hot.filters"
+    val HOT_TAGS = ListTags("hot.tags")
+    val HOT_USERS = ListTags("hot.users")
+    val HOT_POSTS = ListTags("hot.posts")
+
+    fun hotTab(rawValue: String): String = "hot.tab.$rawValue"
+
+    fun hotTagCard(rank: Int): String = "hot.tagCard.$rank"
+
+    fun hotTagger(label: String, pubky: String): String = "hot.tagger.$label.$pubky"
+
+    // Search: its field with the chosen tags, what it offers, and what it found (its list, the spinner of a part of it, the error, nothing found).
+    const val SEARCH_FIELD = "search.field"
+    const val SEARCH_SPINNER = "search.spinner"
+    const val SEARCH_CLEAR = "search.clear"
+    const val SEARCH_BACK = "search.back"
+    const val SEARCH_CLEAR_RECENT = "search.clearRecent"
+    val SEARCH = ListTags("search")
+
+    fun searchTag(label: String): String = "search.tag.$label"
+
+    fun searchRemoveTag(label: String): String = "search.removeTag.$label"
+
+    fun searchRecent(term: String): String = "search.recent.$term"
+
+    fun searchFoundTag(label: String): String = "search.foundTag.$label"
+
+    fun searchPerson(pubky: String): String = "search.person.$pubky"
+
     // A post card, by the post's composite id (`author:id`), and its parts.
     fun postCard(compositeId: String): String = "post.card.$compositeId"
 
@@ -231,6 +261,8 @@ object TestTags {
     /** The tag itself in its row. */
     fun profileTagLabel(label: String): String = "profile.tagLabel.$label"
 
+    fun profileSearchTag(label: String): String = "profile.searchTag.$label"
+
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
     /** How many more applied it. */
@@ -258,6 +290,20 @@ object TestTags {
     const val COMPOSER_PICK_PHOTOS = "composer.pickPhotos"
     const val COMPOSER_PICK_FILES = "composer.pickFiles"
     const val COMPOSER_ATTACHMENTS = "composer.attachments"
+
+    // The composer of an article: its body has the place of the post's text.
+    const val COMPOSER_ADD_ARTICLE = "composer.articleButton"
+    const val COMPOSER_ARTICLE_SECTIONS = "composer.articleSections"
+    const val COMPOSER_ARTICLE_BODY = "composer.articleBody"
+    const val COMPOSER_ARTICLE_WARNING = "composer.articleLengthWarning"
+    const val COMPOSER_ARTICLE_TITLE = "composer.articleTitle"
+    const val COMPOSER_ARTICLE_PREVIEW = "composer.articlePreview"
+    const val COMPOSER_COVER = "composer.cover"
+    const val COMPOSER_COVER_ADD = "composer.cover.add"
+    const val COMPOSER_COVER_REMOVE = "composer.cover.remove"
+
+    /** [section] in lower case. */
+    fun composerArticleSection(section: String): String = "composer.articleSection.$section"
 
     fun composerAttachment(index: Int): String = "composer.attachment.$index"
 

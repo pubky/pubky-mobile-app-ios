@@ -48,7 +48,7 @@ import java.util.Locale
 /**
  * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure or what
  * was not attached, then the people suggested for the mention being typed, or
- * else the toolbar with `@`, "Add image" and the counter. A person chosen and `@` go back to the text ([toText]).
+ * else the toolbar with `@`, "Add image", "Add article" and the counter, none of which an article has. A person chosen and `@` go back to the text ([toText]).
  */
 @Composable
 internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, modifier: Modifier, toText: () -> Unit) {
@@ -69,7 +69,10 @@ internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, modifie
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        if (suggested.isEmpty()) Toolbar(model, pickers, toText) else Suggestions(suggested) { if (model.choose(it)) toText() }
+        when {
+            suggested.isNotEmpty() -> Suggestions(suggested) { if (model.choose(it)) toText() }
+            !model.isArticle -> Toolbar(model, pickers, toText)
+        }
     }
 }
 
@@ -92,6 +95,20 @@ private fun Toolbar(model: ComposerModel, pickers: ComposerPickers, toText: () -
             )
         }
         if (model.attachesFiles) AddImageButton(model, pickers)
+        if (model.offersArticle) {
+            IconButton(
+                onClick = model::startArticle,
+                enabled = model.isEditable,
+                modifier = Modifier.testTag(TestTags.COMPOSER_ADD_ARTICLE),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_newspaper),
+                    contentDescription = stringResource(R.string.composer_add_article),
+                    tint = PubkyColors.Foreground,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
         Spacer(Modifier.weight(1f))
         val spoken = counterPhrase(model)
         Text(

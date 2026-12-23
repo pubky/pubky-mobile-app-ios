@@ -26,6 +26,7 @@ import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.SocialObjects
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowStore
@@ -62,6 +63,8 @@ class AccountGraph(
     private val attachments: AttachmentScratch,
     /** [PublicReads.get], or a test's stand-in for it. */
     getPublic: suspend (url: String) -> String,
+    /** What each account searched for; null where nothing is remembered. */
+    val recentSearches: RecentSearchStore? = null,
     clock: AttemptClock = SystemAttemptClock,
     policy: SignInPolicy = SignInPolicy(),
     /** Where the [attachments] are deleted. */
@@ -96,7 +99,8 @@ class AccountGraph(
 
     /**
      * What the engine keeps and removes beside the feed's: a login that ended by itself leaves the preferences and the drafts for
-     * the same account. The attachments are no draft's by then: each composer deletes its own when its login ends.
+     * the same account, and only a sign-out removes the searches, everybody's, as on iOS. The attachments are no draft's by then: each
+     * composer deletes its own when its login ends.
      */
     private inner class PreferencesAndDrafts : AccountData {
         override suspend fun activate(pubky: String) {
@@ -111,7 +115,11 @@ class AccountGraph(
                 try {
                     drafts.removeAll()
                 } finally {
-                    withContext(ioDispatcher) { attachments.purge() }
+                    try {
+                        recentSearches?.removeAll()
+                    } finally {
+                        withContext(ioDispatcher) { attachments.purge() }
+                    }
                 }
             }
         }
@@ -185,6 +193,7 @@ class AccountGraph(
             drafts = ComposerDraftStore(context),
             attachments = AttachmentScratch.of(context),
             getPublic = publicReads::get,
+            recentSearches = RecentSearchStore(context),
             policy = policy,
         )
     }

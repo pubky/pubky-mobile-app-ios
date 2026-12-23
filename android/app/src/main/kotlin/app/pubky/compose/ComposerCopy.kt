@@ -20,14 +20,16 @@ internal enum class ComposerCopy(
     REPLY(R.string.composer_title_reply, R.string.composer_placeholder_reply, R.string.composer_publish_post, R.string.composer_publishing_post, R.string.composer_discard_reply),
     REPOST(R.string.composer_title_repost, R.string.composer_placeholder_repost, R.string.composer_publish_repost, R.string.composer_publishing_repost, R.string.composer_discard_repost),
     EDIT(R.string.composer_title_edit, R.string.composer_placeholder_edit, R.string.composer_publish_edit, R.string.composer_publishing_edit, R.string.composer_discard_edit),
+    ARTICLE(R.string.composer_title_article, R.string.composer_placeholder_article, R.string.composer_publish_article, R.string.composer_publishing_article, R.string.composer_discard_article),
+    EDIT_ARTICLE(R.string.composer_title_edit_article, R.string.composer_placeholder_article, R.string.composer_publish_article, R.string.composer_publishing_edit, R.string.composer_discard_edit),
     ;
 
     companion object {
-        fun of(context: ComposeContext): ComposerCopy = when (context) {
-            ComposeContext.Post -> POST
+        fun of(model: ComposerModel): ComposerCopy = when (model.context) {
+            ComposeContext.Post -> if (model.isArticle) ARTICLE else POST
             is ComposeContext.Reply -> REPLY
             is ComposeContext.Repost -> REPOST
-            is ComposeContext.Edit -> EDIT
+            is ComposeContext.Edit -> if (model.isArticle) EDIT_ARTICLE else EDIT
         }
     }
 }
@@ -47,19 +49,20 @@ internal val ComposeFailure.message: Int
         ComposeFailure.UNSUPPORTED_TYPE -> R.string.composer_failed_type
     }
 
-/** The one line over the toolbar: why the last publish failed, else what was not attached, a line for each reason. Null when there is neither. */
+/** The one line over the toolbar: why the last publish failed, else what stopped the article, else what was not attached, a line for each reason. Null when there is neither. */
 @Composable
 internal fun inlineMessage(model: ComposerModel): String? {
     // Only the lines of a type have a place for it.
-    val types = AttachmentTypes.supportedList
+    val types = if (model.isArticle) AttachmentTypes.supportedPictures else AttachmentTypes.supportedList
     val failure = (model.phase as? ComposerModel.Phase.Failed)?.failure
     if (failure != null) return stringResource(failure.message, types)
-    return model.attachments.refused.map { it.line(types, model.limits.attachments) }.joinToString("\n").ifEmpty { null }
+    model.articleBlocker?.let { return stringResource(it.message) }
+    return model.attachments.refused.map { it.line(types, model.limits.attachments, model.isArticle) }.joinToString("\n").ifEmpty { null }
 }
 
 /** What the user reads for the picks refused for one reason: iOS `ComposerModel.rejectionLine`. */
 @Composable
-private fun RefusedPicks.line(types: String, most: Int): String = when (reason) {
+private fun RefusedPicks.line(types: String, inPost: Int, isArticle: Boolean): String = when (reason) {
     AttachmentRefusal.UNSUPPORTED_TYPE -> pluralStringResource(R.plurals.composer_refused_type, count, count, types)
     AttachmentRefusal.PICTURE_TOO_LARGE -> pluralStringResource(R.plurals.composer_refused_picture_size, count, count)
     AttachmentRefusal.FILE_TOO_LARGE -> pluralStringResource(R.plurals.composer_refused_file_size, count, count)
@@ -67,8 +70,10 @@ private fun RefusedPicks.line(types: String, most: Int): String = when (reason) 
     AttachmentRefusal.FILE_LOAD_FAILED -> pluralStringResource(R.plurals.composer_refused_file_load, count, count)
     AttachmentRefusal.EMPTY -> pluralStringResource(R.plurals.composer_refused_empty, count, count)
     // Once for a pick, however many were left out.
-    AttachmentRefusal.TOO_MANY -> pluralStringResource(R.plurals.composer_refused_some, most, most)
-    AttachmentRefusal.NO_ROOM -> pluralStringResource(R.plurals.composer_refused_all, most, most)
+    AttachmentRefusal.TOO_MANY -> (if (isArticle) 1 else inPost).let { most -> pluralStringResource(R.plurals.composer_refused_some, most, most) }
+    AttachmentRefusal.NO_ROOM ->
+        if (isArticle) stringResource(R.string.article_cover_taken) else pluralStringResource(R.plurals.composer_refused_all, inPost, inPost)
+    AttachmentRefusal.ARTICLE -> stringResource(R.string.article_one_cover)
 }
 
 /** What TalkBack says for a tile (iOS `ComposerAttachmentsRow.label`): a picture by its place, anything else by its name too. */
@@ -91,7 +96,7 @@ internal fun attachmentPhrase(item: DraftAttachment, index: Int, count: Int): St
 /** What TalkBack says for the button that publishes. */
 @Composable
 internal fun publishPhrase(model: ComposerModel): String {
-    val copy = ComposerCopy.of(model.context)
+    val copy = ComposerCopy.of(model)
     val label = stringResource(if (model.isPublishing) copy.publishing else copy.publish)
     return if (model.isOverLimit) stringResource(R.string.composer_a11y_publish_over, label, counterPhrase(model)) else label
 }

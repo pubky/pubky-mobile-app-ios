@@ -87,6 +87,13 @@ internal class RecordedWrites : PostWrites {
 
     override suspend fun prepareEdit(post: PostRef, content: String): PreparedPost = prepare(content)
 
+    override suspend fun articleBlocker(body: String, keptSlots: Int): ArticleRules.Blocker? = null
+
+    override suspend fun prepareArticle(title: String, body: String, cover: PostAttachment?, explicitTags: List<String>): PreparedPost =
+        prepare(body, explicitTags = explicitTags).copy(kind = PostKind.ARTICLE)
+
+    override suspend fun prepareArticleEdit(post: PostRef, title: String, body: String): PreparedPost = prepareArticle(title, body)
+
     override suspend fun publish(post: PreparedPost) {
         published += post
         gate?.await()

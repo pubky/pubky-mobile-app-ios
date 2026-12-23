@@ -2,6 +2,7 @@ package app.pubky.compose
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.search.searchLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -44,6 +45,14 @@ class ComposeRulesDeviceTest {
         listOf("pubky", "aÉcole", "a👀"),
         ComposeRules.hashtagLabels("#Pubky `#code` #aÉCOLE #${"x".repeat(21)} **#a👀** #PUBKY", RustSocialObjects::tagLabel),
     )
+
+    /** What Search looks for, which unlike the crate refuses no label: the start of one need not be one. */
+    @Test
+    fun aLabelIsSearchedForAsTheCrateStoresIt() {
+        for (label in listOf("Pubky", " aÉCOLE ", "a👀", "WEB-3", "ẞ", "İstanbul")) {
+            assertEquals(label, RustSocialObjects.tagLabel(label), searchLabel(label))
+        }
+    }
 
     @Test
     fun theLimitsAreTheCrates() =

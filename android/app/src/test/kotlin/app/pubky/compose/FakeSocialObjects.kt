@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostFile
@@ -53,7 +54,42 @@ internal class FakeSocialObjects : SocialObjects {
 
     override fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion {
         val fields: Map<String, JsonElement> = Json.parseToJsonElement(storedJson).jsonObject
+        // The crate checks every article it stores.
+        if (fields["kind"] == JsonPrimitive("article") && ArticleContent.parse(content) == null) throw InvalidObjectException()
         return version(author, id, JsonObject(fields + ("content" to JsonPrimitive(ComposeRules.trimmed(content)))), "$headEditId+${++built}")
+    }
+
+    override fun createArticle(author: String, title: String, body: String, cover: String?): PostVersion {
+        val json = buildJsonObject {
+            put("content", envelope(emptyMap(), title, body, cover))
+            put("kind", "article")
+            put("parent", JsonNull)
+            put("embed", JsonNull)
+            put("attachments", buildJsonArray { })
+        }
+        return version(author, id = "${++built}", json)
+    }
+
+    /** As the crate does: the cover it is given is the one there is then, and everything it does not know stays. */
+    override fun editArticle(
+        author: String,
+        id: String,
+        headEditId: String,
+        storedJson: String,
+        title: String,
+        body: String,
+        cover: String?,
+    ): PostVersion {
+        val fields: Map<String, JsonElement> = Json.parseToJsonElement(storedJson).jsonObject
+        val content = (fields["content"] as JsonPrimitive).content
+        if (fields["kind"] != JsonPrimitive("article") || ArticleContent.parse(content) == null) throw InvalidObjectException()
+        val edited = envelope(Json.parseToJsonElement(content).jsonObject, title, body, cover)
+        return version(author, id, JsonObject(fields + ("content" to JsonPrimitive(edited))), "$headEditId+${++built}")
+    }
+
+    private fun envelope(stored: Map<String, JsonElement>, title: String, body: String, cover: String?): String {
+        val known = mapOf("title" to JsonPrimitive(ComposeRules.trimmed(title)), "body" to JsonPrimitive(body))
+        return JsonObject(known + listOfNotNull(cover?.let { "cover_image" to JsonPrimitive(it) }) + (stored - setOf("title", "body", "cover_image"))).toString()
     }
 
     private fun version(author: String, id: String, json: JsonObject, editId: String = id) =

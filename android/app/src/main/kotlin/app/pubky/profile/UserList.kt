@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,12 +44,15 @@ import app.pubky.home.FailedFirstLoad
 import app.pubky.home.LabelStyle
 import app.pubky.home.LoadMoreAtEnd
 import app.pubky.home.LoadPhase
-import app.pubky.home.pagingRow
+import app.pubky.home.LocalOpenTag
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.RefreshableList
 import app.pubky.home.TagStyle
 import app.pubky.home.Tags
+import app.pubky.home.pagingRow
 import app.pubky.home.shortPubky
+import app.pubky.hot.TagButton
+import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUser
 import app.pubky.posttext.PostLink
 import app.pubky.ui.Avatar
@@ -103,7 +107,7 @@ private fun People(holder: UserListViewModel, state: UserListState, tags: ListTa
  * profile, where on iOS only the person's row is; Follow lies on it and is a button of its own.
  */
 @Composable
-private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
+internal fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
     val details = user.details
     val name = shownName(details)
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
@@ -149,8 +153,21 @@ private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
         }
         if (large) stats()
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { if (user.tags.isNotEmpty()) Tags(user.tags.take(2)) }
+            Box(Modifier.weight(1f)) { UserTags(user.tags.take(2)) }
             FollowCircle(user)
+        }
+    }
+}
+
+/** Each opens Search with it, as iOS's opens the tag's feed; labels where there is no Search. */
+@Composable
+private fun UserTags(tags: List<NexusTag>) {
+    val open = LocalOpenTag.current
+    when {
+        tags.isEmpty() -> Unit
+        open == null -> Tags(tags)
+        else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+            for (tag in tags) TagButton(tag, TestTags.tagChip(tag.label), open)
         }
     }
 }

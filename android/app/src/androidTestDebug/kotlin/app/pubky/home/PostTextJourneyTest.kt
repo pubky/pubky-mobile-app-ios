@@ -68,7 +68,7 @@ class PostTextJourneyTest {
     }
 
     @Test
-    fun theWebLinkOpensTheBrowserTheMentionTheirProfileAndTheHashtagThePostAsTheTextAroundItDoes() {
+    fun theWebLinkOpensTheBrowserTheMentionTheirProfileTheHashtagSearchAndAnyOtherTextThePost() {
         show()
         val id = SyntheticNexus.compositeId(SyntheticNexus.BO, 9)
         showPost(id)
@@ -81,12 +81,14 @@ class PostTextJourneyTest {
         compose.onNodeWithTag(TestTags.PROFILE_NAME).assertTextEquals(SyntheticNexus.CY.name)
         compose.onNodeWithTag(TestTags.PROFILE_BACK).performClick()
         compose.waitForIdle()
-        for (words in listOf("#synthetic", "#literal")) {
-            tap(id, words)
-            compose.onNodeWithTag(TestTags.SCREEN_POST).assertIsDisplayed()
-            compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
-            compose.waitForIdle()
-        }
+        tap(id, "#synthetic")
+        waitFor { compose.onAllNodesWithTag(TestTags.searchTag("synthetic")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(TestTags.SEARCH_BACK).performClick()
+        compose.waitForIdle()
+        tap(id, "#literal")
+        compose.onNodeWithTag(TestTags.SCREEN_POST).assertIsDisplayed()
+        compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
+        compose.waitForIdle()
         assertEquals(emptyList<Intent>(), started.toList())
 
         tap(id, "example.com")
@@ -96,10 +98,11 @@ class PostTextJourneyTest {
         waitFor { started.size == 1 }
         assertOpensThePage(started.single())
 
-        // The same for a listener, as actions of the card: its author, then the mention and the web link.
+        // The same for a listener, as actions of the card: its author, then the mention, the hashtag and the web link.
         val actions = card(id).fetchSemanticsNode().config[SemanticsActions.CustomActions]
         assertEquals(
-            listOf(profileAction(SyntheticNexus.BO.name), profileAction(SyntheticNexus.CY.name), string(R.string.post_a11y_open_link, "example.com")),
+            listOf(profileAction(SyntheticNexus.BO.name), profileAction(SyntheticNexus.CY.name)) +
+                listOf("#synthetic", "example.com").map { string(R.string.post_a11y_open_link, it) },
             actions.map { it.label },
         )
         assertTrue(compose.runOnUiThread { actions.last().action() })

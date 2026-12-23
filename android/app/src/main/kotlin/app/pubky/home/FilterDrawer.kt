@@ -112,7 +112,11 @@ internal fun FilterDrawer(
     change: ((FeedFilter) -> FeedFilter) -> Unit,
     close: () -> Unit,
     onClosed: () -> Unit,
-) {
+) = FilterDrawer(isOpen, close, onClosed) { FilterSections(filter, change) }
+
+/** The same drawer with other [sections] in it: Hot's. */
+@Composable
+internal fun FilterDrawer(isOpen: Boolean, close: () -> Unit, onClosed: () -> Unit, sections: @Composable () -> Unit) {
     val title = stringResource(R.string.home_filters)
     // Already open when it is recreated open (rotation): no slide then.
     val shown = remember { MutableTransitionState(isOpen) }
@@ -135,19 +139,22 @@ internal fun FilterDrawer(
             window?.setDimAmount(0f)
             window?.setWindowAnimations(0)
         }
-        DrawerContent(shown, filter, change, close)
+        DrawerContent(shown, close, sections)
     }
 }
 
 /** The drawer and what dims the screen beside it. Split from [FilterDrawer] so a test can size it: a dialog ignores a test's. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DrawerContent(
     shown: MutableTransitionState<Boolean>,
     filter: FeedFilter,
     change: ((FeedFilter) -> FeedFilter) -> Unit,
     close: () -> Unit,
-) {
+) = DrawerContent(shown, close) { FilterSections(filter, change) }
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun DrawerContent(shown: MutableTransitionState<Boolean>, close: () -> Unit, sections: @Composable () -> Unit) {
     val transition = rememberTransition(shown, label = "filters")
     // Another window than the app's, so it says again that tags double as resource IDs.
     BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
@@ -164,7 +171,7 @@ internal fun DrawerContent(
             enter = slideInHorizontally(tween(SLIDE_MILLIS)) { away * it },
             exit = slideOutHorizontally(tween(SLIDE_MILLIS)) { away * it },
         ) {
-            DrawerPanel(width, close) { FilterSections(filter, change) }
+            DrawerPanel(width, close) { sections() }
         }
     }
 }
@@ -280,8 +287,9 @@ private fun FilterSections(filter: FeedFilter, change: ((FeedFilter) -> FeedFilt
     }
 }
 
+/** A titled group of options; [titleFocus] on the drawer's first one. */
 @Composable
-private fun Section(name: String, @StringRes title: Int, titleFocus: FocusRequester? = null, options: @Composable () -> Unit) {
+internal fun Section(name: String, @StringRes title: Int, titleFocus: FocusRequester? = null, options: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
         SectionTitle(
             text = stringResource(title),
@@ -296,7 +304,7 @@ private fun Section(name: String, @StringRes title: Int, titleFocus: FocusReques
 
 /** iOS `FilterItem`: a 20 dp icon, `text-lg/medium`, and a check mark on the chosen one. */
 @Composable
-private fun Option(section: String, rawValue: String, @StringRes title: Int, @DrawableRes icon: Int, isSelected: Boolean, select: () -> Unit) {
+internal fun Option(section: String, rawValue: String, @StringRes title: Int, @DrawableRes icon: Int, isSelected: Boolean, select: () -> Unit) {
     val colour = if (isSelected) PubkyColors.Foreground else PubkyColors.MutedForeground
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -325,7 +333,7 @@ private class WasShown(var shown: Boolean = false)
 private const val SLIDE_MILLIS = 250
 private val SIDE = Spacing.s6
 
-private val FeedReach.titleRes: Int
+internal val FeedReach.titleRes: Int
     get() = when (this) {
         FeedReach.NETWORK -> R.string.filter_reach_network
         FeedReach.FOLLOWING -> R.string.filter_reach_following
@@ -334,7 +342,7 @@ private val FeedReach.titleRes: Int
         FeedReach.ALL -> R.string.filter_reach_all
     }
 
-private val FeedReach.iconRes: Int
+internal val FeedReach.iconRes: Int
     get() = when (this) {
         FeedReach.NETWORK -> R.drawable.ic_waypoints
         FeedReach.FOLLOWING -> R.drawable.ic_users_round
