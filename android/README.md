@@ -1981,7 +1981,8 @@ iOS's `TagModel` and `TagsEditor`, on every card with pills, at the end of an op
 opens by tag yet. A shell that cannot write shows labels, as before.
 
 - **A chip** adds the viewer's tag or removes it. It is bordered when it is the viewer's too, and faded while its write is out. The "+" opens a field for
-  another label, 20 characters at most; Done adds it, and an empty field closes when it is left. "Tagged as" shows six chips and how many more there are.
+  another label, 20 whole characters at most, so an emoji is never split; the crate refuses more than 20 code points. Done adds it, and an empty field
+  closes when it is left. "Tagged as" shows six chips and how many more there are.
 - **The tag pill** opens the panel in place of a card's chips, with the field, unfocused, over a row per tag: its chip and who applied it, 20 at a time from
   `v1/post/{author}/{id}/tags` (`ProfileTagsViewModel`, which the Tagged tab uses for a profile). The rows scroll within 320 dp. The pill's count stays
   Nexus's, as on iOS.

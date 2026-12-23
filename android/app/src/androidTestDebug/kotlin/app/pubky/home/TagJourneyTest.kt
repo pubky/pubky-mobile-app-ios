@@ -260,6 +260,27 @@ class TagJourneyTest {
         assertTrue(writes.sent.isEmpty() && !exists(TestTags.WRITE_ERROR))
     }
 
+    /** Cut inside the emoji, its first half would be left: a valid label, and not the one typed. */
+    @Test
+    fun anEmojiAtTheLimitStaysWholeAndTheLabelIsRefusedAsTooLong() = refusesWhole("x".repeat(19) + "\uD83D\uDC4D\uD83C\uDFFD")
+
+    /** Of a letter that has no accented form of its own. */
+    @Test
+    fun aCombiningAccentAtTheLimitStaysOnItsLetterAndTheLabelIsRefusedAsTooLong() = refusesWhole("x".repeat(20) + "\u0301")
+
+    /** [label] is 20 characters of 21 code points, and the specs' limit is 20 of these. What is typed after it is cut off. */
+    private fun refusesWhole(label: String) {
+        show()
+        tap(first, TestTags.TAG_ADD)
+        waitFor { exists(TestTags.TAG_FIELD) }
+        node(TestTags.TAG_FIELD).performTextInput(label + "y")
+        assertEquals(label, node(TestTags.TAG_FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        node(TestTags.TAG_FIELD).performImeAction()
+        waitFor { exists(TestTags.WRITE_ERROR) }
+        compose.waitForIdle()
+        assertTrue(writes.sent.isEmpty())
+    }
+
     /** The tags of an article's screen are after its body. */
     @Test
     fun anArticlesScreenHasTheSameTags() {

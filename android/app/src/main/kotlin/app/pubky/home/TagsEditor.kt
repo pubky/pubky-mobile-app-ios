@@ -79,6 +79,8 @@ import app.pubky.social.Tagging
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import java.text.BreakIterator
+import java.util.Locale
 
 /** The tags of a card's post where the viewer can change them: as chips, or [isOpen] in the panel its tag pill opens and closes. */
 internal class PostTagging(
@@ -261,10 +263,19 @@ private fun TagField(isAsked: Boolean, close: () -> Unit, add: (String) -> Unit)
     }
 }
 
-/** What goes past the longest label is cut off, as on iOS. Whether the rest is a label is for the crate to say. */
+/** What goes past [MAX_LENGTH] characters is cut off, as on iOS. Whether the rest is a label, and no longer than one can be, is for the crate to say. */
 private val CutToLength = InputTransformation {
-    val text = asCharSequence()
-    if (Character.codePointCount(text, 0, text.length) > MAX_LENGTH) delete(Character.offsetByCodePoints(text, 0, MAX_LENGTH), length)
+    val end = endOfTyped(asCharSequence().toString())
+    if (end < length) delete(end, length)
+}
+
+/**
+ * Where in [text] its first [MAX_LENGTH] characters end. Characters as a reader sees them, however many code points each has: cut inside one, an
+ * emoji or an accented letter would become another, and the tag a valid one that nobody typed.
+ */
+internal fun endOfTyped(text: String): Int {
+    val end = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }.next(MAX_LENGTH)
+    return if (end == BreakIterator.DONE) text.length else end
 }
 
 /**
@@ -322,5 +333,5 @@ internal val PostTagging?.actionCount: Int get() = if (this == null) 0 else 1
 private val TARGET = 48.dp
 private val PANEL_HEIGHT = 320.dp
 
-/** The specs' longest label, as in iOS's field. */
+/** The whole characters the field takes, as many as iOS's. The specs' own limit is in code points, so a label of as many characters can be too long. */
 private const val MAX_LENGTH = 20
