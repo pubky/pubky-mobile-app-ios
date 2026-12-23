@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -186,11 +187,11 @@ class ComposerScreenTest {
         }
     }
 
+    // An article on a narrow screen with twice the text size: a test for each part, so that one run shows all that is wrong.
+
     @Test
-    fun everyPartOfAnArticleIsInReachOnANarrowScreenWithTwiceTheTextSize() {
-        // The height of a small phone: the device's keyboard comes up in it too, at any moment after a field has the focus.
-        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f))
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
+    fun addArticleIsInReachInLargeText() {
+        show(ComposerRig(), largeText(480.dp))
         val row = listOf(TestTags.COMPOSER_MENTION, TestTags.COMPOSER_ADD_IMAGE, TestTags.COMPOSER_ADD_ARTICLE, TestTags.COMPOSER_COUNTER)
             .map { node(it).assertIsDisplayed().getBoundsInRoot() }
         row.zipWithNext { left, right -> assertTrue("$left $right", left.right <= right.left) }
@@ -199,40 +200,89 @@ class ComposerScreenTest {
         assertTakesTouches(node(TestTags.COMPOSER_ADD_ARTICLE))
         node(TestTags.COMPOSER_ADD_ARTICLE).performClick()
         waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
-        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a".repeat(100))
-        fun open(part: String) {
-            node(TestTags.composerArticleSection(part)).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-            compose.waitForIdle()
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused()
+    }
+
+    @Test
+    fun anArticlesTabsAndButtonsAreInReachInEachPartInLargeText() {
+        showArticle(480.dp)
+        for (part in listOf("title", "header", "preview", "content")) {
+            openPart(part)
             val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST).map { node(it).assertIsDisplayed().getBoundsInRoot() }
-            assertTrue("$fixed", fixed[0].left >= 0.dp && fixed[0].right <= fixed[1].left && fixed[1].right <= 320.dp)
+            assertTrue("$part $fixed", fixed[0].left >= 0.dp && fixed[0].right <= fixed[1].left && fixed[1].right <= 320.dp)
         }
-        open("title")
-        reach(TestTags.COMPOSER_ARTICLE_TITLE).performTextInput("A title that is wider than the screen")
+        assertEquals(string(R.string.composer_publish_article), described(TestTags.COMPOSER_POST))
+    }
+
+    @Test
+    fun anArticlesBodyIsClearOfTheKeyboardInLargeText() {
+        showArticle(SMALL_PHONE)
+        openPart("title")
+        openPart("content")
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a".repeat(100))
+        assertClearOfTheKeyboard(TestTags.COMPOSER_ARTICLE_BODY)
+        reach(TestTags.COMPOSER_TAG_FIELD)
+    }
+
+    @Test
+    fun anArticlesTitleIsClearOfTheKeyboardInLargeText() {
+        showArticle(SMALL_PHONE)
+        openPart("title")
+        reach(TestTags.COMPOSER_ARTICLE_TITLE).performTextInput(LONG_TITLE)
         assertClearOfTheKeyboard(TestTags.COMPOSER_ARTICLE_TITLE)
         reach(TestTags.COMPOSER_TAG_FIELD)
-        open("header")
+    }
+
+    @Test
+    fun anArticlesCoverIsInReachInLargeText() {
+        showArticle(480.dp)
+        openPart("header")
         assertTakesTouches(reach(TestTags.COMPOSER_COVER_ADD))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
         compose.runOnUiThread {
             rig.model.attach(listOf(TestProvider(app).serve(TestPictures.jpeg(TestPictures.marked(40, 30))).content()), PickOrigin.PHOTO_LIBRARY)
         }
         waitFor { exists(TestTags.COMPOSER_COVER) && !rig.model.attachments.isLoading }
         assertTakesTouches(reach(TestTags.COMPOSER_COVER_REMOVE))
-        open("preview")
-        // The title alone fills the screen, and what is below it is composed once it is scrolled to.
+    }
+
+    @Test
+    fun anArticlesPreviewCanBeReadToItsTagsInLargeText() {
+        showArticle(480.dp)
+        compose.runOnUiThread {
+            rig.model.textField.edit { append("a".repeat(100)) }
+            checkNotNull(rig.model.article).title.field.edit { append(LONG_TITLE) }
+        }
+        openPart("preview")
+        // The title alone can fill the screen, and what is below it is composed once it is scrolled to.
         waitFor { node(TestTags.COMPOSER_ARTICLE_PREVIEW).fetchSemanticsNode().config[SemanticsProperties.IndexForKey](0) >= 0 }
         reach(TestTags.articleBlock(0)) { node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey(0) }
         reach(TestTags.COMPOSER_TAG_FIELD) { node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags") }
-        open("content")
-        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused()
-        assertClearOfTheKeyboard(TestTags.COMPOSER_ARTICLE_BODY)
+    }
 
-        // Near its limit the body says so, aloud too.
+    @Test
+    fun aBodyNearItsLimitSaysSoAloudAndInReachInLargeText() {
+        showArticle(SMALL_PHONE)
         compose.runOnUiThread { rig.model.textField.edit { replace(0, length, "a ".repeat(24_960)) } }
         waitFor { exists(TestTags.COMPOSER_ARTICLE_WARNING) }
         assertEquals(listOf(string(R.string.article_limit_near)), spoken(TestTags.COMPOSER_ARTICLE_WARNING))
         reach(TestTags.COMPOSER_ARTICLE_WARNING)
         assertEquals(LiveRegionMode.Polite, node(TestTags.COMPOSER_ARTICLE_WARNING).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
-        assertEquals(string(R.string.composer_publish_article), described(TestTags.COMPOSER_POST))
+    }
+
+    private fun largeText(height: Dp) = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, height)) then DeviceConfigurationOverride.FontScale(2f)
+
+    /** An article just started in large text. A test that types has [SMALL_PHONE]: the device's keyboard comes up, at any moment after a field has the focus. */
+    private fun showArticle(height: Dp) {
+        show(ComposerRig(), largeText(height))
+        compose.runOnUiThread { rig.model.startArticle() }
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
+        compose.waitForIdle()
+    }
+
+    private fun openPart(part: String) {
+        node(TestTags.composerArticleSection(part)).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
     }
 
     @Test
@@ -325,4 +375,10 @@ class ComposerScreenTest {
     private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 10_000L, condition = condition)
+
+    private companion object {
+        /** The height of a small phone. */
+        val SMALL_PHONE = 640.dp
+        const val LONG_TITLE = "A title that is wider than the screen"
+    }
 }
