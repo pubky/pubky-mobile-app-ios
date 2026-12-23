@@ -239,15 +239,17 @@ class HotJourneyTest {
         val narrow = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f)
         compose.setContent { DeviceConfigurationOverride(narrow) { PubkyTheme { PubkyApp(container = container) } } }
         compose.onNodeWithTag(TestTags.TAB_HOT).performClick()
-        waitForTags(HotFilter())
+        // Not all three cards fit: the list holds the ones in sight.
+        waitFor { exists(TestTags.hotTagCard(1)) }
         for (section in HotSection.entries) {
             val bounds = compose.onNodeWithTag(TestTags.hotTab(section.rawValue)).getBoundsInRoot()
             assertTrue("$section $bounds", bounds.height >= 48.dp && bounds.width >= 48.dp)
         }
-        // The longest of the three names, with its people under it, all within the screen.
-        val tag = SyntheticHot.tags(null, HotTimeframe.THIS_MONTH)[0]
-        for (pubky in tag.taggersId) {
-            val target = TestTags.hotTagger(tag.label, pubky)
+        // Each card can be scrolled to, with its people within the screen.
+        val featured = SyntheticHot.tags(null, HotTimeframe.THIS_MONTH).take(3)
+        for ((index, pubky) in featured.flatMapIndexed { index, tag -> tag.taggersId.map { index to it } }) {
+            val target = TestTags.hotTagger(featured[index].label, pubky)
+            compose.onNodeWithTag(TestTags.HOT_TAGS.list).performScrollToNode(hasTestTag(TestTags.hotTagCard(index + 1)))
             compose.onNodeWithTag(target).performScrollTo()
             val bounds = compose.onNodeWithTag(target).getBoundsInRoot()
             assertTrue("$bounds", bounds.height >= 47.5.dp && bounds.width >= 47.5.dp && bounds.left >= 0.dp && bounds.right <= 320.dp)
