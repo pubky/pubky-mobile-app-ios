@@ -6,10 +6,13 @@ import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.FeedSort
+import app.pubky.nexus.HotFilter
+import app.pubky.nexus.HotTimeframe
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusFilesByIdsBody
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
@@ -326,6 +329,20 @@ class SyntheticNexusTest {
         val friends = FeedFilter(reach = FeedReach.FRIENDS)
         assertTrue(runCatching { repository.fetchTimeline(friends, viewer) }.exceptionOrNull() is NexusException.Network)
         assertTrue(repository.fetchTimeline(friends, viewer).posts.isNotEmpty())
+    }
+
+    @Test
+    fun hotIsAnsweredForEveryReachAndTimeframeAndFailsWhenTheScriptSaysSo() = runTest(timeout = 10.seconds) {
+        val repository = repository(source(SyntheticNexus.Script(failHot = 1)))
+        val viewer = SyntheticNexus.VIEWER.id
+        assertTrue(runCatching { repository.fetchHotTags(HotFilter(), viewer) }.exceptionOrNull() is NexusException.Network)
+        val filters = HotFilter.REACHES.flatMap { reach -> HotTimeframe.entries.map { HotFilter(reach, it) } }
+        val tags = filters.associateWith { repository.fetchHotTags(it, viewer) }
+        val people = filters.associateWith { repository.fetchHotUsers(it, viewer).map { user -> user.details.id } }
+        assertEquals(NexusPolicy.HOT_TAGS to NexusPolicy.HOT_USERS, tags.getValue(HotFilter()).size to people.getValue(HotFilter()).size)
+        assertEquals("no two filters have the same tags", filters.size, tags.values.toSet().size)
+        val nothing = HotFilter(FeedReach.FRIENDS, HotTimeframe.TODAY)
+        assertEquals("only friends today have nothing", listOf(nothing) to listOf(nothing), filters.filter { tags.getValue(it).isEmpty() } to filters.filter { people.getValue(it).isEmpty() })
     }
 
     /** The feed mixes both file formats, in posts and in the posts they repost. */

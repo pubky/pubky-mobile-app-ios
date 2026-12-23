@@ -32,7 +32,8 @@ import java.io.File
  * `--ei pubky.synthetic.failFirstPages N` makes the next N first-page requests fail, which shows the first-load error
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
- * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
+ * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail, and
+ * `pubky.synthetic.failHot` the next N requests for hot tags or active people. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
@@ -136,6 +137,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_POSTS)) script.postsToFail.set(extras.getInt(EXTRA_FAIL_POSTS))
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
+            if (extras.containsKey(EXTRA_FAIL_HOT)) script.hotToFail.set(extras.getInt(EXTRA_FAIL_HOT))
             extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
         }
 
@@ -184,6 +186,7 @@ class DebugPubkyApplication : PubkyApplication() {
     companion object {
         const val EXTRA_FAIL_FIRST_PAGES = "pubky.synthetic.failFirstPages"
         const val EXTRA_FAIL_FILTERS = "pubky.synthetic.failFilters"
+        const val EXTRA_FAIL_HOT = "pubky.synthetic.failHot"
         const val EXTRA_FAIL_POSTS = "pubky.synthetic.failPosts"
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"

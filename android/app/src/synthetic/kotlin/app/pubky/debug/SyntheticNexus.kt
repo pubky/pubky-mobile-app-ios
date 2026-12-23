@@ -3,9 +3,11 @@ package app.pubky.debug
 import app.pubky.moderation.ModerationRules
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.HotTimeframe
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusFileDetails
+import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusHttpRequest
 import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusPost
@@ -38,7 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/search/users/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/users/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -85,6 +87,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * With [withLongArticles] (the debug app) three articles as long as an article may be follow post 3: one of [LONG_ARTICLE_LENGTH] characters of
  * text, one of [LONG_ARTICLE_ITEMS] short list items, and one that shows its [LONG_ARTICLE_FILES] pictures [LONG_ARTICLE_PICTURES] times.
  *
+ * Hot: [SyntheticHot] has the tags and people of every reach and timeframe, and the posts are the feed's most popular ones. What is hot of all
+ * time takes [SLOW] times as long as anything else, so that another choice can overtake it.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
  * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
@@ -125,7 +130,10 @@ class SyntheticNexus(
          * the viewer's profile does.
          */
         failFilters: Int = 0,
+        /** The next this-many requests for hot tags or active people fail. */
+        failHot: Int = 0,
     ) {
+        val hotToFail = AtomicInteger(failHot)
         val filtersToFail = AtomicInteger(failFilters)
         val firstPagesToFail = AtomicInteger(failFirstPages)
         val olderPageRequests = AtomicInteger(0)
@@ -226,7 +234,8 @@ class SyntheticNexus(
                     else -> stream(it)
                 }
             }
-            "v1/stream/users" -> userStream(query(url))
+            "v1/stream/users" -> query(url).let { if (it["source"] == "influencers") activePeople(it) else userStream(it) }
+            "v1/tags/hot" -> hotTags(query(url))
             "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
             // Like Nexus, it knows nothing of v1 files.
@@ -310,6 +319,24 @@ class SyntheticNexus(
         if (skip > 0) failListPage()
         val listed = people[query["user_id"]]?.let { related(it, query["source"].orEmpty()) }.orEmpty()
         return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+    }
+
+    private suspend fun hotTags(query: Map<String, String>): NexusHttpResponse {
+        val timeframe = hot(query)
+        return ok(ListSerializer(NexusHotTag.serializer()), SyntheticHot.tags(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE))
+    }
+
+    private suspend fun activePeople(query: Map<String, String>): NexusHttpResponse {
+        val timeframe = hot(query)
+        return ok(ListSerializer(NexusUser.serializer()), SyntheticHot.people(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+    }
+
+    /** The timeframe [query] is about, once its time is up; or its failure. */
+    private suspend fun hot(query: Map<String, String>): HotTimeframe {
+        val timeframe = SyntheticHot.timeframe(query["timeframe"])
+        if (timeframe == HotTimeframe.ALL_TIME) delay(latencyMillis * (SLOW - 1))
+        if (script.hotToFail.failsNext()) throw IOException("synthetic hot failure")
+        return timeframe
     }
 
     private fun failListPage() {
@@ -879,6 +906,7 @@ class SyntheticNexus(
         const val LONG_THREAD_POST = 5
         const val STEP_MILLIS = 7 * 60 * 1000L
         const val DEFAULT_LATENCY_MILLIS = 600L
+        const val SLOW = 5
         private const val DELETED_ORIGINAL = 900
         private const val MISSING_ORIGINAL = 901
         private const val ARRIVED_FROM = 1000

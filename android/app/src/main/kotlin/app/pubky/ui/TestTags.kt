@@ -43,6 +43,18 @@ object TestTags {
 
     fun filterOption(section: String, rawValue: String): String = "filter.$section.$rawValue"
 
+    // Hot: the filters button, a tab by `HotSection.rawValue`, its lists, a featured tag by its place from 1 and one of its people.
+    const val HOT_FILTERS_BUTTON = "hot.filters"
+    val HOT_TAGS = ListTags("hot.tags")
+    val HOT_USERS = ListTags("hot.users")
+    val HOT_POSTS = ListTags("hot.posts")
+
+    fun hotTab(rawValue: String): String = "hot.tab.$rawValue"
+
+    fun hotTagCard(rank: Int): String = "hot.tagCard.$rank"
+
+    fun hotTagger(label: String, pubky: String): String = "hot.tagger.$label.$pubky"
+
     // A post card, by the post's composite id (`author:id`), and its parts.
     fun postCard(compositeId: String): String = "post.card.$compositeId"
 
