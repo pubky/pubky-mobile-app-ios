@@ -632,17 +632,45 @@ the module lifts that one refusal (`suppressErrors=EMULATOR`), so its names in t
 
 It is not part of CI: none of CI's commands compiles it or the `benchmark` build, and Android lint has no task for a
 module of this kind. After a change to the synthetic feed, a test tag it uses or the build types, check that it builds:
-`./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark`.
+`./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark`, and that the measuring command finds the app and its
+libraries, which that build does not check: `./gradlew :macrobenchmark:connectedBenchmarkAndroidTest --dry-run` (no emulator needed).
 
 Record each run here with its date, commit, Mac and emulator image. Medians, with P95 for frames:
 
 | Measurement | Time to first frame | Time to first posts | Frame CPU time P50 / P95 | Frame overrun P50 / P95 | Memory afterwards (RSS anon) | Run |
 |-------------|---------------------|---------------------|--------------------------|-------------------------|------------------------------|-----|
-| Cold launch | not run | not run | n/a | n/a | n/a | not run |
-| Scroll Home | n/a | n/a | not run | not run | not run | not run |
-| Open and scroll the longest text | n/a | n/a | not run | not run | not run | not run |
-| Open and scroll the longest list | n/a | n/a | not run | not run | not run | not run |
-| Open and scroll the most pictures | n/a | n/a | not run | not run | not run | not run |
+| Cold launch | 191 ms | 270 ms | n/a | n/a | n/a | 1 |
+| Cold launch | 181 ms | 264 ms | n/a | n/a | n/a | 2 |
+| Scroll Home | n/a | n/a | 2.7 / 4.6 ms | -11.9 / -8.3 ms | 110 MB | 1 |
+| Scroll Home | n/a | n/a | 2.7 / 4.4 ms | -12.0 / -8.4 ms | 113 MB | 2 |
+| Open and scroll the longest text | n/a | n/a | 3.0 / 4.6 ms | -11.5 / -7.8 ms | 91 MB | 1 |
+| Open and scroll the longest text | n/a | n/a | 3.0 / 4.6 ms | -11.6 / -7.8 ms | 93 MB | 2 |
+| Open and scroll the longest list | n/a | n/a | 2.8 / 4.5 ms | -11.9 / -8.2 ms | 112 MB | 1 |
+| Open and scroll the longest list | n/a | n/a | 2.9 / 4.6 ms | -11.8 / -8.0 ms | 116 MB | 2 |
+| Open and scroll the most pictures | n/a | n/a | 2.9 / 4.3 ms | -11.9 / -8.1 ms | 104 MB | 1 |
+| Open and scroll the most pictures | n/a | n/a | 2.9 / 4.4 ms | -11.9 / -7.5 ms | 102 MB | 2 |
+
+A negative overrun is time to spare before the frame's deadline; 1 MB is 1,024 KB.
+
+Runs 1 and 2: 23 December 2026, the app at commit `a0f84c54`, with one line added to `:macrobenchmark`'s build file, without which
+the command above did not start. MacBook Pro (Mac15,6, Apple M3 Pro, 36 GB), macOS 27.3.1, charger in; emulator 37.3.10, image API 37.2
+`google_apis_ps16k` arm64-v8a r8, `-gpu host`, 60 Hz, 4 cores, 4 GB. Each run was the whole set after a cold boot of the
+emulator, with both apps uninstalled before it, and took 14.5 minutes. The Mac was not idle: a browser tab used about 1.4 of its 12
+cores before and after each run.
+
+The spread:
+
+- Between the runs the medians moved by 10 ms (5 %) and 6 ms (2 %) for the launch, P50 and P95 by at most 0.2 ms of CPU time and 0.6 ms
+  of overrun, and memory by at most 4 MB.
+- Single launches took 167 to 243 ms to the first frame and 237 to 306 ms to the first posts. Memory after one
+  iteration was 106 to 115 MB for Home, 89 to 94 MB for the longest text, 112 to 125 MB for the longest list and 100 to 108 MB for the
+  most pictures.
+- Late frames (overrun above 0), of all frames in five iterations, run 1 and run 2: Home 3 of 2,070 and 0 of 2,103, longest text 6 of
+  3,235 and 3 of 3,207, longest list 7 of 3,715 and 5 of 3,659, most pictures 13 of 3,770 and 60 of 3,609.
+- Most of those 60 are from one iteration, whose own P95 was 18.3 ms of CPU time (4.0 to 4.4 ms in the other nine). Its slow
+  frames are within 1.2 s, in which the emulator was busy with something else: just before, Android's `system_server` logged some 48,000
+  lines in 1.5 s (`SettingsToPropertiesMapper`, a socket it could not reach), and the image's log forwarder was still working through
+  them. Look at the single iterations in the JSON file before you call a commit slower.
 
 ## Pins
 
