@@ -12,18 +12,21 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.percentOffset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -96,7 +99,8 @@ class OwnProfileJourneyTest {
         val following = TestTags.profileList(ProfileTab.FOLLOWING.rawValue).list
         waitFor { exists(following) }
         node(following).performScrollToKey(SyntheticNexus.ADA.id)
-        node(TestTags.userCard(SyntheticNexus.ADA.id)).performClick()
+        // On the name: the middle of the card is Ada's tags, which open Search.
+        node(TestTags.userCard(SyntheticNexus.ADA.id)).performTouchInput { click(percentOffset(0.3f, 0.2f)) }
         waitFor { exists(TestTags.SCREEN_USER_PROFILE) && !exists(TestTags.SCREEN_PROFILE) }
         node(TestTags.TAB_PROFILE).assertIsSelected()
         node(TestTags.PROFILE_BACK).performClick()
