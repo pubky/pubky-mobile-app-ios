@@ -56,13 +56,16 @@ class LegacyFileDeletion(
 
     private suspend fun delete(url: String): Boolean = holder.deleteRepeatedly(login, url) { reader.isOpen }
 
-    /** What the record itself names; null when it is gone or cannot be read. */
-    private suspend fun storedBlob(record: String): String? = try {
-        NexusClient.json.decodeFromString(Record.serializer(), getPublic(record)).src
-    } catch (_: PublicReadException) {
-        null
-    } catch (_: SerializationException) {
-        null
+    /** What the record itself names; null when it is gone or cannot be read, or the login has ended: a public read does not ask [holder]. */
+    private suspend fun storedBlob(record: String): String? {
+        if (!holder.isCurrent(login) || !reader.isOpen) return null
+        return try {
+            NexusClient.json.decodeFromString(Record.serializer(), getPublic(record)).src
+        } catch (_: PublicReadException) {
+            null
+        } catch (_: SerializationException) {
+            null
+        }
     }
 
     @Serializable

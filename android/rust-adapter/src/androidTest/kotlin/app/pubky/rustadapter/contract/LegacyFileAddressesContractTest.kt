@@ -22,12 +22,13 @@ class LegacyFileAddressesContractTest {
         assertTrue(addresses.isBlob(blob, AUTHOR))
         assertFalse("a record is no blob", addresses.isBlob(file, AUTHOR))
         assertFalse("nor a blob a record", addresses.isRecord(blob, AUTHOR))
-        val others = listOf(
-            MEDIA, "$file/", "$file/extra", "$file?x=1", "$file#f", "$blob/extra", file.replace("files/", "/files/"), "pubky://$AUTHOR/pub/pubky.app/files/",
-            "pubky://$AUTHOR/pub/pubky.app/profile.json", "https://example.com/pub/pubky.app/files/0035Q4D3H1SA0", "not an address", "", "\ud800",
+        val others = mapOf(
+            "a v1 file" to MEDIA, "a slash after a record" to "$file/", "a path below a record" to "$file/extra", "a query" to "$file?x=1",
+            "a fragment" to "$file#f", "a path below a blob" to "$blob/extra", "a doubled slash" to file.replace("files/", "/files/"),
+            "a record without an ID" to "pubky://$AUTHOR/pub/pubky.app/files/", "a profile" to "pubky://$AUTHOR/pub/pubky.app/profile.json",
+            "a web address" to "https://example.com/pub/pubky.app/files/0035Q4D3H1SA0", "no address" to "not an address", "nothing" to "",
+            "half a character" to "\ud800", "another account's record" to file.replace(AUTHOR, OTHER), "another account's blob" to blob.replace(AUTHOR, OTHER),
         )
-        for (url in others + file.replace(AUTHOR, OTHER) + blob.replace(AUTHOR, OTHER)) {
-            assertFalse(url, addresses.isRecord(url, AUTHOR) || addresses.isBlob(url, AUTHOR))
-        }
+        for ((what, url) in others) assertFalse(what, addresses.isRecord(url, AUTHOR) || addresses.isBlob(url, AUTHOR))
     }
 }

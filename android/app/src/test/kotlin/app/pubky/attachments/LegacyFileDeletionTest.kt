@@ -207,12 +207,17 @@ class LegacyFileDeletionTest {
             "a closed feed" to { it.own.reader.close() },
         )
         for ((what, end) in ends) {
-            onRig { rig ->
-                // Were it to go on, it would no longer know that this one is shared.
-                rig.record(legacyFile("FC", b.src))
-                rig.session.beforeWrite = { end(rig) }
-                rig.deleteFiles(a, b)
-                assertEquals("$what: only what was under way", listOf(a.src), rig.deletes)
+            // The second file's blob is known from the post, or would have to be read from its record.
+            for (known in listOf(listOf(a, b), listOf(a))) {
+                onRig { rig ->
+                    // Were it to go on, it would no longer know that this one is shared.
+                    rig.record(legacyFile("FC", b.src))
+                    rig.published = { """{"src":"${b.src}"}""" }
+                    rig.session.beforeWrite = { end(rig) }
+                    rig.service().deleteFiles(nexusPost("D").withFiles(known, listOf(a.uri, b.uri)))
+                    assertEquals("$what: only what was under way", listOf(a.src), rig.deletes)
+                    assertEquals("$what: and nothing is read", emptyList<String>(), rig.asked)
+                }
             }
         }
     }
