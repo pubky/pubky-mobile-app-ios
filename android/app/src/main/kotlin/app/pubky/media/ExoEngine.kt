@@ -36,7 +36,7 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
         val files = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(source)).setLoadErrorHandlingPolicy(Retries)
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context), files)
             // There is one quality. The default meter also watches the kind of network, which takes a permission.
-            .setBandwidthMeter(BandwidthMeter.NO_OP)
+            .setBandwidthMeter(NoMeter)
             .setUsePlatformDiagnostics(false)
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(
@@ -91,6 +91,9 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
             events?.failed()
         }
     }
+
+    /** The builder refuses `NO_OP` itself. */
+    private object NoMeter : BandwidthMeter by BandwidthMeter.NO_OP
 
     /** Media3's few retries for a network that fails, and none for an answer that says no. */
     private object Retries : DefaultLoadErrorHandlingPolicy() {

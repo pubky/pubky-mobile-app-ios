@@ -149,8 +149,8 @@ class ProfileJourneyTest {
         waitForProfile(ada.name)
         val posts = nexus.authorIds(ada)
         tab(ProfileTab.POSTS).performScrollTo().performClick()
-        // One whose text is plain: a tap in the middle of a card can land on a mention.
-        val second = posts.first { it.substringAfter("SYNTHETIC").toInt() > PLAIN_FROM }
+        // One whose text is plain and that has nothing attached: a tap in the middle of a card can land on a mention or a Play button.
+        val second = posts.first { it.substringAfter("SYNTHETIC").toInt() > PLAIN_FROM && nexus.filesOf(it).isEmpty() }
         val postsTop = show(tags(ProfileTab.POSTS).list, second)
         cardIn(tags(ProfileTab.POSTS).list, second).performClick()
         waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_USER_PROFILE) }
