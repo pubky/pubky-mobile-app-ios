@@ -14,6 +14,20 @@ object SettingsTags {
     const val MUTED_EMPTY = "settings.mutedEmpty"
     const val UNMUTE_ALL = "settings.unmuteAll"
 
+    /** Under the FAQ: the app's version. */
+    const val VERSION = "settings.version"
+
+    /** A button that opens a page in the browser, e.g. `settings.legal.terms`. */
+    internal fun page(page: SettingsPage): String = when (page) {
+        SettingsPage.GUIDE -> "settings.help.guide"
+        SettingsPage.SUPPORT -> "settings.help.support"
+        SettingsPage.TERMS -> "settings.legal.terms"
+        SettingsPage.PRIVACY -> "settings.legal.privacy"
+    }
+
+    /** A question of the FAQ, by its place among all of them. */
+    fun question(index: Int): String = "settings.faq.$index"
+
     fun tab(section: SettingsSection): String = "settings.tab.${section.rawValue}"
 
     /** The card of the open tab. */

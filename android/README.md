@@ -1305,7 +1305,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `SettingsJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2619,8 +2619,11 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 | Platform notifications | Nine switches. They are only stored: Android has no list of notifications yet |
 | Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
 | Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
+| FAQ | iOS's questions, each showing its answer when tapped, the User Guide and Support (Telegram), and the app's version |
+| Terms of Service & Privacy | Both pages of pubky.app |
 
 - Every change is [`ViewerPreferences`](#changing)' to make. One that fails is told in the banner every failed write has, and the text says whether it was taken back or kept.
+- The pages open in the browser, as the sign-in screen's do, without "Leave Pubky?", since the app names them itself.
 - "Open Pubky Ring" finds Ring as a sign-in does ([Wallet hand-off](#wallet-hand-off)): the new app first, then the old one, with iOS's `pubkyring://`.
 - The open tab survives a rotation, another destination and the end of the process. Profiles and Edit profile open on Settings' own back stack; a saved profile shows the
   viewer's own profile, as on iOS.
@@ -2628,12 +2631,14 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 
 Where it departs from iOS:
 
-- No "Delete your account" (parity row S6) and no FAQ or legal tab yet.
+- No "Delete your account" (parity row S6), and under the FAQ no "Send feedback" (S5) and none of the network diagnostics of iOS's debug build.
+- The legal pages open in the browser, where iOS shows them in a sheet of its own; Back returns to the app. An open answer survives a rotation.
+- A question says whether it is open as Android does (expanded, collapsed); on iOS it is "selected".
 - When Ring is missing or does not open, a notice says so, and for a missing one offers its Google Play page; iOS does nothing.
 - The text for a failed mute says it was undone. iOS says it was kept on the device, although it takes it back.
 - Before the synthetic feed has read its preferences, for a moment after the start, the tabs that need them are empty.
 
-Covered by `SettingsJourneyTest` (emulator).
+Covered by `SettingsJourneyTest` and `HelpAndLegalJourneyTest` (emulator).
 
 ## Never committed
 

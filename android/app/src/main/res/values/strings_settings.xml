@@ -35,6 +35,54 @@
     <string name="settings_muted_empty">You haven\'t muted anyone.</string>
     <string name="settings_unmute_all">Unmute all users</string>
 
+    <string name="settings_help">FAQ</string>
+    <string name="settings_help_detail">Frequently asked questions from Pubky users</string>
+    <string name="settings_guide_title">User Guide</string>
+    <string name="settings_guide_detail">The Pubky User Guide will help you navigate through the app, utilize its key features, and get the most out of your Pubky experience.</string>
+    <string name="settings_guide">User guide</string>
+    <string name="settings_support_title">Support</string>
+    <string name="settings_support_detail">Cannot find the answer you\'re looking for? Pubky support will help you out in no time.</string>
+    <string name="settings_support">Support (Telegram)</string>
+    <!-- The version and, in brackets, the build. -->
+    <string name="settings_version">Pubky for Android %1$s (%2$d)</string>
+
+    <string name="settings_legal">Terms of Service &amp; Privacy</string>
+    <string name="settings_legal_detail">Please read our terms carefully.</string>
+    <string name="settings_terms">Terms of service</string>
+    <string name="settings_privacy_policy">Privacy policy</string>
+
+    <!-- The questions and answers of iOS's HelpCard, which has the web app's. -->
+    <string name="faq_section_1">1. Getting Started &amp; Onboarding</string>
+    <string name="faq_question_1">How do I use Pubky Ring with the web app?</string>
+    <string name="faq_answer_1">First, create your keypair in the Pubky Ring app. Then visit the Pubky web app and log in using the same keypair. The apps are connected through your cryptographic identity.</string>
+    <string name="faq_question_2">Why does login sometimes fail when using the PWA on Android?</string>
+    <string name="faq_answer_2">Some browsers focused on security and privacy, like Vanadium or Tor, disable Just-In-Time (JIT) compilation for JavaScript by default, which prevents Pubky App from functioning properly.\n\nTo enable it, go to: Settings > Site settings > JavaScript JIT > Allowed.</string>
+    <string name="faq_section_2">2. Backups &amp; Account Recovery</string>
+    <string name="faq_question_3">How can I restore my account?</string>
+    <string name="faq_answer_3">When you signed up, you were prompted to back up your identity using one of the following:\n\n- Recovery file (.pkarr)\n- Recovery phrase (mnemonic)\n- QR code\n\nTo restore with a .pkarr file:\n\n1. Select the file you saved.\n2. Enter your password.\n3. Click \"Sign In\".</string>
+    <string name="faq_question_4">Can I restore my Pubky account on another device?</string>
+    <string name="faq_answer_4">Yes, if you have your .pkarr file or seed phrase.</string>
+    <string name="faq_question_5">Can I convert a seed phrase into a .pkarr file later?</string>
+    <string name="faq_answer_5">Not yet. This functionality is planned for a future update.</string>
+    <string name="faq_question_6">I backed up my account but can\'t access the file. What happened?</string>
+    <string name="faq_answer_6">Some operating systems may rename the .pkarr file or mislabel it. Try renaming the file extension to .pkarr and reimporting.</string>
+    <string name="faq_question_7">I downloaded a .txt file instead of a .pkarr backup. What do I do?</string>
+    <string name="faq_answer_7">This happens if you chose the mnemonic (seed phrase) backup option. Wait for future updates or recreate your account with a .pkarr backup.</string>
+    <string name="faq_question_8">I missed downloading the recovery file. Can I back up again?</string>
+    <string name="faq_answer_8">Currently, backups can only be created once via the web app. This may change in future updates.</string>
+    <string name="faq_section_3">3. Profile &amp; Social Features</string>
+    <string name="faq_question_9">How can I update my profile information?</string>
+    <string name="faq_answer_9">Click your avatar (top-right corner), then click \"Edit\" to update your profile info.</string>
+    <string name="faq_question_10">How can I delete my post?</string>
+    <string name="faq_answer_10">Hover over the three dots on the post you wish to delete and select \"Delete Post\".</string>
+    <string name="faq_question_11">How do I mute someone?</string>
+    <string name="faq_answer_11">Go to their profile, click the three dots, and choose \"Mute User\".</string>
+    <string name="faq_section_4">4. How Pubky App Works</string>
+    <string name="faq_question_12">How is Pubky different from other social media platforms?</string>
+    <string name="faq_answer_12">Pubky is built for self-sovereign, decentralized social interaction. Key differences:\n\n- You are the algorithm: customize what you see with semantic tags and curation.\n- No email or phone required: your identity is your public key.\n- Full control over your social graph via tagging and trust models.\n- Browser-based PWA that respects privacy.</string>
+    <string name="faq_question_13">How does Pubky differ from Nostr?</string>
+    <string name="faq_answer_13">Pubky uses Ed25519 keys for compatibility and avoids centralized relays. Instead, it uses a Distributed Hash Table (DHT) for decentralized lookup and identity resolution.</string>
+
     <string name="mute">Mute</string>
     <string name="unmute">Unmute</string>
 

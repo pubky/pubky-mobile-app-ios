@@ -22,8 +22,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.WalletOpener
+import app.pubky.navigation.openInBrowser
 import app.pubky.nexus.NexusReader
 import app.pubky.posttext.PostLink
+import app.pubky.posttext.WebUrl
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.ui.IconTab
@@ -38,6 +40,8 @@ enum class SettingsSection(val rawValue: String, @param:StringRes val title: Int
     NOTIFICATIONS("notifications", R.string.settings_notifications, R.drawable.ic_bell),
     PRIVACY("privacy", R.string.settings_privacy, R.drawable.ic_shield),
     MUTED_USERS("mutedUsers", R.string.settings_muted, R.drawable.ic_megaphone_off),
+    HELP("help", R.string.settings_help, R.drawable.ic_circle_question_mark),
+    LEGAL("legal", R.string.settings_legal, R.drawable.ic_lock),
 }
 
 /**
@@ -60,6 +64,7 @@ fun SettingsRoute(
     val state by preferences.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val wallets = remember(context) { WalletOpener(AndroidWalletPlatform(context)) }
+    val openPage: (SettingsPage) -> Unit = { page -> WebUrl.parse(page.url)?.let(context::openInBrowser) }
     Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_SETTINGS)) {
         ScreenTopBar(stringResource(R.string.destination_settings), back = null, backTag = "")
         val tabs = SettingsSection.entries.map { IconTab(it.icon, stringResource(it.title), SettingsTags.tab(it)) }
@@ -75,6 +80,8 @@ fun SettingsRoute(
                     SettingsSection.MUTED_USERS -> if (known != null) {
                         MutedUsersCard(known.mutedAuthors, reader, openProfile, unmute = { preferences.setMuted(it, false) }, unmuteAll = preferences::unmuteAll)
                     }
+                    SettingsSection.HELP -> HelpCard(openPage)
+                    SettingsSection.LEGAL -> LegalCard(openPage)
                 }
             }
         }
