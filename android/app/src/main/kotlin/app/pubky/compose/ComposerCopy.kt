@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.pubky.R
+import app.pubky.attachments.AttachmentRefusal
+import app.pubky.attachments.AttachmentTypes
 
 /** The words of a composer that depend on what it writes (iOS `ComposerModel`'s copy). */
 internal enum class ComposerCopy(
@@ -39,7 +41,52 @@ internal val ComposeFailure.message: Int
         ComposeFailure.REPLY -> R.string.composer_failed_reply
         ComposeFailure.REPOST -> R.string.composer_failed_repost
         ComposeFailure.EDIT -> R.string.composer_failed_edit
+        ComposeFailure.PICTURE_TOO_LARGE -> R.string.composer_failed_picture_size
+        ComposeFailure.GIF_TOO_LARGE -> R.string.composer_failed_gif_size
+        ComposeFailure.CANNOT_COMPRESS -> R.string.composer_failed_compress
+        ComposeFailure.UNSUPPORTED_TYPE -> R.string.composer_failed_type
     }
+
+/** The one line over the toolbar: why the last publish failed, else what was not attached, a line for each reason. Null when there is neither. */
+@Composable
+internal fun inlineMessage(model: ComposerModel): String? {
+    // Only the lines of a type have a place for it.
+    val types = AttachmentTypes.supportedList
+    val failure = (model.phase as? ComposerModel.Phase.Failed)?.failure
+    if (failure != null) return stringResource(failure.message, types)
+    return model.attachments.refused.map { it.line(types, model.limits.attachments) }.joinToString("\n").ifEmpty { null }
+}
+
+/** What the user reads for the picks refused for one reason: iOS `ComposerModel.rejectionLine`. */
+@Composable
+private fun RefusedPicks.line(types: String, most: Int): String = when (reason) {
+    AttachmentRefusal.UNSUPPORTED_TYPE -> pluralStringResource(R.plurals.composer_refused_type, count, count, types)
+    AttachmentRefusal.PICTURE_TOO_LARGE -> pluralStringResource(R.plurals.composer_refused_picture_size, count, count)
+    AttachmentRefusal.FILE_TOO_LARGE -> pluralStringResource(R.plurals.composer_refused_file_size, count, count)
+    AttachmentRefusal.PHOTO_LOAD_FAILED -> pluralStringResource(R.plurals.composer_refused_picture_load, count, count)
+    AttachmentRefusal.FILE_LOAD_FAILED -> pluralStringResource(R.plurals.composer_refused_file_load, count, count)
+    AttachmentRefusal.EMPTY -> pluralStringResource(R.plurals.composer_refused_empty, count, count)
+    // Once for a pick, however many were left out.
+    AttachmentRefusal.TOO_MANY -> pluralStringResource(R.plurals.composer_refused_some, most, most)
+    AttachmentRefusal.NO_ROOM -> pluralStringResource(R.plurals.composer_refused_all, most, most)
+}
+
+/** What TalkBack says for a tile (iOS `ComposerAttachmentsRow.label`): a picture by its place, anything else by its name too. */
+@Composable
+internal fun attachmentPhrase(item: DraftAttachment, index: Int, count: Int): String {
+    val place = index + 1
+    if (item.isLoading) {
+        val loading = if (item.kind == DraftAttachment.Kind.IMAGE) R.string.composer_a11y_loading_picture else R.string.composer_a11y_loading_file
+        return stringResource(loading, place, count)
+    }
+    val label = when (item.kind) {
+        DraftAttachment.Kind.IMAGE -> return stringResource(R.string.composer_a11y_picture, place, count)
+        DraftAttachment.Kind.VIDEO -> R.string.composer_a11y_video
+        DraftAttachment.Kind.AUDIO -> R.string.composer_a11y_audio
+        DraftAttachment.Kind.FILE -> R.string.composer_a11y_file
+    }
+    return stringResource(label, place, count, item.name.orEmpty())
+}
 
 /** What TalkBack says for the button that publishes. */
 @Composable

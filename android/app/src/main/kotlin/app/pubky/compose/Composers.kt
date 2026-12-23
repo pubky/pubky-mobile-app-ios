@@ -3,6 +3,7 @@ package app.pubky.compose
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.pubky.attachments.AttachmentTools
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
@@ -31,6 +32,8 @@ class Composers(
     store: ComposerDraftStore,
     private val scope: CoroutineScope,
     social: SocialWrites,
+    /** Null attaches nothing. */
+    private val tools: AttachmentTools? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
@@ -90,7 +93,7 @@ class Composers(
         if (open != null || hasEnded || !reader.isOpen) return
         // The draft was still being read when the user deleted it, or the card is of a copy older than the deletion.
         if (context is ComposeContext.Edit && ownPosts.deleted.takesNoEdit(context.post.id)) return
-        open = ComposerModel(context, writes, reader, ownPosts, scope, drafts, draft) { published ->
+        open = ComposerModel(context, writes, reader, ownPosts, scope, drafts, draft, tools) { published ->
             open = null
             notice = PublishNotice.of(published, context)
         }
@@ -135,11 +138,12 @@ class Composers(
         if (deletion == told) deletion = null
     }
 
-    /** The login has ended: its composer closes, and nothing opens or is told any more. */
+    /** The login has ended: its composer closes, and nothing opens or is told any more. The files of what it published go too. */
     fun end() {
         hasEnded = true
         close()
         notice = null
         deletion = null
+        ownPosts.deleteFiles()
     }
 }

@@ -1010,8 +1010,7 @@ Where Android departs from iOS:
 - Pictures and files are actions of the card's one item, where VoiceOver finds a button for each.
 - The viewer leaves the status bar visible: hiding it would move the list behind. A pulled picture follows the finger exactly and zoom
   stops at its limits, without iOS's rubber band.
-- The file being published is not shown from the device, as there is no publishing; the place of a picture seen before is held at its
-  own shape.
+- The place of a picture seen before is held at its own shape.
 
 Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest`, `ViewedMediaTest`,
 `ZoomStateTest`, `MediaOpenerTest` and `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest`, `MediaJourneyTest` and
@@ -1052,7 +1051,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 Where Android departs from iOS: the controls are our own and stay in sight, without a time or a full-screen button; a failure is said in words, where iOS's video
 player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video;
 after its end a video keeps its last picture until the next Play, also when the slider is moved, where iOS goes back to the first one.
-A file the viewer has just published does not play from the device yet: `MediaPlayers.playback` is where its address will be chosen.
+A file the viewer has just published plays from the device (see [Picking](#picking-and-the-composers-row)): `MediaPlayers.playback` chooses where from.
 
 Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding), and, beside a card's pills and menu and for each way into the composer, by `CardActionsJourneyTest`. No test hears the sound or
 unplugs headphones, and nothing was tried with TalkBack speaking.
@@ -1203,7 +1202,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 - Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons and the tags write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. What was
+  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
+  refuses the next file, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
 Where Android departs from iOS, and why:
@@ -1724,6 +1724,9 @@ where `force-stop` and `-S` do not.
 | Repost and quote | The repost pill, Repost without words; again with words | "Reposted", then a post of its own over the original; the original counts both; the same on web | not run |
 | Edit | "More", "Edit post" on one of these, change the text, Edit | "Post updated"; the new text in Home, on its screen and in the profile, and on web | not run |
 | Delete | "More", "Delete post": a post nobody answered, then one with a reply, from its own screen | The first is gone; the second's screen closes and it stays as a placeholder; the same on web a minute later | not run |
+| Post a photo | "+", "Add image", "Photo Library", choose a photo taken with location on, Post without text | The photo in the row, then "Post published" and the photo on top of Home at once and once after a refresh a minute later; on web too, and the file downloaded there names neither place nor camera | not run |
+| Post a file | "Add image", "Choose File", choose a PDF and an MP4 with a sentence, Post | Both named in the row; the MP4 plays in Home at once and a minute later; on web the MP4 plays and the PDF downloads | not run |
+| Retry a photo offline | Choose a photo, `airplane-mode enable`, Post; `disable`, Post again | The failure line with the photo still in the row, then one post with one photo | not run |
 | Follow | Follow someone from their profile; open a list they are in | "Following" at once in both, and after a refresh a minute later; on web they are among the people the viewer follows, and their posts are in Home under Following | not run |
 | Unfollow | Unfollow them from that list, then open their profile | "Follow" in both, also a minute later; on web they are gone from the list | not run |
 | Follow offline | `airplane-mode enable`, press Follow; `disable`, press again | "Follow" again with "Couldn't reach your homeserver…"; then "Following", and one follow on web | not run |
@@ -1804,7 +1807,7 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 
 ## Writing posts
 
-`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. Only the debug build constructs `PostWriteService`: for the
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts of text, pictures and files. Only the debug build constructs `PostWriteService`: for the
 [synthetic feed](#synthetic-feed-debug), over a session that is a map in its own process, and for the [real account](#real-account-debug), over that
 login's session. So only the debug build, launched for the real account, can write to a real homeserver; the release, minified and
 benchmark builds have none of it.
@@ -1841,8 +1844,8 @@ Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scr
 
 ### The composer's state
 
-`ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`, for posts made of
-text, in its four contexts (a post, a reply, a repost or quote, an edit). It belongs to one login and runs in a scope that outlives
+`ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`, without its articles,
+in its four contexts (a post, a reply, a repost or quote, an edit). It belongs to one login and runs in a scope that outlives
 the activity.
 
 - **The text is the field's alone** (`TextFieldState`). The keyboard and the model change it there, and no state is copied back into it, so
@@ -1861,6 +1864,7 @@ the activity.
 - **Post commits what is being composed first**, and so does the choice of a mention. What is sent is the text and the tags of the tap: a letter
   that still reaches the field before it is read-only is neither sent nor kept.
 - **One post per attempt.** The first Post prepares it, and trying again sends the same object. Any change of the text or the tags drops it.
+  With [attachments](#picking-and-the-composers-row) it is kept only when the post may be stored; after any other failure the next try prepares a new one.
   Post does nothing while a publish runs. Once it is accepted: the draft is forgotten, the tags are written, `OwnPosts` records it, and
   the composer is done.
 - **The end of the login** (`NexusReader.isOpen`) is asked after every answer: no further step starts, and nothing is recorded or told.
@@ -1869,7 +1873,7 @@ the activity.
   after the removal.
 - **Mentions** (`MentionRules`, `MentionSearch`) are iOS's: the name or pubky before the caret is searched for 250 ms after the last
   letter, by name and by id, ten people at most, and an answer to older text is dropped. As on iOS and web, muted people are suggested too.
-- What the user is told of a failure is one of six lines (`ComposeFailure`), never what the crate or the homeserver said.
+- What the user is told of a failure is one of a few lines (`ComposeFailure`), never what the crate or the homeserver said.
 
 Tests (JVM): `ComposerModelTest` over the real write path and a scripted session, with the composing done as the input connection does it;
 `MentionRulesTest`; `MentionSearchTest` on a controlled clock; `AccountFeedTest` for a draft saved at any moment of a sign-out.
@@ -1878,7 +1882,7 @@ Tests (JVM): `ComposerModelTest` over the real write path and a scripted session
 
 `Composer` is iOS's `ComposerView` in a window of its own over the app, as the media viewer is: Cancel, the title and Post; the post a reply
 answers, the text beside the viewer's avatar, what is reposted, and the tags, which scroll; and above the keyboard the last failure, then the
-people suggested or the toolbar with `@` and the counter. Photos, files and articles are later work, so their controls are not there.
+people suggested or the toolbar with "Add image", `@` and the counter. Articles are later work, so their control is not there.
 
 - **Leaving.** Cancel and system back do the same: they ask when something would be lost, close when nothing would, and do nothing while a publish runs.
 - **What is answered, reposted or already attached is to look at only** (`ReadOnly`): one item for a listener, without links, buttons or
@@ -2041,7 +2045,7 @@ going away with their screen.
 The screens ask it, and with nothing recorded they show the very objects Nexus gave:
 
 - **Cards** take a post as Nexus gave it and show `OwnPosts.shown` of it and of the post it reposts (`LocalOwnPosts`): the edited text,
-  then the counts, or a tombstone. So does what a reply answers, and an article on its own screen. Tags and attachments are untouched,
+  then the counts, or a tombstone. So does what a reply answers, and an article on its own screen. Tags are untouched,
   so what is blurred stays blurred; whatever draws tags adds the viewer's own itself ([Tagging](#tagging)). The counts are worked out once, from Nexus's.
 - **Home and a profile's lists** (`VisibleFeed`) put the new posts on top and leave out the deleted ones and those by muted authors, new
   ones included. The holder keeps only what Nexus gave, so the cursor, the end and the asking for the next page stay its own. A new
@@ -2062,7 +2066,7 @@ The composer records what is published and edited, and [`Composers.delete`](#the
 ### Drafts
 
 `ComposerDraftStore` keeps one `ComposerDraft` per account: what it is for (a post, or a reply or repost with that whole post, so that it
-reopens without a request), the text, the tags and the tag being typed. There is none of an edit and no photo in it. One file per account in
+reopens without a request), the text, the tags and the tag being typed. There is none of an edit and no photo or file in it. One file per account in
 `noBackupFilesDir/composer-drafts`, written as the [viewer preferences](#viewer-preferences) are (`AccountFiles`, which both use).
 A damaged draft, or one that names another account, counts as none. An explicit sign-out removes every draft after the preferences
 and before the attachments and the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
@@ -2073,7 +2077,7 @@ Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 ## Attachments
 
 `app.pubky.attachments` turns a picked photo or file into what a post uploads: iOS's `PubkyApp/Media/` and
-`AttachmentIntake`. There is no picker or screen yet, and no build uploads anything.
+`AttachmentIntake`. Only the debug build picks and uploads: to the map of its synthetic feed, or to a [real account](#real-account-debug)'s homeserver.
 
 **`AttachmentScratch`** is the drafts' files, in `noBackupFilesDir/attachments` under random names. A file is deleted when its
 attachment is dropped (`remove`). `purge` empties the directory and also stops the copies under way. That works within one instance, so
@@ -2148,7 +2152,45 @@ its files until its post is answered and, if it was refused, rolled back; the ne
 or it is there, and the second never deletes it. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
 deletion whose answer was lost and that the homeserver carries out late.
 
-Tests: `AttachmentPublisherTest` (JVM: the order, both kinds of failure, sending again, two posts with one file, a cancel and the login's end),
+### Picking and the composer's row
+
+"Add image" opens iOS's two items: "Photo Library", the system's photo picker, and "Choose File", its document picker. Neither needs a
+permission. It is not there in an edit, and off while a post is published and once ten are attached.
+
+- **What can be picked.** Photo Library: pictures, HEIC among them, no videos (above). Choose File: every file is offered; JPEG, PNG, GIF and WebP
+  pictures, MP4 and the other types of `AttachmentTypes` are taken, by the extension of the name, and anything else is refused, a `.heic` too.
+- **`DraftAttachments`** is what a composer has. Each pick takes its place at once, as "Loading image" or "Loading file", and Post waits until
+  every one is checked. What is refused leaves, and the line over the toolbar says why, one line to a reason with its count, as on iOS, and is announced. What
+  was picked beyond ten is counted as such. The next pick or removal clears the line.
+- **The row** has a tile for each, with its picture or its icon and name, and a button to remove it, 48 dp like every other. None can be
+  removed while a post is published. A listener hears "Image 1 of 3" or the file's name, "Loading …" and "Remove attachment".
+- **Trying again.** A failure keeps the text and the row. When the post may be stored, the next Post sends the same one and uploads nothing; a
+  changed text, tag or row makes it a new one. A pick that was refused, or taken back while it loaded, changes nothing of it.
+- **Its files** are deleted when one is removed, the draft is discarded or the login ends; those a running publish reads, once it has stopped.
+- **Rotation.** The picker answers the activity, whichever that is by then, and the answer goes to the composer that asked, known by an id in the saved
+  state; to no other, and once.
+- **Process death.** A [draft](#drafts) has no attachments, as on iOS. When the system ends the process, also behind an open picker, the text
+  comes back, the row is empty, and what the picker answers then is dropped. Nothing says so. A draft of attachments alone is
+  gone, and no composer opens. The files left behind go at the next start.
+
+**A new post shows its files from the device** (`LocalFiles`, iOS's `LocalPostsModel`): in Home, on its own screen, in the viewer and in the
+players, for 15 minutes after it was published, also once Nexus has the post but not yet its files. The copies are deleted when a list
+is loaded or a post published after that, and at the end of the login. A video that is playing when the time is up starts again from the CDN, as on iOS.
+Content cannot lead to a file: the path goes beside the address, never in it, and `Pictures` and the player still refuse a `file:` address.
+A file that is no picture, video or audio opens its CDN address in the browser, as on iOS, which fails until the CDN has it.
+
+Where Android departs from iOS: a file's name is asked of its provider in the background, so a file that will be refused holds a place for a
+moment, where iOS refuses it by name at once; the document picker does not grey out what is refused; "Choose File" has a file's icon; a phone
+without the photo picker gets the system's document picker for it, which can return more than there is room for; a
+phone without either says that the items could not be loaded. An empty file has a line of its own.
+
+Tests: `ComposerAttachmentsTest`, `LocalFilesTest` and, for a sign-out during an upload, `AccountFeedTest` (JVM); `AttachmentsJourneyTest` (emulator, synthetic feed) from the picker's answer to the
+published post, with files of the system's MediaStore; `ComposerScreenTest` for 320 dp with twice the text size. The system's pickers themselves
+are not opened by a test, and nothing was tried with TalkBack speaking.
+
+### Tests of the parts
+
+`AttachmentPublisherTest` (JVM: the order, both kinds of failure, sending again, two posts with one file, a cancel and the login's end),
 `AttachmentUploadServiceTest`, `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `RustMediaFilesTest` (`rust-adapter`) and
 `StagedUploadTest`, the descriptor from a path and what staging and hashing 100 MiB allocate; the testnet's `deleteLeavesNothing`, a real
 upload and rollback; `StagingTest` over the platform's resolver and pipes and the system's

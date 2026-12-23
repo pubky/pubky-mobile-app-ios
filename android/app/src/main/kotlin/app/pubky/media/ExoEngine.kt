@@ -13,6 +13,7 @@ import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -24,7 +25,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import okhttp3.Call
 
 /**
- * The real player: Media3's ExoPlayer for the one file at [url]. It reads that file and nothing it may name (no playlists), keeps
+ * The real player: Media3's ExoPlayer for the one file at [url], a `file:` address or one [source] is asked for. It reads that file and nothing it may name (no playlists), keeps
  * nothing on disk, and logs nothing: Media3's messages can hold the address. Audio focus is [PlaybackCoordinator]'s, because
  * ExoPlayer keeps it while paused.
  */
@@ -35,7 +36,7 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
 
     init {
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
-        val lengths = Lengths(OkHttpDataSource.Factory(source))
+        val lengths = Lengths(if (url.startsWith("file:")) FileDataSource.Factory() else OkHttpDataSource.Factory(source))
         val files = ProgressiveMediaSource.Factory(lengths).setLoadErrorHandlingPolicy(Retries(lengths))
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context), files)
             // There is one quality. The default meter also watches the kind of network, which takes a permission.

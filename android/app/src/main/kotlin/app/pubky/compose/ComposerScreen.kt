@@ -77,6 +77,7 @@ import app.pubky.ui.theme.Spacing
 @Composable
 internal fun Composer(model: ComposerModel, close: () -> Unit) {
     // Outside the window, whose saved state is another: the question stays open through a rotation.
+    val pickers = rememberComposerPickers(model)
     var asksToDiscard by rememberSaveable { mutableStateOf(false) }
     val cancel = {
         when {
@@ -101,7 +102,7 @@ internal fun Composer(model: ComposerModel, close: () -> Unit) {
         // Before Android 11 the keyboard's insets reach only a window that asks to be resized for it.
         @Suppress("DEPRECATION")
         SideEffect { window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
-        ComposerContent(model, cancel)
+        ComposerContent(model, pickers, cancel)
         if (asksToDiscard) {
             DiscardQuestion(
                 title = stringResource(ComposerCopy.of(model.context).discard),
@@ -117,12 +118,12 @@ internal fun Composer(model: ComposerModel, close: () -> Unit) {
 }
 
 /**
- * What is in the composer's window: Cancel, the title and Post; what is answered, the text beside the viewer's avatar, what is
- * reposted, and the tags, which scroll; and above the keyboard the last failure and the suggested people or the toolbar.
+ * What is in the composer's window: Cancel, the title and Post; what is answered, the text beside the viewer's avatar, its
+ * attachments, what is reposted, and the tags, which scroll; and above the keyboard the last failure and the suggested people or the toolbar.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun ComposerContent(model: ComposerModel, cancel: () -> Unit) {
+internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, cancel: () -> Unit) {
     val text = remember { FocusRequester() }
     LaunchedEffect(Unit) { text.requestFocus() }
     // Every change of the text, the caret and what is being composed, once it is in place: the field itself is never told back.
@@ -152,7 +153,7 @@ internal fun ComposerContent(model: ComposerModel, cancel: () -> Unit) {
                     .padding(start = Spacing.s4, end = Spacing.s4, top = Spacing.s4, bottom = Spacing.s6)
                     .heightIn(min = 240.dp),
             ) { ComposerBody(model, text) }
-            ComposerBar(model, Modifier.heightIn(max = barHeight)) { text.requestFocus() }
+            ComposerBar(model, pickers, Modifier.heightIn(max = barHeight)) { text.requestFocus() }
         }
     }
 }
@@ -221,6 +222,7 @@ private fun ComposerBody(model: ComposerModel, focus: FocusRequester) {
         Avatar(name = model.author?.name, size = AVATAR, user = model.author)
         ComposerTextField(model, focus, Modifier.weight(1f).padding(top = 10.dp))
     }
+    ComposerAttachments(model, beside)
     when (context) {
         is ComposeContext.Edit -> EditedFiles(context.post, beside)
         is ComposeContext.Repost -> ComposerOriginal(context.original, model.mentionNames, beside)

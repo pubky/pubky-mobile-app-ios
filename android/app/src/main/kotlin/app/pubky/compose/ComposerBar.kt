@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,32 +46,35 @@ import app.pubky.ui.theme.Spacing
 import java.util.Locale
 
 /**
- * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure, then the people suggested for the mention being typed, or
- * else the toolbar with `@` and the counter. A person chosen and `@` go back to the text ([toText]).
+ * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure or what
+ * was not attached, then the people suggested for the mention being typed, or
+ * else the toolbar with `@`, "Add image" and the counter. A person chosen and `@` go back to the text ([toText]).
  */
 @Composable
-internal fun ComposerBar(model: ComposerModel, modifier: Modifier, toText: () -> Unit) {
+internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, modifier: Modifier, toText: () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         HorizontalDivider(thickness = Dp.Hairline, color = PubkyColors.Border)
-        (model.phase as? ComposerModel.Phase.Failed)?.let { failed ->
+        val suggested = model.mentions.suggestions
+        inlineMessage(model)?.let { message ->
             Text(
-                text = stringResource(failed.failure.message),
+                text = message,
                 style = CaptionStyle,
                 color = PubkyColors.Destructive,
                 modifier = Modifier
+                    // Several lines of large text take what the toolbar leaves, and scroll.
+                    .then(if (suggested.isEmpty()) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier)
                     .fillMaxWidth()
                     .padding(horizontal = Spacing.s4, vertical = Spacing.s2)
                     .testTag(TestTags.COMPOSER_ERROR)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        val suggested = model.mentions.suggestions
-        if (suggested.isEmpty()) Toolbar(model, toText) else Suggestions(suggested) { if (model.choose(it)) toText() }
+        if (suggested.isEmpty()) Toolbar(model, pickers, toText) else Suggestions(suggested) { if (model.choose(it)) toText() }
     }
 }
 
 @Composable
-private fun Toolbar(model: ComposerModel, toText: () -> Unit) {
+private fun Toolbar(model: ComposerModel, pickers: ComposerPickers, toText: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = Spacing.s2),
@@ -86,6 +91,7 @@ private fun Toolbar(model: ComposerModel, toText: () -> Unit) {
                 modifier = Modifier.size(20.dp),
             )
         }
+        if (model.attachesFiles) AddImageButton(model, pickers)
         Spacer(Modifier.weight(1f))
         val spoken = counterPhrase(model)
         Text(

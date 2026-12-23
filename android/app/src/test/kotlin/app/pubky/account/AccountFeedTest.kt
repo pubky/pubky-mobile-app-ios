@@ -3,6 +3,10 @@ package app.pubky.account
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import app.pubky.Feed
 import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.DeclaredFile
+import app.pubky.attachments.FakeMediaFiles
+import app.pubky.attachments.PickOrigin
+import app.pubky.attachments.PickedContent
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
@@ -51,6 +55,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -61,6 +66,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -75,6 +81,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
+import java.io.File
 import kotlin.coroutines.CoroutineContext
 
 private const val OTHER = "synthetic-other"
@@ -168,7 +175,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             private set
 
         private fun countedComposers(): Composers.Factory {
-            val factory = graph.composers(FakeSocialObjects())
+            val factory = graph.composers(FakeSocialObjects(), FakeMediaFiles())
             return Composers.Factory { reader, ownPosts, login -> factory.composers(reader, ownPosts, login).also { composersMade++ } }
         }
 
@@ -699,6 +706,58 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             assertEquals(name, listOf("old", "new"), tagging.own.shown(post, own).map { it.label })
             assertEquals(name, 1, next.writes.size)
         }
+    }
+
+    /** The sign-out empties the folder while two uploads still read from it. A third file and the post were to follow. */
+    @Test
+    fun aSignOutDuringAnUploadSendsNothingMoreSaysNothingAndLeavesNoFile() = onProcess { process ->
+        val folder = disk.root.resolve("attachments")
+        val session = restore(process, session())
+        val answer = CompletableDeferred<Unit>()
+        val read = mutableListOf<Int>()
+        session.beforeWrite = { write ->
+            File(checkNotNull(write.text)).inputStream().use {
+                // The request is out, and does not hear of the cancellation.
+                withContext(NonCancellable) { answer.await() }
+                read += it.readBytes().size
+            }
+        }
+        val before = process.composers
+        val composer = compose(process, "Hello")
+        composer.attach(List(3) { Document("$it.pdf", ByteArray(it + 1)) }, PickOrigin.DOCUMENTS)
+        // They are copied on threads of their own.
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (composer.attachments.isLoading && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+            runCurrent()
+        }
+        assertEquals(3, folder.list().orEmpty().size)
+        composer.publish()
+        runCurrent()
+        assertEquals(2, session.writes.size)
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.graph.engine.state.value)
+        assertEquals("emptied though it is still read", emptyList<String>(), folder.list().orEmpty().toList())
+        assertEquals(emptyList<Int>(), read)
+
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("both were read to their end", setOf(1, 2), read.toSet())
+        assertEquals("nothing followed", 2, session.writes.size)
+        assertFalse("${composer.phase}", composer.phase is ComposerModel.Phase.Failed)
+        assertNull(before.open)
+        assertNull(before.notice)
+        assertEquals(emptyList<String>(), folder.list().orEmpty().toList())
+    }
+
+    private class Document(private val name: String, private val bytes: ByteArray) : PickedContent {
+        override fun declared() = DeclaredFile(name, bytes.size.toLong())
+
+        override fun open() = bytes.inputStream()
+
+        override fun cancel() = Unit
     }
 
     @Test

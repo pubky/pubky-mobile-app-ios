@@ -3,10 +3,12 @@ package app.pubky.compose
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.pubky.attachments.UploadedAttachment
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedSort
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusPost
 import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
@@ -19,8 +21,8 @@ import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
 
 /**
- * The posts, replies, quotes and reposts the viewer published, as Nexus will report them: iOS `LocalPostsModel`, for posts made of
- * text. One is merged into a list until a loaded list has it ([reconcile]), or its time is up ([OwnPosts]).
+ * The posts, replies, quotes and reposts the viewer published, as Nexus will report them: iOS `LocalPostsModel`, with the
+ * files they carry ([files]). One is merged into a list until a loaded list has it ([reconcile]), or its time is up ([OwnPosts]).
  *
  * A count is Nexus's from before the earliest of them plus all of them, or Nexus's count now when that is higher: Nexus's count now plus
  * all of them would take a post twice once Nexus has indexed it and no list has brought it yet. That still happens to the viewer's own
@@ -50,7 +52,9 @@ class PublishedPosts internal constructor(
     /** In the order they were recorded. */
     private var entries by mutableStateOf(emptyList<Entry>())
 
-    internal val isEmpty: Boolean get() = entries.isEmpty()
+    internal val files = LocalFiles(now)
+
+    internal val isEmpty: Boolean get() = entries.isEmpty() && files.isEmpty
 
     private fun current(): List<Entry> {
         if (entries.isEmpty() || !reader.isOpen) return emptyList()
@@ -63,7 +67,7 @@ class PublishedPosts internal constructor(
      * Then the cached pages that lack it are dropped.
      *
      * [author] is the viewer. [parentReplyCount] is what the composer showed as the parent's replies, before this one; [original] is
-     * the post it reposts, with the count from before.
+     * the post it reposts, with the count from before. [uploads] are its files, in its order, which are kept here from now on.
      */
     suspend fun record(
         post: PreparedPost,
@@ -71,14 +75,17 @@ class PublishedPosts internal constructor(
         author: NexusUserDetails?,
         parentReplyCount: Long? = null,
         original: EmbeddedPost? = null,
+        uploads: List<UploadedAttachment> = emptyList(),
     ) {
         if (post.login != login || !reader.isOpen) return
         val recordedAt = now()
         val id = post.compositeId
         val parent = compositeIdOf(post.parentUrl)
         val reposted = compositeIdOf(post.repostedUrl)
+        val details = uploads.map { LocalFiles.describe(it.url, it.attachment, login.owner, recordedAt) }
+        files.record(uploads, details, recordedAt)
         entries = current().filterNot { it.post.id == id } + Entry(
-            post = synthesized(post, writtenTags, author, recordedAt, original),
+            post = synthesized(post, writtenTags, author, recordedAt, original, details),
             parentCompositeId = parent,
             parentReplyCount = parentReplyCount,
             repostedCompositeId = reposted,
@@ -111,8 +118,9 @@ class PublishedPosts internal constructor(
         return checkNotNull(earlier[known].viewerPosts) + posts.size to checkNotNull(earlier[known].viewerReplies) + replies.size
     }
 
-    /** Forgets what [loaded], a list Nexus gave, has by now, and what is too old. */
+    /** Forgets what [loaded], a list Nexus gave, has by now, and what is too old. The files of a post stay until their own time is up. */
     fun reconcile(loaded: List<TimelinePost>) {
+        files.dropExpired()
         if (entries.isEmpty()) return
         val ids = loaded.mapTo(HashSet()) { it.id }
         val kept = current().filterNot { it.post.id in ids }
@@ -178,6 +186,7 @@ class PublishedPosts internal constructor(
         author: NexusUserDetails?,
         indexedAt: Long,
         original: EmbeddedPost?,
+        files: List<NexusFileDetails>,
     ): TimelinePost {
         // Those of a plain repost are on the post it reposts.
         val tags = if (post.isPlainRepost) emptyList() else writtenTags.map { NexusTag(it, listOf(login.owner), taggersCount = 1, relationship = true) }
@@ -190,13 +199,14 @@ class PublishedPosts internal constructor(
                     author = login.owner,
                     kind = post.kind.wire,
                     uri = post.version.url,
+                    attachments = post.attachments.ifEmpty { null },
                 ),
                 counts = NexusPostCounts(tags = tags.size.toLong(), uniqueTags = tags.size.toLong(), replies = 0, reposts = 0),
                 tags = tags,
                 relationships = NexusPostRelationships(replied = post.parentUrl, reposted = post.repostedUrl, mentioned = emptyList()),
             ),
             author = author,
-            attachments = emptyList(),
+            attachments = files,
             original = original,
         )
     }

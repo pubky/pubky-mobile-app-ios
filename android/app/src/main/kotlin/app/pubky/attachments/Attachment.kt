@@ -25,7 +25,7 @@ data class PreparedAttachment(
     override fun toString(): String = "PreparedAttachment(<redacted>)"
 }
 
-/** Why a pick is not attached: iOS's `AttachmentRejection`. The copy comes with the composer. */
+/** Why a pick is not attached: iOS's `AttachmentRejection`. */
 enum class AttachmentRefusal {
     /** The provider failed, gave nothing or gave one of this app's own files, or there was no room for the copy. */
     PHOTO_LOAD_FAILED,
@@ -40,6 +40,12 @@ enum class AttachmentRefusal {
 
     /** Any other file over [AttachmentTypes.MAX_FILE_BYTES]. */
     FILE_TOO_LARGE,
+
+    /** The draft can hold only some of the pick. Not the intake's to say, as [NO_ROOM]: the rest was not looked at. */
+    TOO_MANY,
+
+    /** The draft was full before. */
+    NO_ROOM,
 }
 
 sealed interface IntakeResult {

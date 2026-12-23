@@ -70,6 +70,7 @@ import app.pubky.home.PLACEHOLDER_SHAPE
 import app.pubky.home.SINGLE_MAX_HEIGHT
 import app.pubky.home.TILE_POINTS
 import app.pubky.home.isVideo
+import app.pubky.home.localFile
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.pictures.LocalPictures
 import app.pubky.pictures.PictureRequest
@@ -239,7 +240,8 @@ private fun PicturePage(file: NexusFileDetails, pulled: MutableFloatState, scope
 private fun rememberFullPicture(file: NexusFileDetails): PicturePhase {
     val pictures = LocalPictures.current ?: return PicturePhase.Failed
     val density = LocalDensity.current.density
-    val full = remember(file, pictures) { PictureRequest.largest(pictures.urls.full(file)) }
+    val local = localFile(file)
+    val full = remember(file, local, pictures) { PictureRequest.largest(pictures.urls.full(file), local) }
     var phase by remember(full) {
         val small = pictures.urls.attachment(file)
         val requests = listOf(full) + listOf(SINGLE_MAX_HEIGHT, TILE_POINTS).map { PictureRequest.of(small, it.value, density) }
@@ -256,7 +258,8 @@ private fun rememberFullPicture(file: NexusFileDetails): PicturePhase {
 @Composable
 private fun VideoPage(file: NexusFileDetails) {
     val players = LocalPictures.current?.players
-    val playback = remember(players, file) { players?.playback(file) }
+    val local = localFile(file)
+    val playback = remember(players, file, local) { players?.playback(file, local) }
     if (playback != null) {
         Box(Modifier.fillMaxSize().testTag(TestTags.viewerPage(file.uri)), contentAlignment = Alignment.Center) {
             VideoAttachment(file, playback, Modifier.aspectRatio(PLACEHOLDER_SHAPE).clip(CardShape).background(PubkyColors.Secondary))

@@ -1,5 +1,7 @@
 package app.pubky.debug
 
+import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.AttachmentTools
 import app.pubky.compose.ComposeRules
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
@@ -14,12 +16,14 @@ import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationReport
 import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.SessionHolder
 import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import java.io.File
 import java.util.Collections
 
 /**
@@ -41,6 +45,15 @@ class ScriptedWrites(
 
         /** The post is taken and none of its tags. */
         FAIL_TAGS("failTags"),
+
+        /** The next file of a post is refused. */
+        FAIL_UPLOAD("failUpload"),
+
+        /** The next post is refused for certain, after its files were taken. */
+        REFUSE_POST("refusePost"),
+
+        /** The next post is stored, and its answer lost. */
+        LOSE_ANSWER("loseAnswer"),
     }
 
     private val session = Session()
@@ -49,16 +62,20 @@ class ScriptedWrites(
     /** The made-up viewer's login, which the feed has to have too. */
     val login = holder.install(session)
 
-    /** Each file asked to be stored, in order, whatever came of it: address and text. */
+    /** Each file asked to be stored, in order, whatever came of it: address and text, which a file has none of. */
     val sent: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
 
     /** The address of each file asked to be deleted, in order, whatever came of it. */
     val deleted: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
-    /** For a feed of [login]: what is published in another is not shown. */
-    fun composers(drafts: ComposerDraftStore, scope: CoroutineScope) = Composers.Factory { reader, ownPosts, _ ->
+    /** For tests: sees each file as it is uploaded. */
+    @Volatile var onUpload: (url: String, file: File) -> Unit = { _, _ -> }
+
+    /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached. */
+    fun composers(drafts: ComposerDraftStore, scope: CoroutineScope, scratch: AttachmentScratch? = null) = Composers.Factory { reader, ownPosts, _ ->
         val posts = SyntheticPosts(PostWriteService(holder, login, RustSocialObjects))
-        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, RustSocialObjects))
+        val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
+        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, RustSocialObjects), tools)
     }
 
     /** For tests: while it is there and not completed, nothing is answered. */
@@ -66,6 +83,8 @@ class ScriptedWrites(
 
     private suspend fun answer(url: String) {
         val isTag = "/tags/" in url
+        val isFile = "/files/" in url
+        val isPost = "/posts/" in url
         val asked = script
         held?.join()
         delay(if (asked == Script.SLOW && !isTag) SLOW_MILLIS else latencyMillis)
@@ -75,6 +94,10 @@ class ScriptedWrites(
                 throw GrantException.Network()
             }
             asked == Script.FAIL_TAGS && isTag -> throw GrantException.Network()
+            asked == Script.FAIL_UPLOAD && isFile || asked == Script.REFUSE_POST && isPost -> {
+                script = Script.SUCCESS
+                throw GrantException.Server(400)
+            }
         }
     }
 
@@ -128,12 +151,22 @@ class ScriptedWrites(
 
         override suspend fun putText(url: String, text: String) {
             sent += url to text
+            val losesAnswer = script == Script.LOSE_ANSWER && "/posts/" in url
             answer(url)
             stored[url] = text
+            if (losesAnswer) {
+                script = Script.SUCCESS
+                throw GrantException.Network()
+            }
         }
 
-        /** The composer picks no file yet. */
-        override suspend fun putFile(url: String, filePath: String): Unit = throw GrantException.Closed()
+        /** Its bytes are not kept: a file can have a hundred megabytes, and the device's copy is what is shown. */
+        override suspend fun putFile(url: String, filePath: String) {
+            sent += url to ""
+            onUpload(url, File(filePath))
+            answer(url)
+            stored[url] = ""
+        }
 
         override suspend fun delete(url: String) {
             deleted += url

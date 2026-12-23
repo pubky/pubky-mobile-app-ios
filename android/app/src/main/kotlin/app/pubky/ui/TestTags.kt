@@ -213,6 +213,15 @@ object TestTags {
     const val COMPOSER_REPOST_PREVIEW = "composer.repostPreview"
     const val COMPOSER_EDIT_ATTACHMENTS = "composer.editAttachments"
 
+    const val COMPOSER_ADD_IMAGE = "composer.photoButton"
+    const val COMPOSER_PICK_PHOTOS = "composer.pickPhotos"
+    const val COMPOSER_PICK_FILES = "composer.pickFiles"
+    const val COMPOSER_ATTACHMENTS = "composer.attachments"
+
+    fun composerAttachment(index: Int): String = "composer.attachment.$index"
+
+    fun composerRemoveAttachment(index: Int): String = "composer.removeAttachment.$index"
+
     fun composerTag(label: String): String = "composer.tag.$label"
 
     fun composerDerivedTag(label: String): String = "composer.derivedTag.$label"

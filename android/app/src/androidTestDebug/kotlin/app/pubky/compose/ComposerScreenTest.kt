@@ -10,10 +10,12 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
+import app.pubky.attachments.PickOrigin
+import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
@@ -39,6 +43,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The composer's screen by itself; `ComposerJourneyTest` has the app around it. */
 @RunWith(AndroidJUnit4::class)
@@ -136,6 +142,41 @@ class ComposerScreenTest {
     }
 
     @Test
+    fun attachmentsAreNamedAndInReachOnANarrowScreenWithTwiceTheTextSize() {
+        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val named = TestProvider(app).serve(ByteArray(3)).apply { name = "A song with a long name.mp3" }
+        val refused = TestProvider(app).apply { name = "drawing.svg" }
+        val isAnswered = CountDownLatch(1)
+        val hanging = TestProvider(app).apply { open = { isAnswered.await(20, TimeUnit.SECONDS); null } }
+        try {
+            compose.runOnUiThread { rig.model.attach(listOf(named, refused).map { it.content() }, PickOrigin.DOCUMENTS) }
+            waitFor { exists(TestTags.COMPOSER_ERROR) && !rig.model.attachments.isLoading }
+            val fixed = listOf(TestTags.COMPOSER_MENTION, TestTags.COMPOSER_ADD_IMAGE, TestTags.COMPOSER_COUNTER)
+            val bounds = fixed.map { node(it).assertIsDisplayed().getBoundsInRoot() }
+            bounds.forEach { assertTrue("$it", it.left >= 0.dp && it.right <= 320.dp && it.bottom <= 480.dp) }
+            bounds.zipWithNext { left, right -> assertTrue("apart", left.right <= right.left) }
+            node(TestTags.COMPOSER_ADD_IMAGE).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            node(TestTags.COMPOSER_ERROR).assertIsDisplayed()
+
+            compose.runOnUiThread { rig.model.attach(listOf(hanging.content()), PickOrigin.PHOTO_LIBRARY) }
+            waitFor { exists(TestTags.composerAttachment(1)) }
+            assertEquals(rig.target.getString(R.string.composer_a11y_audio, 1, 2, "A song with a long name.mp3"), described(TestTags.composerAttachment(0)))
+            assertEquals(rig.target.getString(R.string.composer_a11y_loading_picture, 2, 2), described(TestTags.composerAttachment(1)))
+            node(TestTags.COMPOSER_POST).assertIsNotEnabled()
+            // Up to the row, then along it: one call scrolls only the nearest of the two.
+            node(TestTags.COMPOSER_ATTACHMENTS).performScrollTo()
+            val remove = node(TestTags.composerRemoveAttachment(1)).performScrollTo().assertIsDisplayed()
+            assertEquals(string(R.string.composer_a11y_remove_attachment), described(TestTags.composerRemoveAttachment(1)))
+            remove.performClick()
+            waitFor { !exists(TestTags.composerAttachment(1)) }
+            node(TestTags.COMPOSER_POST).assertIsEnabled()
+        } finally {
+            isAnswered.countDown()
+        }
+    }
+
+    @Test
     fun aModeratedPostStaysCoveredAboveAReply() = assertCovered(TestTags.COMPOSER_PARENT) { ComposeContext.Reply(it) }
 
     @Test
@@ -168,7 +209,7 @@ class ComposerScreenTest {
             rig.Around {
                 // A window of its own does not take the size of what is around it.
                 if (size != null) {
-                    DeviceConfigurationOverride(size) { ComposerContent(rig.model, cancel = {}) }
+                    DeviceConfigurationOverride(size) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
                 } else if (isOpen) {
                     Composer(rig.model, close = { isOpen = false })
                 }

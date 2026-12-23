@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
+import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.AttachmentTools
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.moderation.LocalProtections
@@ -11,6 +13,8 @@ import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
 import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.RustMediaFiles
+import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -29,7 +33,7 @@ internal class ComposerRig(opened: ComposerRig.() -> ComposeContext = { ComposeC
     private val feed = checkNotNull(container.feed(target))
     private val scope = MainScope()
     val writes = RecordedWrites()
-    val model = ComposerModel(opened(), writes, feed.reader, feed.ownPosts, scope)
+    val model = ComposerModel(opened(), writes, feed.reader, feed.ownPosts, scope, tools = AttachmentTools.of(SessionHolder(), writes.login, writes, RustMediaFiles, AttachmentScratch(File(cacheRoot, "attachments"))))
 
     val text: String get() = model.textField.text.toString()
 
@@ -55,6 +59,7 @@ internal class RecordedWrites : PostWrites {
     val published = mutableListOf<PreparedPost>()
     var failures = 0
     var gate: CompletableDeferred<Unit>? = null
+    val login = SessionLogin(SyntheticNexus.VIEWER.id, epoch = 0)
     private var made = 0
 
     override fun storedLabel(label: String): String? = ComposeRules.trimmed(label).lowercase().takeIf { it.isNotEmpty() && ' ' !in it }
@@ -69,7 +74,7 @@ internal class RecordedWrites : PostWrites {
         val id = "MADE${++made}"
         val url = "pubky://${SyntheticNexus.VIEWER.id}/pub/pubky.app/posts/$id"
         return PreparedPost(
-            login = SessionLogin(SyntheticNexus.VIEWER.id, epoch = 0),
+            login = login,
             version = PostVersion(id, id, url, "$url/$id.json", "{}"),
             content = ComposeRules.trimmed(content),
             kind = PostKind.NOTE,

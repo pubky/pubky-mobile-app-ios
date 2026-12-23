@@ -29,6 +29,8 @@ data class ComposeLimits(
     val tags: Int,
     /** Characters of one tag. */
     val tagLength: Int = 20,
+    /** Files of one post. */
+    val attachments: Int = 10,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
@@ -39,6 +41,7 @@ data class ComposeLimits(
                 postLength = limit("postNoteContentMaxLength") ?: 2_000,
                 tags = limit("feedTagsMaxCount") ?: 5,
                 tagLength = limit("tagLabelMaxLength") ?: 20,
+                attachments = limit("postAttachmentsMaxCount") ?: 10,
             )
         }
     }

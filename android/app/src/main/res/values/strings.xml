@@ -347,6 +347,55 @@
     <string name="composer_failed_reply">Could not post reply. Try again.</string>
     <string name="composer_failed_repost">Could not repost. Try again.</string>
     <string name="composer_failed_edit">Could not update post. Try again.</string>
+    <string name="composer_failed_picture_size">Image is too large. Maximum size is 20MB.</string>
+    <string name="composer_failed_gif_size">This GIF exceeds the 5MB upload limit and cannot be compressed. Please use a smaller GIF.</string>
+    <string name="composer_failed_compress">Image could not be compressed below 5MB. Please use a smaller or lower-resolution image.</string>
+    <string name="composer_failed_type">Unsupported file type. Supported: %1$s.</string>
+    <!-- Attachments (iOS ComposerModel.rejectionLine): how many were refused, and for a type the list of those that are taken. -->
+    <string name="composer_add_image">Add image</string>
+    <string name="composer_pick_photos">Photo Library</string>
+    <string name="composer_pick_files">Choose File</string>
+    <plurals name="composer_refused_type">
+        <item quantity="one">Unsupported file type. Supported: %2$s.</item>
+        <item quantity="other">%1$d files have an unsupported type. Supported: %2$s.</item>
+    </plurals>
+    <plurals name="composer_refused_picture_size">
+        <item quantity="one">Image exceeds the 20MB limit.</item>
+        <item quantity="other">%1$d images exceed the 20MB limit.</item>
+    </plurals>
+    <plurals name="composer_refused_file_size">
+        <item quantity="one">File exceeds the 100MB limit.</item>
+        <item quantity="other">%1$d files exceed the 100MB limit.</item>
+    </plurals>
+    <plurals name="composer_refused_picture_load">
+        <item quantity="one">An image could not be loaded.</item>
+        <item quantity="other">%1$d images could not be loaded.</item>
+    </plurals>
+    <plurals name="composer_refused_file_load">
+        <item quantity="one">A file could not be loaded.</item>
+        <item quantity="other">%1$d files could not be loaded.</item>
+    </plurals>
+    <plurals name="composer_refused_empty">
+        <item quantity="one">File is empty.</item>
+        <item quantity="other">%1$d files are empty.</item>
+    </plurals>
+    <!-- By the most files a post can have, however many were left out. -->
+    <plurals name="composer_refused_some">
+        <item quantity="one">Maximum %1$d file allowed. Some files were not added.</item>
+        <item quantity="other">Maximum %1$d files allowed. Some files were not added.</item>
+    </plurals>
+    <plurals name="composer_refused_all">
+        <item quantity="one">Maximum %1$d file allowed</item>
+        <item quantity="other">Maximum %1$d files allowed</item>
+    </plurals>
+    <!-- What TalkBack says for an attachment: "Loading image 1 of 3", "Audio 2 of 3, song.mp3". -->
+    <string name="composer_a11y_loading_picture">Loading image %1$d of %2$d</string>
+    <string name="composer_a11y_loading_file">Loading file %1$d of %2$d</string>
+    <string name="composer_a11y_picture">Image %1$d of %2$d</string>
+    <string name="composer_a11y_video">Video %1$d of %2$d, %3$s</string>
+    <string name="composer_a11y_audio">Audio %1$d of %2$d, %3$s</string>
+    <string name="composer_a11y_file">File %1$d of %2$d, %3$s</string>
+    <string name="composer_a11y_remove_attachment">Remove attachment</string>
     <!-- What TalkBack says for the post that is answered or reposted: who wrote it and what is in it (iOS ComposerParentContent). -->
     <string name="composer_a11y_replying">Replying to %1$s: %2$s</string>
     <string name="composer_a11y_reposting">Reposting %1$s: %2$s</string>
