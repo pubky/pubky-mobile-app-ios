@@ -1,5 +1,7 @@
 package app.pubky.attachments
 
+import kotlin.math.abs
+
 /** Where the samples of one track are in the file, checked: its chunks are in order, do not overlap, and hold exactly its samples. */
 internal class SampleTables(
     /** Of each sample. */
@@ -40,6 +42,14 @@ internal class TrackHeader(
     val height: Int,
 )
 
+/** The times of a track's samples together, in its own timescale. */
+internal class Times(
+    /** When the last picture or sound is over. */
+    val end: Long,
+    /** What rounding and a guessed last sample can add: the longest sample, or a tenth of a second. */
+    val margin: Long,
+)
+
 /** Of `elst`. [mediaTime] is -1 for a pause, and [rate] 1 for playing or 0 for one picture held. */
 internal class Edit(val duration: Long, val mediaTime: Long, val rate: Int)
 
@@ -75,8 +85,12 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
             val isLong = header.version(newest = 1) == 1
             header.skip(if (isLong) 16 else 8)
             val timescale = header.timescale()
-            // The duration is worked out anew: it may be that of a track that is not kept. Then rate, volume and what is reserved.
-            header.skip((if (isLong) 8L else 4L) + 16)
+            // The duration is worked out anew: it may be that of a track that is not kept.
+            header.skip(if (isLong) 8 else 4)
+            // At another speed than 1.
+            if (header.i32() != ONE) unsupported()
+            // Volume, and what is reserved.
+            header.skip(12)
             val matrix = header.matrix()
 
             val kept = mutableListOf<KeptTrack>()
@@ -98,7 +112,11 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
             if (kept.count { it.isVideo } != 1 || kept.size > 2) unsupported()
             checkPlaces(kept.map { it.samples }, dropped, boxes.filter { it.type == "mdat" })
             // The video first, whatever the order was.
-            return Mp4Movie(timescale, matrix, kept.sortedByDescending { it.isVideo })
+            val movieTracks = kept.sortedByDescending { it.isVideo }
+            checkEdits(movieTracks, timescale)
+            // It may be turned already.
+            checkPlace(matrix, sizes(movieTracks[0]).flatMap { (width, height) -> listOf(width to height, height to width) })
+            return Mp4Movie(timescale, matrix, movieTracks)
         }
 
         private fun checkBrand() {
@@ -130,10 +148,11 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
 
             val samples = samples(table)
             val count = samples.sizes.size
-            if (isVideo && count == 0) damaged()
+            // Without a picture. One empty sample among others stays: no recorder is known to write it, and it carries nothing.
+            if (isVideo && samples.byteCounts.all { it == 0 }) damaged()
             val offsets = table.only("ctts")?.let(file::fields)
             val offsetsVersion = offsets?.version(newest = 1) ?: 0
-            return KeptTrack(
+            val kept = KeptTrack(
                 isVideo = isVideo,
                 header = trackHeader(track.required("tkhd")),
                 timescale = timescale,
@@ -149,6 +168,67 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
                 offsetsVersion = offsetsVersion,
                 syncSamples = table.only("stss")?.let { syncSamples(it, count) },
             )
+            checkPlace(kept.header.matrix, if (isVideo) sizes(kept) else emptyList())
+            return kept
+        }
+
+        /** Of the picture, in the matrix's unit: as it is shown, and as it is encoded. */
+        private fun sizes(video: KeptTrack): List<Pair<Long, Long>> = listOf(
+            video.header.width.toLong() to video.header.height.toLong(),
+            video.entry.width.toLong() * ONE to video.entry.height.toLong() * ONE,
+        )
+
+        /** A picture that is turned or mirrored is moved back into sight, by its own size, or not at all, as Android writes it. */
+        private fun checkPlace(matrix: IntArray, sizes: List<Pair<Long, Long>>) {
+            fun isPlace(moved: Int, byWidth: Int, byHeight: Int) = moved == 0 || sizes.any { (width, height) ->
+                val needed = (if (byWidth < 0) width else 0) + (if (byHeight < 0) height else 0)
+                needed != 0L && abs(moved - needed) <= BLOCK
+            }
+            if (!isPlace(matrix[6], matrix[0], matrix[3]) || !isPlace(matrix[7], matrix[1], matrix[4])) damaged()
+        }
+
+        private fun times(track: KeptTrack): Times {
+            var longest = 0L
+            var total = 0L
+            var end = 0L
+            var run = 0
+            var left = 0
+            track.durations.forEachPair { count, duration ->
+                val length = duration.toLong() and 0xFFFFFFFFL
+                if (count > 0) longest = maxOf(longest, length)
+                repeat(count) {
+                    var offset = 0
+                    if (track.offsets != null) {
+                        while (left == 0) left = track.offsets[2 * run++]
+                        offset = track.offsets[2 * run - 1]
+                        left -= 1
+                    }
+                    total += length
+                    end = maxOf(end, total + offset)
+                }
+            }
+            val margin = maxOf(longest, track.timescale / 10L)
+            track.offsets?.forEachPair { _, offset -> if (abs(offset.toLong()) > total + margin) damaged() }
+            return Times(end, margin)
+        }
+
+        /** Every edit shows a part there is, and none waits for longer than the longest track lasts. */
+        private fun checkEdits(tracks: List<KeptTrack>, timescale: Int) {
+            val times = tracks.map(::times)
+            val longest = tracks.indices.maxOf { times[it].end.toDouble() / tracks[it].timescale }
+            tracks.forEachIndexed { index, track ->
+                val tick = track.timescale.toDouble() / timescale
+                val end = times[index].end + times[index].margin + 2 * tick
+                for (edit in track.edits) {
+                    val isPlayed = edit.mediaTime >= 0 && edit.rate == 1
+                    if (edit.mediaTime + (if (isPlayed) edit.duration * tick else 0.0) > end) damaged()
+                    if (!isPlayed && edit.duration.toDouble() / timescale > longest + 1) damaged()
+                }
+            }
+        }
+
+        private inline fun IntArray.forEachPair(action: (first: Int, second: Int) -> Unit) {
+            for (index in indices step 2) action(this[index], this[index + 1])
         }
 
         /** The samples are in this file, and not in one it names. */
@@ -231,6 +311,7 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
         }
 
         private fun samples(table: List<Mp4Box>): SampleTables {
+            if (table.any { it.type == "stz2" }) damaged()
             val sizes = sizes(table.required("stsz"))
             val short = table.only("stco")
             val long = table.only("co64")
@@ -310,6 +391,9 @@ internal class Mp4Movie(val timescale: Int, val matrix: IntArray, val tracks: Li
         private companion object {
             /** 1 in the matrix, but in its last column. */
             const val ONE = 0x10000
+
+            /** 16 pixels: encoders round sizes up to whole blocks. */
+            const val BLOCK = 16L * ONE
         }
     }
 }

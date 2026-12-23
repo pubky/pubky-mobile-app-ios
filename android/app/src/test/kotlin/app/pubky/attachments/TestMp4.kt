@@ -40,6 +40,8 @@ internal class TestMp4 {
     /** The version of the boxes that have two. */
     var version = 0
     var times = 0L
+    var rate = 0x10000
+    var matrix = IDENTITY
 
     class Track(val handler: String, var entry: ByteArray, var samples: List<ByteArray>) {
         var durations = listOf(samples.size to 1000)
@@ -97,7 +99,7 @@ internal class TestMp4 {
 
     private fun movie(places: List<List<Long>>, base: Long) = box(
         "moov",
-        box("mvhd", head(), time(times), time(times), ints(1000), time(440), ints(0x10000, 0x01000000, 0, 0, *IDENTITY, 0, 0, 0, 0, 0, 0, 9)),
+        box("mvhd", head(), time(times), time(times), ints(1000), time(440), ints(rate, 0x01000000, 0, 0, *matrix, 0, 0, 0, 0, 0, 0, 9)),
         *tracks.mapIndexed { index, track -> track(index + 1, track, places[index].map { it + base }) }.toTypedArray(),
         *movieBoxes.toTypedArray(),
     )
@@ -173,24 +175,32 @@ internal class TestMp4 {
 
         /** Two units with their lengths: what a slice and its message look like from outside. */
         fun videoSample(index: Int): ByteArray {
-            val slice = ByteArray(40 + 7 * index) { (it * 13 + index).toByte() }.also { it[0] = 0x26 }
+            val slice = ByteArray(40 + 7 * index) { (it * 13 + index).toByte() }.also { bytes(0x26, 1).copyInto(it) }
             val message = byteArrayOf(0x4E, 1, index.toByte())
             return ints(message.size) + message + ints(slice.size) + slice
         }
 
         val AVC_CONFIGURATION = bytes(1, 0x64, 0, 0x28, 0xFF, 0xE1, 0, 6, 0x67, 0x64, 0, 0x28, 0x11, 0x22, 1, 0, 4, 0x68, 0xEE, 0x3C, 0x80, 0xFD, 0xF8, 0xF8, 0)
 
+        /** Profile and level: one byte, compatible ones, constraints, and level 5.1. HLG video of an iPhone. */
+        val PROFILE = bytes(2, 0x20, 0, 0, 0, 0xB0, 0, 0, 0, 0, 0, 0x99)
+
+        /** [PROFILE] as it is inside a unit, where a 3 follows two zeros. */
+        private val ESCAPED_PROFILE = bytes(2, 0x20, 0, 0, 3, 0, 0xB0, 0, 0, 3, 0, 0, 3, 0, 0x99)
+
         /** A message as an iPhone's: the light around the camera (148). */
         val LIGHT_MESSAGE = bytes(0x4E, 1, 148, 8, 0, 0, 3, 0, 0x2F, 0x3D, 0x13, 0x40, 0x42, 0x80)
 
-        fun hevcConfiguration(message: ByteArray? = LIGHT_MESSAGE): ByteArray {
-            val units = listOfNotNull(bytes(0x40, 1, 0x0C, 1), bytes(0x42, 1, 1, 2), bytes(0x44, 1, 0xC1, 0x72), message)
-            return bytes(1, 2, 0x20, 0, 0, 0, 0xB0, 0, 0, 0, 0, 0, 0x99, 0xF0, 0, 0xFC, 0xFD, 0xFA, 0xFA, 0, 0, 0x0F, units.size) +
+        fun hevcConfiguration(message: ByteArray? = LIGHT_MESSAGE, profile: ByteArray = PROFILE): ByteArray {
+            val video = bytes(0x40, 1, 0x0C, 1, 0xFF, 0xFF) + ESCAPED_PROFILE + bytes(0x95, 0x98, 9)
+            val sequence = bytes(0x42, 1, 1) + ESCAPED_PROFILE + bytes(0xA0, 1, 0xE0, 0x20)
+            val units = listOfNotNull(video, sequence, bytes(0x44, 1, 0xC1, 0x72), message)
+            return bytes(1) + profile + bytes(0xF0, 0, 0xFC, 0xFD, 0xFA, 0xFA, 0, 0, 0x0F, units.size) +
                 units.fold(ByteArray(0)) { all, unit -> all + bytes((unit[0].toInt() shr 1) or 0x80) + shorts(1, unit.size) + unit }
         }
 
         val COLOUR = box("colr", text("nclx"), shorts(9, 18, 9), bytes(0))
-        val DISPLAY = box("mdcv", ByteArray(24) { (it + 1).toByte() })
+        val DISPLAY = box("mdcv", shorts(8500, 39850, 6550, 2300, 35400, 14600, 15635, 16450), ints(10_000_000, 500_000))
         val LIGHT = box("clli", shorts(1000, 400))
         val DOLBY_VISION = box("dvvC", bytes(1, 0, 0x10, 0x35, 0x40), ByteArray(19))
         val PIXEL = box("pasp", ints(1, 1))

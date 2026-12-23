@@ -2262,9 +2262,9 @@ are not opened by a test, and nothing was tried with TalkBack speaking.
 `VideoCleaner` makes an MP4 without place, device and times from a staged video: iOS's `VideoRemuxer`. **No build uses it yet**, so the
 app still refuses library videos (above).
 
-It writes a new file instead of editing the copy, because that is easier to prove clean: no box is copied as it is, so what is not known has no
-way in. The output is made of constants, of numbers read from one field and written to another, of the decoder's configuration once
-its structure is checked, and of the samples of the kept tracks. `Mp4File` reads boxes, `Mp4Movie` the movie and its tables, `SampleEntries`
+It writes a new file instead of editing the copy, because that is easier to prove clean: no box is copied as it is, so the metadata that phones and apps
+write has no way in. The output is made of constants, of numbers read from one field and written to another, of the decoder's configuration
+(its header checked, its parameter sets told by type and length), and of the samples of the kept tracks. `Mp4File` reads boxes, `Mp4Movie` the movie and its tables, `SampleEntries`
 the codecs, and `CleanMp4` writes: the movie first, then the samples in the order they had.
 
 - **Kept:** one video track (H.264 or HEVC) and at most one of sound (AAC): every sample byte for byte, times, edit lists, sync samples, rotation, size, pixel shape,
@@ -2273,10 +2273,13 @@ the codecs, and `CleanMp4` writes: the movie first, then the samples in the orde
   tracks, bytes of the media data that no kept track refers to, times of creation, names of handlers and encoders, the language, sample groups and
   dependency hints. A 360° video loses the `uuid` box that says so, and shows flat.
 - **Refused as not known:** any other codec (AV1, H.263, AMR, Dolby Vision's own `dvh1`), an unknown box where the codec is described, an ICC profile, text in a codec's
-  configuration (x265 puts its settings there), a second video or sound, fragments, encryption, samples in another file, a changed speed, a
-  matrix that is no quarter turn, and more than 524,288 samples, 32 tracks or 1024 boxes in one place. QuickTime (`.mov`) is refused as no MP4.
+  configuration (x265 puts its settings there), parameter sets that are only among the samples, a second video or sound, fragments, encryption, samples in another
+  file, a changed speed, a matrix that is no quarter turn or mirror, and more than 524,288 samples, 32 tracks or 1024 boxes in one place. QuickTime (`.mov`) is refused as no MP4.
 - **Refused as damaged:** a size, count or place that does not fit its box, the media data or the other tables, chunks that overlap (also with a dropped track's), a
-  box there may be one of twice, and video samples that are not whole units of their codec.
+  box there may be one of twice, a video without a picture, and video samples that are not whole units of their codec, each with a header and none empty.
+- **Refused as contradictory:** a profile or level that the parameter sets do not have; colour, HDR, aperture and pixel shape outside the format's range; an edit or a
+  composition offset beyond the track, a pause longer than the video, and a picture moved elsewhere than its turn needs. There is room for rounding: the longest sample or a
+  tenth of a second, a second for a pause, 16 pixels. One empty sample among others stays: no recorder is known to write it, and it carries nothing.
 - `moov` before or after `mdat`, several `mdat`, 64-bit sizes and `co64` are handled. Memory is bounded by the number of samples; the samples go through one 64 KiB buffer.
 - It takes a staged file and never deletes it, as on iOS. The clean one is a read-only file of the scratch; after a refusal, a cancel or a purge there is none.
 
@@ -2286,8 +2289,10 @@ Known limits:
   brightness, messages of Apple's encoder under an identifier of its own, and, in videos an app has encoded again with x264 or x265, that
   encoder's name and settings. The format allows any text there, and some drones and dashcams are reported to put positions in it.
 - A video trimmed without encoding it again still holds the pictures its edit list hides. They are samples, and are kept.
-- When a damaged file's own tables say that other bytes are sound, nothing contradicts them, as AAC has no structure to check. For a video that takes
-  bytes missing from the media data, and then only the end of its last unit is open to it.
+- **Parameter sets are not read.** SPS, PPS and VPS belong to the encoded video too: bytes after the end of one stay.
+- **What the tables call a sample is one, if nothing contradicts it.** In a damaged or a made-up file they can lead to other bytes. Sound has no structure to contradict
+  them. A video's units are checked by length and header only, so bytes that begin like a unit pass, and so does a last unit whose end was replaced. No ordinary writer makes either.
+- A message hidden on purpose in numbers that are valid, such as times or sizes, is not looked for.
 
 `VideoCleanerTest` (JVM) builds files box by box: every kind of metadata with a marker that must not be in the output's bytes, every refusal, and
 3000 files changed at random with a fixed seed. `VideoCleanerOnDeviceTest` (emulator) cleans a video of the platform's own encoder and muxer and compares what the

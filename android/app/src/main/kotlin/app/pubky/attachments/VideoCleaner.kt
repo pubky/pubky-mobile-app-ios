@@ -42,13 +42,14 @@ internal fun damaged(): Nothing = throw VideoCleaningException(VideoCleaningExce
  *
  * It writes a new file and copies no box as it is. What the new file holds is one of these:
  * - constants, for all that names no one: brands, handlers, times of creation (0), language;
- * - numbers with a meaning known here, each read from its field and written to its own: timing, edits, sync samples, rotation, sizes, colour;
- * - the decoder's configuration, once its structure is checked ([SampleEntries]);
- * - the samples of one video track and at most one audio track, byte for byte. Those of a video are checked to be units of its codec from end to
- *   end, so an offset that leads elsewhere in the file is noticed. Audio has no such structure.
+ * - numbers with a meaning known here, each read from its field and written to its own: timing, edits, sync samples, rotation, sizes, colour. Those
+ *   that contradict the format or each other are refused; that a number is no message in disguise is not shown;
+ * - the decoder's configuration ([SampleEntries]): its header is checked, and its parameter sets are told by type and length but not read;
+ * - the samples of one video track and at most one audio track, byte for byte. Those of a video have to be units of its codec from end to
+ *   end, which finds most tables that lead to other bytes of the file, but not other bytes that look like a unit. Audio has no such structure.
  *
- * So metadata is not looked for: it has no way in. What changes how the video is decoded and is not known here is a refusal. What is inside the
- * encoded video itself (SEI messages) stays, as on iOS.
+ * So the metadata boxes that phones and apps write are not looked for: they have no way in. What changes how the video is decoded and is not known
+ * here is a refusal. What is inside the encoded video itself (SEI messages, and whatever a parameter set holds) stays, as on iOS.
  *
  * The file is another app's: every size, count and offset is checked against it before it is used, no table is longer than [Mp4Movie.MAX_SAMPLES], and the samples
  * go through one small buffer. One video at a time.
@@ -68,16 +69,20 @@ class VideoCleaner(private val scratch: AttachmentScratch, private val dispatche
             }
         } catch (error: Throwable) {
             // Also when the caller was cancelled as the result was on its way.
-            written?.let(scratch::remove)
+            written?.let(::discard)
             throw error
         }
     }
 
     private fun clean(staged: File, generation: Int, context: CoroutineContext): File = try {
-        RandomAccessFile(staged, "r").use { input ->
+        val input = RandomAccessFile(staged, "r")
+        try {
             if (input.length() > AttachmentTypes.MAX_FILE_BYTES) refuse(VideoCleaningException.Reason.TOO_LARGE)
             val file = Mp4File(input)
             write(CleanMp4(Mp4Movie.read(file)), file, generation, context)
+        } finally {
+            // Nothing of the input is needed any more, so its end cannot fail a clean file either.
+            quietly(input::close)
         }
     } catch (_: IOException) {
         // Its text can hold the path.
@@ -89,13 +94,28 @@ class VideoCleaner(private val scratch: AttachmentScratch, private val dispatche
         val (file, output) = scratch.create(generation, "mp4")
         var isKept = false
         try {
-            DataOutputStream(output.buffered(BUFFER_BYTES)).use { clean.write(it, source) { context.ensureActive() } }
+            val data = DataOutputStream(output.buffered(BUFFER_BYTES))
+            clean.write(data, source) { context.ensureActive() }
+            data.close()
             // False also when a purge took the file away.
             if (!file.setReadOnly()) throw IOException()
             isKept = true
             return file
         } finally {
-            if (!isKept) scratch.remove(file)
+            if (!isKept) {
+                quietly(output::close)
+                discard(file)
+            }
+        }
+    }
+
+    private fun discard(file: File) = quietly { scratch.remove(file) }
+
+    /** Not `use`, which would add what closing says, with the path, to a refusal or a cancellation on its way. */
+    private inline fun quietly(end: () -> Unit) {
+        try {
+            end()
+        } catch (_: IOException) {
         }
     }
 

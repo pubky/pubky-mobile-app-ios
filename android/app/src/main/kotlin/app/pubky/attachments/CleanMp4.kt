@@ -68,7 +68,7 @@ internal class CleanMp4(private val movie: Mp4Movie) {
 
         output.writeInt(Math.toIntExact(NewBox.HEADER_BYTES + sampleBytes))
         output.writeBytes("mdat")
-        val checks = movie.tracks.map { if (it.isVideo) UnitCheck(it.entry.unitLengthBytes, it.samples.sizes) else null }
+        val checks = movie.tracks.map { if (it.isVideo) UnitCheck(it.entry, it.samples.sizes) else null }
         val buffer = ByteArray(BUFFER_BYTES)
         inFileOrder(samples) { track, chunk ->
             var position = track.starts[chunk]

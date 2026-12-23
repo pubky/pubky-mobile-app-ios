@@ -26,6 +26,7 @@ import app.pubky.attachments.VideoCleaningException.Reason.TOO_LARGE
 import app.pubky.attachments.VideoCleaningException.Reason.UNSUPPORTED
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -72,6 +73,7 @@ class VideoCleanerTest {
             assertEquals(what, reason, refused.reason)
             assertNull("it names nothing", refused.message)
             assertNull(refused.cause)
+            assertEquals("$what: nothing hangs on it", emptyList<Throwable>(), refused.suppressed.toList())
         }
         assertEquals("$what: nothing is left", emptyList<File>(), directory.listFiles().orEmpty().toList())
     }
@@ -274,6 +276,13 @@ class VideoCleanerTest {
             "text after the sound's configuration" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90) + text(MARKER)) },
             "text after H.264's configuration" to { video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION, text(MARKER))) },
             "text after HEVC's configuration" to { video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(), text(MARKER))) },
+            "text after the sound's fields" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90) + text("Pixel9")) },
+            "text after the sound's extension" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90, 0x56, 0xE5, 0) + text("Px9")) },
+            "a sound that needs another coder" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x92)) },
+            "H.264's extension in the baseline profile" to {
+                video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { bytes(66).copyInto(it, 1); bytes(66).copyInto(it, 9) }))
+            },
+            "a movie at twice the speed" to { rate = 0x20000 },
             "a message with text in HEVC's configuration" to {
                 video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(bytes(0x4E, 1, 5, 16 + MARKER.length) + ByteArray(16) { 7 } + text(MARKER) + bytes(0x80))))
             },
@@ -327,10 +336,146 @@ class VideoCleanerTest {
                 video.offsets = null
                 video.syncSamples = null
             },
+            "a video of empty samples" to { video.samples = List(12) { ByteArray(0) } },
+            "a video of units without a byte" to { video.samples = List(12) { ints(0) } },
+            "one unit without a byte" to { video.samples = List(11) { videoSample(it) } + (videoSample(1) + ints(0)) },
+            "two tables of sizes" to { video.tableBoxes = listOf(box("stz2", ints(0, 8, 0))) },
+            "an edit longer than its track" to { video.edits = listOf(longArrayOf(700, 0, 1)) },
+            "an edit that starts after its track" to { video.edits = listOf(longArrayOf(1, 90000, 1)) },
+            "an edit in the 64-bit form that is text" to {
+                version = 1
+                video.edits = listOf(longArrayOf(0x47505321475053, 0, 1))
+            },
+            "a pause longer than the video" to { video.edits = listOf(longArrayOf(0x47505321, -1, 1), longArrayOf(400, 0, 1)) },
+            "a picture shown long after the video" to { video.offsets = listOf(11 to 0, 1 to 0x47505321) },
+            "a picture shown long before it" to {
+                video.offsets = listOf(11 to 0, 1 to -0x47505321)
+                video.offsetsVersion = 1
+            },
+            "a picture moved out of sight" to { video.matrix = TestMp4.QUARTER_TURN.copyOf().also { it[6] = 0x47505321 } },
+            "a picture moved without a turn" to { video.matrix = TestMp4.IDENTITY.copyOf().also { it[7] = 1080 shl 16 } },
+            "a movie moved out of sight" to { matrix = TestMp4.IDENTITY.copyOf().also { it[6] = 0x47505321 } },
+            "a sound with a place" to { audio.matrix = TestMp4.IDENTITY.copyOf().also { it[6] = 1 shl 16 } },
+            "HEVC's profile as its parameter sets do not have it" to { video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(profile = text(MARKER).copyOf(12)))) },
+            "one field of it that they do not have" to {
+                video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(profile = TestMp4.PROFILE.copyOf().also { it[7] = 1 })))
+            },
+            "H.264's profile as its parameter set does not have it" to {
+                video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { it[2] = 'G'.code.toByte() }))
+            },
+            "a display that is text" to { video.entry = hevcOf(box("mdcv", text(MARKER + MARKER).copyOf(24))) },
+            "a display darker at its brightest" to { video.entry = hevcOf(box("mdcv", ByteArray(16), ints(1, 2))) },
+            "colours that are text" to { video.entry = hevcOf(box("colr", text("nclx"), text(MARKER).copyOf(7))) },
+            "an aperture that is text" to { video.entry = hevcOf(box("clap", text(MARKER + MARKER).copyOf(32))) },
+            "an aperture over nothing" to { video.entry = hevcOf(box("clap", ints(1920, 0, 1080, 1, 0, 1, 0, 1))) },
+            "an aperture larger than the picture" to { video.entry = hevcOf(box("clap", ints(1920, 1, 1080, 1, 30, 1, 0, 1))) },
+            "a pixel's shape that is text" to { video.entry = hevcOf(box("pasp", text(MARKER).copyOf(8))) },
+            "fields that are text" to { video.entry = hevcOf(box("fiel", text("GP"))) },
+            "brightness that is text" to { video.entry = hevcOf(box("clli", text("GPS+"))) },
+            "surroundings that are text" to { video.entry = hevcOf(box("amve", text("GPS+47.3"))) },
             "two movies" to { trailer = box("moov") },
             "two configurations" to { video.entry = avcEntry(box("avcC", AVC_CONFIGURATION)) },
         )
         for ((what, change) in refusals) assertRefused(what, DAMAGED, change)
+    }
+
+    private fun hevcOf(box: ByteArray) = videoEntry("hvc1", box("hvcC", hevcConfiguration()), box)
+
+    /** What phones, their muxers and ffmpeg write into the fields that are checked: all of it is kept as it is. */
+    @Test
+    fun ordinaryValuesAreKept() {
+        val boxes = mapOf(
+            "unspecified colours" to box("colr", text("nclx"), shorts(2, 2, 2), bytes(0x80)),
+            "sRGB" to box("colr", text("nclx"), shorts(1, 13, 0), bytes(0)),
+            "QuickTime's colours" to box("colr", text("nclc"), shorts(1, 1, 1)),
+            "an unknown display" to box("mdcv", ByteArray(24)),
+            "an unknown brightness" to box("clli", shorts(0, 0)),
+            "surroundings of an iPhone" to box("amve", ints(3_140_000), shorts(15635, 16450)),
+            "an aperture" to box("clap", ints(1920, 1, 1080, 1, 0, 1, -8, 16)),
+            "wide pixels" to box("pasp", ints(4, 3)),
+            "one field" to box("fiel", bytes(1, 0)),
+        )
+        for ((what, box) in boxes) {
+            val entry = hevcOf(box)
+            assertArrayEquals(what, entry, ReadMp4(clean { video.entry = entry }).video.entry)
+        }
+        val sounds = mapOf(
+            "AAC-LC" to bytes(0x12, 0x10),
+            "AAC-LC that says it is not more, from ffmpeg" to bytes(0x12, 0x10, 0x56, 0xE5, 0),
+            "HE-AAC in the older form" to bytes(0x13, 0x10, 0x56, 0xE5, 0x98),
+            "HE-AAC v2 in the older form" to bytes(0x13, 0x08, 0x56, 0xE5, 0x9D, 0x48, 0x80),
+            "HE-AAC" to bytes(0x2B, 0x11, 0x88, 0),
+            "HE-AAC v2" to bytes(0xEB, 0x09, 0x88, 0),
+        )
+        for ((what, configuration) in sounds) {
+            val output = ReadMp4(clean { audio.entry = aacEntry(configuration = configuration) })
+            assertArrayEquals(what, configuration, output.audio.entry.takeLast(configuration.size + 3).dropLast(3).toByteArray())
+        }
+    }
+
+    /** Neither half turns nor mirrors, with the move back into sight and, as Android writes them, without, nor the sizes and times that round. */
+    @Test
+    fun turnsAndRoundedTimesAreKept() {
+        val one = 0x10000
+        val width = 1920 shl 16
+        val height = 1080 shl 16
+        fun matrix(a: Int, b: Int, c: Int, d: Int, x: Int, y: Int) = intArrayOf(a, b, 0, c, d, 0, x, y, 0x40000000)
+        val matrices = listOf(
+            matrix(0, one, -one, 0, height, 0), matrix(0, one, -one, 0, 0, 0), matrix(-one, 0, 0, -one, width, height), matrix(-one, 0, 0, -one, 0, 0),
+            matrix(0, -one, one, 0, 0, width), matrix(-one, 0, 0, one, width, 0), matrix(0, one, one, 0, 0, 0), matrix(0, one, -one, 0, 1088 shl 16, 0),
+        )
+        for (matrix in matrices) {
+            assertArrayEquals(ints(*matrix), ReadMp4(clean { video.matrix = matrix }).video.header.copyOfRange(40, 76))
+            clean {
+                video.matrix = TestMp4.IDENTITY
+                this.matrix = matrix
+            }
+        }
+        val edits = listOf(
+            // 36,021 ticks of 1/90,000 are 400.2 of 1/1000, from where the first picture is shown.
+            listOf(longArrayOf(401, 1500, 1)),
+            // The sound's length, 26 ms more than the video's.
+            listOf(longArrayOf(427, 0, 1)),
+            listOf(longArrayOf(400, -1, 1), longArrayOf(401, 0, 1)),
+        )
+        for (edit in edits) assertSameVideo("$edit", TestMp4().apply { video.edits = edit }.build(), clean { video.edits = edit })
+    }
+
+    /** No recorder is known to write one, but it contradicts nothing and carries nothing. */
+    @Test
+    fun oneEmptySampleAmongOthersStays() {
+        val input = TestMp4().apply { video.samples = List(11) { videoSample(it) } + ByteArray(0) }.build()
+        assertSameVideo("an empty sample", input, clean(input))
+    }
+
+    /** What the format reserves is written as the format has it. */
+    @Test
+    fun reservedBitsOfTheConfigurationsAreNotCopied() {
+        val avc = AVC_CONFIGURATION.copyOf()
+        for ((at, value) in listOf(4 to 3, 5 to 1, avc.size - 4 to 1, avc.size - 3 to 0, avc.size - 2 to 0)) avc[at] = value.toByte()
+        assertArrayEquals(avcEntry(), ReadMp4(clean { video.entry = videoEntry("avc1", box("avcC", avc)) }).video.entry)
+        val hevc = hevcConfiguration()
+        val expected = hevc.copyOf()
+        for ((at, value) in listOf(13 to 0, 15 to 0, 16 to 1, 17 to 2, 18 to 2, 23 to 0xE0)) hevc[at] = value.toByte()
+        val output = ReadMp4(clean { video.entry = videoEntry("hvc1", box("hvcC", hevc)) }).video.entry
+        assertArrayEquals(videoEntry("hvc1", box("hvcC", expected)), output)
+    }
+
+    /**
+     * The case the unit check is for: nothing is missing, and the table leads to a length that fits. Text has no header of a unit. Bytes that have one as
+     * well would be taken.
+     */
+    @Test
+    fun aPlaceThatLeadsToTextWithALengthIsRefused() {
+        for (entry in listOf(hevcEntry(), avcEntry())) {
+            assertRefused("text with a length", DAMAGED) {
+                video.entry = entry
+                video.samples = List(12) { ints(47) + bytes(0x26, 1) + ByteArray(45) }
+                video.chunks = List(12) { 1 }
+                gap = ints(47) + text(MARKER).copyOf(47)
+                video.shift = { chunk, place -> if (chunk == 0) place - 51 else place }
+            }
+        }
     }
 
     /** A count is compared with the box it is in before anything is allocated or read for it. */
@@ -389,16 +534,16 @@ class VideoCleanerTest {
     }
 
     /**
-     * 3000 files changed or cut in one to three places, half of them where the tables are. One thing no check can tell: when the file's own tables say that
-     * other bytes are a sample, and nothing in those bytes contradicts it, they are taken for it. Audio has no structure to contradict it. A video's
-     * last unit can also end in what followed it, but only when bytes were taken out of or put into the media data. Those samples are not searched.
+     * 3000 files changed or cut in one to three places, half of them where the tables are. Two things no check here can tell, because the file's own tables
+     * say that the bytes are a sample. So a marker is looked for everywhere but there:
+     * - in sound, which has no structure to contradict the tables;
+     * - in the last unit of the video's last sample, when bytes were taken out of the file or put into it: what followed the video is then its end.
      */
     @Test(timeout = 120_000)
     fun aChangedFileIsRefusedOrComesOutCleanAndReadable() {
         val random = Random(20261223)
         val inputs = listOf(marked().build(), marked().apply { movieFirst = true; version = 1; longSizes = true; video.entry = avcEntry() }.build())
         var refused = 0
-        var searchedWhole = 0
         repeat(3000) { round ->
             val input = inputs[round % inputs.size]
             var changed = input
@@ -416,13 +561,22 @@ class VideoCleanerTest {
             }
             val read = ReadMp4(output)
             assertTrue("round $round: ${read.types - KNOWN_BOXES}", (KNOWN_BOXES + "avc1").containsAll(read.types))
-            val unprovable = read.tracks.filter { it.handler == "soun" || hasMoved }.flatMap { it.samples }
-            for (sample in unprovable) output.fill(0, sample.place, sample.place + sample.bytes.size)
+            for (sample in read.tracks.filter { it.handler == "soun" }.flatMap { it.samples }) output.fill(0, sample.place, sample.place + sample.bytes.size)
+            if (hasMoved) read.video.samples.last { it.bytes.isNotEmpty() }.let { output.fill(0, it.place + lastUnit(it.bytes), it.place + it.bytes.size) }
             assertFalse("round $round", MARKER in output)
-            searchedWhole += if (hasMoved) 0 else 1
         }
-        assertTrue("both happen: $refused refused", refused in 500..2900 && searchedWhole > 200)
+        assertTrue("both happen: $refused refused", refused in 500..2900)
         assertEquals(emptyList<File>(), directory.listFiles().orEmpty().toList())
+    }
+
+    /** Where the last unit of a sample begins, after its length. */
+    private fun lastUnit(sample: List<Byte>): Int {
+        var at = 0
+        while (true) {
+            val length = sample.subList(at, at + 4).fold(0) { length, byte -> (length shl 8) or (byte.toInt() and 0xFF) }
+            if (at + 4 + length >= sample.size) return at + 4
+            at += 4 + length
+        }
     }
 
     private fun change(bytes: ByteArray, random: Random): ByteArray {
@@ -469,10 +623,52 @@ class VideoCleanerTest {
             }
         }
         assertRefused("a full disk", FAILED, staged, full)
+        assertRefused("a disk that is full at the end, too, when a refusal is on its way", DAMAGED, staged(brokenAtItsEnd()), failingAtClose())
+        assertRefused("a disk that is full at the end", FAILED, staged(TestMp4().build()), failingAtClose())
         lateinit var purged: AttachmentScratch
         purged = AttachmentScratch(directory) { file -> FileOutputStream(file).also { purged.purge() } }
         assertRefused("a sign-out on the way", FAILED, staged, purged)
         assertTrue("the input is the caller's", staged.exists())
+    }
+
+    /** Refused only once its last sample is reached. */
+    private fun brokenAtItsEnd() = TestMp4().apply { video.samples = List(11) { videoSample(it) } + (ints(4) + bytes(0x80, 1, 2, 3)) }.build()
+
+    private fun failingAtClose(onWrite: () -> Unit = {}) = AttachmentScratch(directory) { file ->
+        val output = FileOutputStream(file)
+        onWrite()
+        object : OutputStream() {
+            override fun write(byte: Int) = output.write(byte)
+            override fun close() {
+                output.close()
+                throw IOException(file.path)
+            }
+        }
+    }
+
+    @Test
+    fun aCancellationStaysOneAndNothingHangsOnIt() = runBlocking {
+        val staged = staged(TestMp4().build())
+        lateinit var cleaning: Deferred<File>
+        val isKnown = CountDownLatch(1)
+        val cleaner = VideoCleaner(failingAtClose { isKnown.await(); cleaning.cancel() })
+        var caught: Throwable? = null
+        cleaning = async(Dispatchers.Default) {
+            try {
+                cleaner.clean(staged)
+            } catch (error: Throwable) {
+                caught = error
+                throw error
+            }
+        }
+        isKnown.countDown()
+        cleaning.join()
+        assertTrue("$caught", caught is CancellationException)
+        for (error in generateSequence(caught) { it.cause }) {
+            assertTrue("$error", error is CancellationException)
+            assertEquals(emptyList<Throwable>(), error.suppressed.toList())
+        }
+        assertEquals(emptyList<File>(), directory.listFiles().orEmpty().toList())
     }
 
     @Test

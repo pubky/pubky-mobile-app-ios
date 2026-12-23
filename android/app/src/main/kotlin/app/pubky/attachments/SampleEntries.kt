@@ -1,9 +1,10 @@
 package app.pubky.attachments
 
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 
-/** What decodes a track: the box that says so, made anew, and how the units in a video's samples are told. */
-internal class SampleEntry(val box: NewBox, /** 0 for audio. */ val unitLengthBytes: Int)
+/** What decodes a track: the box that says so, made anew, and of a video its size and how the units in its samples are told. */
+internal class SampleEntry(val box: NewBox, val width: Int = 0, val height: Int = 0, val unitLengthBytes: Int = 0, val isHevc: Boolean = false)
 
 /**
  * The sample description of H.264 and HEVC video and of AAC, which is what phones record. Anything else, and any box within these that is not
@@ -38,82 +39,167 @@ internal class SampleEntries(private val file: Mp4File) {
 
         val bytes = bytes(boxes.required(configuration), MAX_CONFIGURATION_BYTES)
         val unitLengthBytes = if (configuration == "avcC") checkAvc(bytes) else checkHevc(bytes)
-        val kept = boxes.map { if (it.type == configuration) NewBox.of(configuration, bytes) else NewBox.of(it.type, looks(it)) }
+        val kept = boxes.map { if (it.type == configuration) NewBox.of(configuration, bytes) else NewBox.of(it.type, looks(it, width, height)) }
         val start = words(0, 1, 0, 0, 0, 0, (width shl 16) or height, DPI, DPI, 0, 1 shl 16) + ByteArray(30) + words(0x18FFFF)
-        return SampleEntry(NewBox.of(entry.type, start, kept), unitLengthBytes)
+        return SampleEntry(NewBox.of(entry.type, start, kept), width, height, unitLengthBytes, isHevc = configuration == "hvcC")
     }
 
-    /** What says how the pictures look: numbers only. */
-    private fun looks(box: Mp4Box): ByteArray {
+    /** What says how the pictures look: numbers only, in the range the format gives them. */
+    private fun looks(box: Mp4Box, width: Int, height: Int): ByteArray {
         val size = when (box.type) {
-            // The shape of a pixel, the part that is shown, the fields of interlaced video.
             "pasp" -> 8
             "clap" -> 32
             "fiel" -> 2
-            // HDR: the display it was made on, its brightest light, the light around it.
             "mdcv" -> 24
             "clli" -> 4
             "amve" -> 8
-            "dvcC", "dvvC", "dvwC" -> return dolbyVision(box)
-            "colr" -> return colour(box)
+            "dvcC", "dvvC", "dvwC" -> 24
+            // By number. An ICC profile can name the device.
+            "colr" -> when (file.fields(box).type()) {
+                "nclx" -> 11
+                "nclc" -> 10
+                else -> unsupported()
+            }
             else -> unsupported()
         }
-        return exactly(size, box)
+        if (box.end - box.start != size.toLong()) damaged()
+        val bytes = file.fields(box).bytes(size)
+        val reader = Reader(bytes)
+        when (box.type) {
+            "pasp" -> repeat(2) { if (reader.u32() !in 1..0xFFFF) damaged() }
+            "clap" -> checkAperture(reader, width, height)
+            "fiel" -> if (reader.u8() !in 1..2 || reader.u8() !in FIELD_ORDERS) damaged()
+            "mdcv" -> checkDisplay(reader)
+            "clli" -> checkBrightest(reader)
+            "amve" -> checkSurroundings(reader)
+            "colr" -> checkColour(reader, bytes)
+            else -> checkDolbyVision(reader, bytes)
+        }
+        return bytes
     }
 
-    /** By number. An ICC profile can name the device. */
-    private fun colour(box: Mp4Box): ByteArray = when (file.fields(box).type()) {
-        "nclx" -> exactly(11, box).also { it[10] = (it[10].toInt() and 0x80).toByte() }
-        "nclc" -> exactly(10, box)
-        else -> unsupported()
+    private fun checkColour(reader: Reader, bytes: ByteArray) {
+        val kind = reader.type()
+        if (reader.u16() !in COLOUR_PRIMARIES || reader.u16() !in COLOUR_TRANSFERS || reader.u16() !in COLOUR_MATRICES) damaged()
+        // Full range or not. The other bits are reserved.
+        if (kind == "nclx") bytes[10] = (bytes[10].toInt() and 0x80).toByte()
+    }
+
+    /** The part that is shown: width, height and how far its middle is moved, each a fraction. It is within the picture, give or take a pixel. */
+    private fun checkAperture(reader: Reader, width: Int, height: Int) {
+        val (shownWidth, shownHeight, across, down) = List(4) { index ->
+            // The size is above 0; a movement can be either way.
+            val numerator = reader.u32().let { if (index < 2) it else it.toInt().toLong() }
+            val denominator = reader.u32()
+            if (denominator !in 1..0x10000 || (index < 2 && numerator == 0L)) damaged()
+            numerator.toDouble() / denominator
+        }
+        if (shownWidth + 2 * abs(across) > width + 1 || shownHeight + 2 * abs(down) > height + 1) damaged()
+    }
+
+    /** The display it was made on: three colours and white, up to 1 in steps of 0.00002, then its light, up to 10,000 in steps of 0.0001. All zeros: unknown. */
+    private fun checkDisplay(reader: Reader) {
+        repeat(4) { checkChromaticity(reader) }
+        val brightest = reader.u32()
+        if (brightest > MAX_LUMINANCE || reader.u32() > brightest) damaged()
+    }
+
+    private fun checkChromaticity(reader: Reader) {
+        // The two add up to at most 1, give or take their rounding.
+        if (reader.u16() + reader.u16() > 50_000 + 2) damaged()
+    }
+
+    /** The brightest pixel and the brightest picture on average, which cannot be more. 0: unknown. */
+    private fun checkBrightest(reader: Reader) {
+        val pixel = reader.u16()
+        val picture = reader.u16()
+        if (pixel > 10_000 || picture > 10_000 || (pixel != 0 && picture > pixel)) damaged()
+    }
+
+    /** The light around the viewer, up to that of the sun, and its colour. */
+    private fun checkSurroundings(reader: Reader) {
+        if (reader.u32() > MAX_ILLUMINANCE) damaged()
+        checkChromaticity(reader)
     }
 
     /** Version, profile, level and layers are in 5 bytes; the rest is reserved, and written as such. */
-    private fun dolbyVision(box: Mp4Box): ByteArray = exactly(24, box).copyOf(5).copyOf(24)
-
-    private fun exactly(size: Int, box: Mp4Box): ByteArray = if (box.end - box.start != size.toLong()) damaged() else file.fields(box).bytes(size)
+    private fun checkDolbyVision(reader: Reader, bytes: ByteArray) {
+        if (reader.u8() !in 1..3 || reader.u8() > 9 || reader.u8() shr 1 !in DOLBY_VISION_PROFILES) unsupported()
+        bytes[4] = (bytes[4].toInt() and 0xFC).toByte()
+        bytes.fill(0, 5)
+    }
 
     private fun bytes(box: Mp4Box, limit: Int): ByteArray {
         val size = box.end - box.start
         return if (size > limit) unsupported() else file.fields(box).bytes(size.toInt())
     }
 
-    /** That it is parameter sets and nothing else. Answers how many bytes the length of a unit has. */
+    /**
+     * That it is a header and parameter sets, and nothing after them. Reserved bits are written as the format has them. Profile and level say what the first
+     * parameter set does. The sets themselves are not read. Answers how many bytes the length of a unit has.
+     */
     private fun checkAvc(bytes: ByteArray): Int {
         val reader = Reader(bytes)
         if (reader.u8() != 1) unsupported()
-        reader.skip(3)
-        val lengthBytes = lengthBytes(reader.u8())
-        repeat(reader.u8() and 0x1F) { if (reader.unit()[0].toInt() and 0x9F != AVC_SEQUENCE) unsupported() }
+        val profile = reader.bytes(3)
+        val lengthBytes = lengthBytes(reader.reserved(0xFC))
+        val sets = List(reader.reserved(0xE0) and 0x1F) { reader.unit() }
+        // Some files have them only among the samples: then nothing here can be compared.
+        if (sets.isEmpty() || sets.any { it[0].toInt() and 0x9F != AVC_SEQUENCE }) unsupported()
+        if (sets[0].size < 4 || !sets[0].copyOfRange(1, 4).contentEquals(profile)) damaged()
         repeat(reader.u8()) { if (reader.unit()[0].toInt() and 0x9F != AVC_PICTURE) unsupported() }
         // Of the high profiles, and only from some writers: chroma format and depths, then more parameter sets.
         if (reader.left > 0) {
-            reader.skip(3)
+            if (profile[0].toInt() in AVC_PLAIN_PROFILES) unsupported()
+            reader.reserved(0xFC)
+            repeat(2) { reader.reserved(0xF8) }
             repeat(reader.u8()) { if (reader.unit()[0].toInt() and 0x9F != AVC_SEQUENCE_EXTENSION) unsupported() }
         }
         if (reader.left != 0) unsupported()
         return lengthBytes
     }
 
+    /** As [checkAvc]. Android copies the profile from the VPS and others from the SPS, so each of its fields has to be in one of them. */
     private fun checkHevc(bytes: ByteArray): Int {
         val reader = Reader(bytes)
         if (reader.u8() != 1) unsupported()
-        reader.skip(20)
+        val profile = reader.bytes(PROFILE_BYTES)
+        // The smallest slices, then parallel decoding, chroma format and the two depths.
+        reader.reserved(0xF0)
+        reader.skip(1)
+        repeat(2) { reader.reserved(0xFC) }
+        repeat(2) { reader.reserved(0xF8) }
+        // The average rate, any number.
+        reader.skip(2)
         val lengthBytes = lengthBytes(reader.u8())
+        val profiles = mutableListOf<ByteArray>()
         repeat(reader.u8()) {
-            val type = reader.u8() and 0x3F
+            val type = reader.reserved(0x40, isSet = false) and 0x3F
             if (type !in HEVC_PARAMETERS && type != HEVC_SEI) unsupported()
             repeat(reader.u16()) {
                 val unit = reader.unit()
-                if (unit.size < 3 || (unit[0].toInt() and 0xFF) shr 1 != type) unsupported()
-                if (type == HEVC_SEI) checkSei(unit)
+                if (unit.size < 3 || !isHevcHeader(unit[0], unit[1]) || unit[0].toInt() shr 1 != type) unsupported()
+                when (type) {
+                    HEVC_SEI -> checkSei(unit)
+                    HEVC_VIDEO -> profiles += profile(unit, at = 6)
+                    HEVC_SEQUENCE -> profiles += profile(unit, at = 3)
+                }
             }
         }
-        if (reader.left != 0) unsupported()
+        if (reader.left != 0 || profiles.isEmpty()) unsupported()
+        // Space, tier and profile; compatible profiles; constraints; level.
+        for (field in listOf(0..0, 1..4, 5..10, 11..11)) {
+            if (profiles.none { it.sliceArray(field).contentEquals(profile.sliceArray(field)) }) damaged()
+        }
         return lengthBytes
     }
 
-    /** iPhones put the light around the camera here. Any other message than these four about light can be text, such as x265's settings. */
+    private fun profile(unit: ByteArray, at: Int): ByteArray = Reader(unescaped(unit)).run {
+        skip(at)
+        bytes(PROFILE_BYTES)
+    }
+
+    /** iPhones put the light around the viewer here. Any other message than these four about light can be text, such as x265's settings. */
     private fun checkSei(unit: ByteArray) {
         val reader = Reader(unescaped(unit))
         reader.skip(2)
@@ -121,7 +207,13 @@ internal class SampleEntries(private val file: Mp4File) {
             val type = reader.u8()
             val size = reader.u8()
             if (HEVC_LIGHT[type] != size) unsupported()
-            reader.skip(size)
+            val message = Reader(reader.bytes(size))
+            when (type) {
+                137 -> checkDisplay(message)
+                144 -> checkBrightest(message)
+                147 -> if (message.u8() !in COLOUR_TRANSFERS) damaged()
+                148 -> checkSurroundings(message)
+            }
         }
         if (reader.left != 1 || reader.u8() != 0x80) unsupported()
     }
@@ -158,7 +250,7 @@ internal class SampleEntries(private val file: Mp4File) {
         val boxes = file.boxes(fields.position, entry.end).filter { it.type !in DROPPED }
         if (boxes.any { it.type != "esds" }) unsupported()
         val start = words(0, 1, 0, 0, (channels shl 16) or sampleBits, 0, rate)
-        return SampleEntry(NewBox.of("mp4a", start, listOf(NewBox.of("esds", aac(boxes.required("esds"))))), 0)
+        return SampleEntry(NewBox.of("mp4a", start, listOf(NewBox.of("esds", aac(boxes.required("esds"))))))
     }
 
     /** The descriptors of an AAC stream, made anew from its bit rates and its configuration. */
@@ -182,14 +274,60 @@ internal class SampleEntries(private val file: Mp4File) {
         return words(0) + byteArrayOf(3, outer.size.toByte()) + outer
     }
 
-    /** AAC-LC, HE-AAC or HE-AAC v2 with one of the numbered layouts of channels. Layout 0 brings a description, with room for text. */
+    /**
+     * AAC-LC, HE-AAC or HE-AAC v2 with one of the numbered layouts of channels, read to its end. Layout 0 brings a description, with room for text.
+     * After the fields there can be the older way of saying HE-AAC, which decoders that do not know it skip, and zeros.
+     */
     private fun checkAac(configuration: ByteArray) {
         if (configuration.size !in 2..MAX_AAC_BYTES) unsupported()
-        val bits = configuration.copyOf(8).fold(0L) { bits, byte -> (bits shl 8) or (byte.toLong() and 0xFF) }
-        val type = (bits ushr 59).toInt()
-        val hasOwnRate = (bits ushr 55).toInt() and 0xF == 0xF
-        val channels = (bits ushr (if (hasOwnRate) 27 else 51)).toInt() and 0xF
-        if (type !in AAC_TYPES || channels == 0) unsupported()
+        val bits = Bits(configuration)
+        val type = bits.next(5)
+        if (type != AAC_LC && type != AAC_SBR && type != AAC_PS) unsupported()
+        checkRate(bits)
+        if (bits.next(4) !in AAC_CHANNELS) unsupported()
+        if (type != AAC_LC) {
+            checkRate(bits)
+            if (bits.next(5) != AAC_LC) unsupported()
+        }
+        // The length of a frame, either; another coder below this one and an extension, neither.
+        bits.next(1)
+        if (bits.next(2) != 0) unsupported()
+        if (type == AAC_LC && bits.isNext(11, AAC_SBR_SYNC)) {
+            bits.next(11)
+            if (bits.next(5) != AAC_SBR) unsupported()
+            if (bits.next(1) == 1) {
+                checkRate(bits)
+                if (bits.isNext(11, AAC_PS_SYNC)) bits.next(12)
+            }
+        }
+        while (bits.left > 0) if (bits.next(1) != 0) unsupported()
+    }
+
+    /** By number, or in hertz. */
+    private fun checkRate(bits: Bits) {
+        val index = bits.next(4)
+        if (index in 13..14 || (index == 15 && bits.next(24) !in 1..96_000)) unsupported()
+    }
+
+    private class Bits(private val bytes: ByteArray) {
+        private var position = 0
+        val left: Int get() = 8 * bytes.size - position
+
+        fun next(count: Int): Int {
+            if (count > left) damaged()
+            var value = 0
+            repeat(count) {
+                value = (value shl 1) or ((bytes[position / 8].toInt() shr (7 - position % 8)) and 1)
+                position += 1
+            }
+            return value
+        }
+
+        fun isNext(count: Int, value: Int): Boolean {
+            if (count > left) return false
+            val start = position
+            return (next(count) == value).also { position = start }
+        }
     }
 
     /** Fields of a configuration that is in memory. */
@@ -207,6 +345,15 @@ internal class SampleEntries(private val file: Mp4File) {
         }
 
         fun u16(): Int = (u8() shl 8) or u8()
+        fun u32(): Long = (u16().toLong() shl 16) or u16().toLong()
+        fun type(): String = String(bytes(4), Charsets.ISO_8859_1)
+
+        /** A byte whose bits of [mask] are reserved, and are always 1 or, if not [isSet], 0. The array gets them so. */
+        fun reserved(mask: Int, isSet: Boolean = true): Int {
+            val byte = if (isSet) u8() or mask else u8() and mask.inv()
+            bytes[position - 1] = byte.toByte()
+            return byte
+        }
 
         fun bytes(count: Int): ByteArray {
             skip(count)
@@ -244,26 +391,68 @@ internal class SampleEntries(private val file: Mp4File) {
         const val AVC_SEQUENCE = 7
         const val AVC_PICTURE = 8
         const val AVC_SEQUENCE_EXTENSION = 13
+
+        /** Baseline, main and extended. */
+        val AVC_PLAIN_PROFILES = setOf(66, 77, 88)
+        const val HEVC_VIDEO = 32
+        const val HEVC_SEQUENCE = 33
         val HEVC_PARAMETERS = 32..34
+
+        /** Of the general profile, the same in `hvcC`, a VPS and an SPS. */
+        const val PROFILE_BYTES = 12
         const val HEVC_SEI = 39
 
         /** Type to size: the mastering display, the brightest light, another transfer function, the light around. */
         val HEVC_LIGHT = mapOf(137 to 24, 144 to 4, 147 to 1, 148 to 8)
 
         const val MPEG4_AUDIO = 0x40
-        val AAC_TYPES = setOf(2, 5, 29)
+        const val AAC_LC = 2
+        const val AAC_SBR = 5
+        const val AAC_PS = 29
+        const val AAC_SBR_SYNC = 0x2B7
+        const val AAC_PS_SYNC = 0x548
+        val AAC_CHANNELS = (1..7) + (11..14)
+
+        /** ITU-T H.273's code points; 2 is "unspecified", which Android writes for what it does not know. */
+        val COLOUR_PRIMARIES = setOf(1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22)
+        val COLOUR_TRANSFERS = setOf(1, 2) + (4..18)
+        val COLOUR_MATRICES = setOf(0, 1, 2) + (4..17)
+
+        /** One field to a picture, or the ways two are ordered. */
+        val FIELD_ORDERS = setOf(0, 1, 6, 9, 14)
+        const val MAX_LUMINANCE = 100_000_000L
+
+        /** 100,000 lux in steps of 0.0001. */
+        const val MAX_ILLUMINANCE = 1_000_000_000L
+
+        /** Those whose picture is H.264 or HEVC. */
+        val DOLBY_VISION_PROFILES = setOf(4, 5, 7, 8, 9)
     }
 }
 
+/** The first two bytes of an HEVC unit, of the one layer there is: a bit that is 0, the type, layer 0, and a temporal layer from 1. */
+internal fun isHevcHeader(first: Byte, second: Byte): Boolean = first.toInt() and 0x81 == 0 && second in 1..7
+
+/** The first byte of an H.264 unit: a type that is in use, and for what only marks a place no word that others refer to it. */
+internal fun isAvcHeader(first: Byte): Boolean {
+    val type = first.toInt() and 0x1F
+    return first >= 0 && type != 0 && type !in 16..18 && type !in 22..23 && (type !in 9..12 || first.toInt() == type)
+}
+
 /**
- * Checks, as the samples of a video go by, that each is made of whole units: a length, then that many bytes, up to its last. Every decoder needs
- * that, and what is no video hardly ever has it, so a table that leads to other bytes of the file is [damaged].
+ * Checks, as the samples of a video go by, that each is made of whole units: a length, then a header, up to its last byte. Every decoder needs
+ * that, and most of what is no video does not have it, so most tables that lead to other bytes of the file are found [damaged]. It does not read
+ * the units: other bytes that begin like one pass, and so does a last unit whose end was replaced.
  */
-internal class UnitCheck(private val lengthBytes: Int, private val sizes: IntArray) {
+internal class UnitCheck(entry: SampleEntry, private val sizes: IntArray) {
+    private val lengthBytes = entry.unitLengthBytes
+    private val isHevc = entry.isHevc
+    private val headerBytes = if (isHevc) 2 else 1
     private var sample = 0
     private var leftInSample = 0
     private var leftInUnit = 0
-    private var isUnitStart = false
+    private var headerLeft = 0
+    private var first: Byte = 0
     private var length = 0L
     private var lengthRead = 0
 
@@ -272,27 +461,40 @@ internal class UnitCheck(private val lengthBytes: Int, private val sizes: IntArr
         var position = 0
         while (position < count) {
             while (leftInSample == 0) leftInSample = sizes[sample++]
-            if (leftInUnit > 0) {
-                // The first bit of a unit is always 0.
-                if (isUnitStart && bytes[position] < 0) damaged()
-                isUnitStart = false
-                val step = minOf(leftInUnit, count - position)
-                leftInUnit -= step
-                leftInSample -= step
-                position += step
-                continue
+            val step = if (leftInUnit > 0 && headerLeft == 0) minOf(leftInUnit, count - position) else 1
+            when {
+                leftInUnit == 0 -> length(bytes[position])
+                else -> {
+                    if (headerLeft > 0) header(bytes[position])
+                    leftInUnit -= step
+                }
             }
-            if (leftInSample < lengthBytes - lengthRead) damaged()
-            length = (length shl 8) or (bytes[position++].toLong() and 0xFF)
-            leftInSample -= 1
-            lengthRead += 1
-            if (lengthRead == lengthBytes) {
-                if (length > leftInSample) damaged()
-                leftInUnit = length.toInt()
-                isUnitStart = true
-                length = 0
-                lengthRead = 0
-            }
+            leftInSample -= step
+            position += step
+        }
+    }
+
+    private fun length(byte: Byte) {
+        if (leftInSample < lengthBytes - lengthRead) damaged()
+        length = (length shl 8) or (byte.toLong() and 0xFF)
+        lengthRead += 1
+        if (lengthRead < lengthBytes) return
+        // This byte still counts as left.
+        if (length < headerBytes || length > leftInSample - 1) damaged()
+        leftInUnit = length.toInt()
+        headerLeft = headerBytes
+        length = 0
+        lengthRead = 0
+    }
+
+    private fun header(byte: Byte) {
+        headerLeft -= 1
+        if (!isHevc) {
+            if (!isAvcHeader(byte)) damaged()
+        } else if (headerLeft == 1) {
+            first = byte
+        } else if (!isHevcHeader(first, byte)) {
+            damaged()
         }
     }
 }
