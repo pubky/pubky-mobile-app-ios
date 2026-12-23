@@ -2062,7 +2062,10 @@ Where Android departs from iOS, and why:
 - While the body names `attachment:0`, which stops a publish, iOS's preview leaves the cover out; Android's shows it.
 - TalkBack is offered no link actions in the preview, as its links do nothing. Picking a cover clears the line of the last failure, as attaching does in a post.
 
-With twice the text size the controls over the editor take about 190 dp. On a screen 640 dp high a line or two of the field stay above the keyboard; one much lower would have no room.
+**On a low screen**, less than 200 dp over the keyboard and twice that with twice the text size, the title line and the tabs scroll with the part and the failure line takes a quarter of the
+height at most; Cancel and Publish Article stay. The field keeps its focus, and its caret's line is brought into sight. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
+failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator reports a hardware keyboard and may never show its own: the run's output says so
+(`device-keyboard`), and no real keyboard has been checked by hand.
 
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 

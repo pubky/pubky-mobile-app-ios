@@ -90,10 +90,13 @@ class LongArticleComposerTest {
                 Thread.sleep(2)
             }
         }
-        action()
-        compose.waitForIdle()
-        isDone.set(true)
-        asking.join()
+        try {
+            action()
+            compose.waitForIdle()
+        } finally {
+            isDone.set(true)
+            asking.join()
+        }
         Log.i(LOG, "$body, $name: main thread busy for up to ${longest.get()} ms")
         assertTrue("$body, $name: ${longest.get()} ms", longest.get() < NOT_RESPONDING_MILLIS)
     }

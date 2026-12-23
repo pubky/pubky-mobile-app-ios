@@ -1,19 +1,22 @@
 package app.pubky.compose
 
-import android.util.Log
+import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -30,10 +33,14 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,6 +72,9 @@ class ComposerScreenTest {
     private lateinit var rig: ComposerRig
     private var isOpen by mutableStateOf(true)
     private lateinit var view: View
+
+    /** How much of a forced size a keyboard covers. */
+    private var keyboard by mutableStateOf(0.dp)
 
     @After
     fun cleanUp() = rig.close()
@@ -205,7 +215,7 @@ class ComposerScreenTest {
 
     @Test
     fun anArticlesTabsAndButtonsAreInReachInEachPartInLargeText() {
-        showArticle(480.dp)
+        showArticle()
         for (part in listOf("title", "header", "preview", "content")) {
             openPart(part)
             val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST).map { node(it).assertIsDisplayed().getBoundsInRoot() }
@@ -215,27 +225,107 @@ class ComposerScreenTest {
     }
 
     @Test
-    fun anArticlesBodyIsClearOfTheKeyboardInLargeText() {
-        showArticle(SMALL_PHONE)
-        openPart("title")
-        openPart("content")
-        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a".repeat(100))
-        assertClearOfTheKeyboard(TestTags.COMPOSER_ARTICLE_BODY)
+    fun anArticlesBodyKeepsItsCaretsLineOverTheKeyboardOnALowScreen() {
+        showArticle()
+        setTitle("A title")
+        node(TestTags.COMPOSER_ARTICLE_BODY).performTextInput("a ".repeat(100))
+        node(TestTags.COMPOSER_ARTICLE_BODY).performTextInputSelection(TextRange(100))
+        assertCaretStaysInSight(TestTags.COMPOSER_ARTICLE_BODY, TextRange(100))
         reach(TestTags.COMPOSER_TAG_FIELD)
     }
 
     @Test
-    fun anArticlesTitleIsClearOfTheKeyboardInLargeText() {
-        showArticle(SMALL_PHONE)
+    fun anArticlesTitleStaysOverTheKeyboardOnALowScreen() {
+        showArticle()
+        compose.runOnUiThread { rig.model.textField.edit { append("A body") } }
         openPart("title")
-        reach(TestTags.COMPOSER_ARTICLE_TITLE).performTextInput(LONG_TITLE)
-        assertClearOfTheKeyboard(TestTags.COMPOSER_ARTICLE_TITLE)
+        node(TestTags.COMPOSER_ARTICLE_TITLE).performTextInput(LONG_TITLE)
+        assertCaretStaysInSight(TestTags.COMPOSER_ARTICLE_TITLE, TextRange(LONG_TITLE.length))
         reach(TestTags.COMPOSER_TAG_FIELD)
+    }
+
+    /** The keyboard opens over a [field] that has the focus, a publish fails, and the keyboard closes. */
+    private fun assertCaretStaysInSight(field: String, caret: TextRange) {
+        val text = node(field).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        fun check(state: String, isKeyboardOpen: Boolean) {
+            var seen = ""
+            val isInSight = runCatching {
+                waitFor {
+                    val (line, room) = caretLine(field)
+                    val screen = node(TestTags.SCREEN_COMPOSER).fetchSemanticsNode().boundsInRoot
+                    val floor = screen.bottom - if (isKeyboardOpen) with(compose.density) { KEYBOARD.toPx() } else 0f
+                    seen = "line $line, seen of the field $room, keyboard at $floor"
+                    line.top >= room.top - 1 && line.bottom <= room.bottom + 1 && line.bottom <= floor + 1
+                }
+            }.isSuccess
+            assertTrue("$state: $seen", isInSight)
+            val config = node(field).assertIsFocused().fetchSemanticsNode().config
+            assertEquals(state, text to caret, config[SemanticsProperties.EditableText].text to config[SemanticsProperties.TextSelectionRange])
+            for (button in listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST)) node(button).assertIsDisplayed()
+        }
+        check("without a keyboard", isKeyboardOpen = false)
+        keyboard = KEYBOARD
+        compose.waitForIdle()
+        check("with the keyboard", isKeyboardOpen = true)
+        rig.writes.failures = 1
+        node(TestTags.COMPOSER_POST).performClick()
+        waitFor { exists(TestTags.COMPOSER_ERROR) }
+        node(TestTags.COMPOSER_ERROR).assertIsDisplayed()
+        check("with a failure too", isKeyboardOpen = true)
+        for (part in listOf("content", "title", "header", "preview")) {
+            // Up to the tabs, then along them: one call scrolls only the nearest of the two.
+            reach(TestTags.composerArticleSection(part)) {
+                node(TestTags.COMPOSER_ARTICLE_SECTIONS).performScrollTo()
+                node(TestTags.composerArticleSection(part)).performScrollTo()
+            }
+        }
+        keyboard = 0.dp
+        compose.waitForIdle()
+        for (part in listOf("content", "preview")) reach(TestTags.composerArticleSection(part))
+        node(field).assertIsFocused()
+        keyboard = KEYBOARD
+    }
+
+    /** Where the caret's line is, and what is seen of the field. */
+    private fun caretLine(field: String): Pair<Rect, Rect> {
+        val node = node(field).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.runOnUiThread { checkNotNull(node.config[SemanticsActions.GetTextLayoutResult].action)(layouts) }
+        val caret = layouts.single().getCursorRect(node.config[SemanticsProperties.TextSelectionRange].end)
+        val top = node.positionInRoot.y + caret.top
+        return Rect(0f, top, 1f, top + caret.height) to node.boundsInRoot
+    }
+
+    /**
+     * What [KEYBOARD] stands in for elsewhere. A device with a hardware keyboard, as CI's emulator says it is one, may show none: the run's
+     * output says which it was (`device-keyboard`), and without one this checks nothing but the focus.
+     */
+    @Test
+    fun theDevicesOwnKeyboardIfItShowsOneLeavesTheCaretsLine() {
+        // In the activity's own window, whose insets can be asked for.
+        show(ComposerRig(), DeviceConfigurationOverride.FontScale(1f))
+        compose.runOnUiThread { rig.model.startArticle() }
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a ".repeat(500))
+        fun top(): Int? = compose.runOnUiThread {
+            val insets = ViewCompat.getRootWindowInsets(view)
+            val height = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true && height > 0) view.rootView.height - height else null
+        }
+        runCatching { compose.waitUntil(5_000) { top() != null } }
+        compose.waitForIdle()
+        val keyboard = top()
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("device-keyboard", keyboard?.let { "from $it px" } ?: "not shown") })
+        if (keyboard != null) {
+            val (line, room) = caretLine(TestTags.COMPOSER_ARTICLE_BODY)
+            assertTrue("$line $room $keyboard", line.top >= room.top - 1 && line.bottom <= room.bottom + 1 && line.bottom <= keyboard + 1)
+        }
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused()
     }
 
     @Test
     fun anArticlesCoverIsInReachInLargeText() {
-        showArticle(480.dp)
+        showArticle()
         openPart("header")
         assertTakesTouches(reach(TestTags.COMPOSER_COVER_ADD))
         val app = InstrumentationRegistry.getInstrumentation().targetContext
@@ -248,21 +338,30 @@ class ComposerScreenTest {
 
     @Test
     fun anArticlesPreviewCanBeReadToItsTagsInLargeText() {
-        showArticle(480.dp)
-        compose.runOnUiThread {
-            rig.model.textField.edit { append("a".repeat(100)) }
-            checkNotNull(rig.model.article).title.field.edit { append(LONG_TITLE) }
-        }
+        showArticle()
+        compose.runOnUiThread { rig.model.textField.edit { append("a".repeat(100)) } }
+        setTitle(LONG_TITLE)
         openPart("preview")
         // The title alone can fill the screen, and what is below it is composed once it is scrolled to.
         waitFor { node(TestTags.COMPOSER_ARTICLE_PREVIEW).fetchSemanticsNode().config[SemanticsProperties.IndexForKey](0) >= 0 }
         reach(TestTags.articleBlock(0)) { node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey(0) }
         reach(TestTags.COMPOSER_TAG_FIELD) { node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags") }
+        // With the keyboard the tabs are the first of what scrolls.
+        keyboard = KEYBOARD
+        waitFor { node(TestTags.COMPOSER_ARTICLE_PREVIEW).fetchSemanticsNode().config[SemanticsProperties.IndexForKey]("header") == 0 }
+        reach(TestTags.COMPOSER_TAG_FIELD) { node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags") }
+        reach(TestTags.composerArticleSection("content")) {
+            node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("header")
+            node(TestTags.composerArticleSection("content")).performScrollTo()
+        }
+        openPart("content")
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
     }
 
     @Test
     fun aBodyNearItsLimitSaysSoAloudAndInReachInLargeText() {
-        showArticle(SMALL_PHONE)
+        showArticle()
+        keyboard = KEYBOARD
         compose.runOnUiThread { rig.model.textField.edit { replace(0, length, "a ".repeat(24_960)) } }
         waitFor { exists(TestTags.COMPOSER_ARTICLE_WARNING) }
         assertEquals(listOf(string(R.string.article_limit_near)), spoken(TestTags.COMPOSER_ARTICLE_WARNING))
@@ -272,13 +371,24 @@ class ComposerScreenTest {
 
     private fun largeText(height: Dp) = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, height)) then DeviceConfigurationOverride.FontScale(2f)
 
-    /** An article just started in large text. A test that types has [SMALL_PHONE]: the device's keyboard comes up, at any moment after a field has the focus. */
-    private fun showArticle(height: Dp) {
-        show(ComposerRig(), largeText(height))
+    /** The insets of a status bar and of [keyboard], in the place of the device's. */
+    private fun insets(): WindowInsetsCompat = with(compose.density) {
+        WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, STATUS_BAR.roundToPx(), 0, 0))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard.roundToPx()))
+            .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0.dp)
+            .build()
+    }
+
+    /** An article just started in large text on a low screen, whose keyboard is [keyboard] and not the device's. */
+    private fun showArticle() {
+        show(ComposerRig(), largeText(480.dp), hasOwnInsets = true)
         compose.runOnUiThread { rig.model.startArticle() }
         waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
         compose.waitForIdle()
     }
+
+    private fun setTitle(title: String) = compose.runOnUiThread { checkNotNull(rig.model.article).title.field.edit { append(title) } }
 
     private fun openPart(part: String) {
         node(TestTags.composerArticleSection(part)).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
@@ -312,14 +422,15 @@ class ComposerScreenTest {
 
     private fun pressBack() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
-    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null) {
+    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false) {
         rig = shown
         compose.setContent {
             view = LocalView.current
             rig.Around {
                 // A window of its own does not take the size of what is around it.
                 if (size != null) {
-                    DeviceConfigurationOverride(size) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                    val withInsets = if (hasOwnInsets) size then DeviceConfigurationOverride.WindowInsets(insets()) else size
+                    DeviceConfigurationOverride(withInsets) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
                 } else if (isOpen) {
                     Composer(rig.model, close = { isOpen = false })
                 }
@@ -328,7 +439,7 @@ class ComposerScreenTest {
         waitFor { exists(TestTags.COMPOSER_TEXT) }
     }
 
-    /** [tag] once it has been scrolled to: again, when the keyboard came up meanwhile and the focused field took its place. */
+    /** [tag] once it has been scrolled to: again, when the layout changed meanwhile and the focused field took its place. */
     private fun reach(tag: String, scroll: () -> Unit = { node(tag).performScrollTo() }): SemanticsNodeInteraction {
         waitFor {
             scroll()
@@ -336,24 +447,6 @@ class ComposerScreenTest {
             node(tag).isDisplayed()
         }
         return node(tag)
-    }
-
-    /** With the device's keyboard up, where it shows one, a line of [field] is still seen. */
-    private fun assertClearOfTheKeyboard(field: String) {
-        runCatching { compose.waitUntil(3_000) { keyboardTop() != null } }
-        compose.waitForIdle()
-        val top = keyboardTop()
-        Log.i("ComposerScreenTest", "the keyboard begins at $top px")
-        val node = node(field).assertIsDisplayed().fetchSemanticsNode()
-        val seen = node.boundsInWindow
-        assertTrue("$seen, keyboard at $top", seen.height >= with(node.layoutInfo.density) { 40.dp.toPx() } && (top == null || seen.bottom <= top + 1))
-    }
-
-    /** Where the keyboard begins in the window; null while there is none. */
-    private fun keyboardTop(): Int? = compose.runOnUiThread {
-        val insets = ViewCompat.getRootWindowInsets(view)
-        val height = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true && height > 0) view.rootView.height - height else null
     }
 
     /** In 48 dp, where a button is drawn lower than that. */
@@ -377,8 +470,9 @@ class ComposerScreenTest {
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 10_000L, condition = condition)
 
     private companion object {
-        /** The height of a small phone. */
-        val SMALL_PHONE = 640.dp
+        /** What a keyboard with its row of suggestions takes of a screen 480 dp high. */
+        val KEYBOARD = 260.dp
+        val STATUS_BAR = 24.dp
         const val LONG_TITLE = "A title that is wider than the screen"
     }
 }

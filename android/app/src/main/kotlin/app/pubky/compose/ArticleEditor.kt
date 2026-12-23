@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,10 +116,10 @@ internal fun ArticleSections(article: ArticleDraft, show: (ArticleSection) -> Un
 
 /** The part of [article] that is shown, but the preview, and under each the tags, which line up with it as there is no avatar. */
 @Composable
-internal fun ArticleEditor(model: ComposerModel, article: ArticleDraft, pickers: ComposerPickers, focus: FocusRequester, toText: () -> Unit) {
+internal fun ArticleEditor(model: ComposerModel, article: ArticleDraft, pickers: ComposerPickers, focus: FocusRequester, caret: CaretPlace, toText: () -> Unit) {
     when (article.section) {
         ArticleSection.CONTENT -> {
-            ComposerTextField(model, focus, Modifier)
+            ComposerTextField(model, focus, Modifier, caret)
             LengthWarning(model)
         }
         ArticleSection.TITLE -> ComposerField(
@@ -129,6 +130,7 @@ internal fun ArticleEditor(model: ComposerModel, article: ArticleDraft, pickers:
             Modifier.testTag(TestTags.COMPOSER_ARTICLE_TITLE),
             style = TitleStyle,
             lines = TextFieldLineLimits.SingleLine,
+            caret = caret,
         )
         ArticleSection.HEADER -> CoverSlot(model, pickers.photos)
         // A list of its own.
@@ -194,10 +196,12 @@ private fun DraftCover(cover: DraftAttachment, modifier: Modifier) {
  * What the article will look like (iOS `ArticleComposerPreview`): the title, the cover and the body as the reader draws it, with links that do
  * nothing. The body is read in the background, and as in the reader only the blocks near the screen are drawn.
  *
+ * [header] scrolls with it, over it.
+ *
  * An edit keeps the cover the post has. iOS looks for it among the post's files alone, where that of a v1 article is not.
  */
 @Composable
-internal fun ArticlePreview(model: ComposerModel, article: ArticleDraft, modifier: Modifier) {
+internal fun ArticlePreview(model: ComposerModel, article: ArticleDraft, modifier: Modifier, header: (@Composable () -> Unit)? = null) {
     val title = ComposeRules.trimmed(article.title.field.text.toString())
     val body = model.textField.text.toString()
     val isEmpty = ComposeRules.trimmed(body).isEmpty()
@@ -218,6 +222,7 @@ internal fun ArticlePreview(model: ComposerModel, article: ArticleDraft, modifie
         verticalArrangement = Arrangement.spacedBy(Spacing.s3),
         modifier = modifier.fillMaxWidth().testTag(TestTags.COMPOSER_ARTICLE_PREVIEW),
     ) {
+        if (header != null) item(key = "header") { Column { header() } }
         item(key = "title") {
             Text(
                 title.ifEmpty { stringResource(R.string.article_untitled) },
