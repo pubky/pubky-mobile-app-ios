@@ -13,6 +13,10 @@ import app.pubky.migration.MigrationStage
 import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
 import app.pubky.signup.InMemoryPendingInviteStore
+import app.pubky.signup.SignupMessage
+import app.pubky.signup.SignupState
+import app.pubky.signup.SignupStep
+import app.pubky.signup.SmsAvailability
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -162,6 +166,59 @@ class ScriptedAccountTest {
             assertTrue(settle(it) is AccountState.ProfileMissing)
             it.engine.retryRestore()
             assertSignedIn(settle(it))
+        }
+    }
+
+    private fun TestScope.signUp(account: ScriptedAccount, code: String = ScriptedHomegateTransport.CODE): SignupState? {
+        settle(account)
+        val signup = account.signup
+        signup.open()
+        settle(account)
+        signup.receiveCode()
+        signup.typePhone("+12015550123")
+        signup.sendCode()
+        settle(account)
+        signup.typeCode(code)
+        signup.verifyCode()
+        settle(account)
+        return signup.state.value
+    }
+
+    @Test
+    fun aSignUpTakesOneCodeAndEndsWithoutAProfile() {
+        play(AccountScript.SIGN_UP) {
+            assertEquals(SignupMessage.INVALID_CODE, signUp(it, code = "654321")?.message)
+            it.signup.typeCode(ScriptedHomegateTransport.CODE)
+            it.signup.verifyCode()
+            settle(it)
+            assertEquals(SignupStep.JOIN, it.signup.state.value?.step)
+            it.signup.continueWith(AuthSigner.BITKIT)
+            assertTrue(settle(it) is AccountState.ProfileMissing)
+            assertEquals(listOf("info", "send_code", "validate_code", "validate_code"), it.homegate.calls)
+            assertNull("spent", invites.saved)
+        }
+    }
+
+    @Test
+    fun everyScriptThatRefusesASignUpSaysWhy() {
+        val availability = mapOf(
+            AccountScript.SIGN_UP_GEOBLOCKED to SmsAvailability.GEOBLOCKED,
+            AccountScript.SIGN_UP_UNAVAILABLE to SmsAvailability.UNAVAILABLE,
+        )
+        for ((script, answer) in availability) play(script) { assertEquals("$script", answer, signUp(it)?.availability) }
+        val messages = mapOf(
+            AccountScript.SIGN_UP_NUMBER_REFUSED to SignupMessage.BLOCKED,
+            AccountScript.SIGN_UP_TOO_MANY to SignupMessage.RATE_LIMITED,
+            AccountScript.SIGN_UP_SEND_FAILS to SignupMessage.SEND_FAILED,
+            AccountScript.SIGN_UP_OFFLINE to SignupMessage.SEND_UNREACHABLE,
+        )
+        for ((script, message) in messages) {
+            play(script) {
+                assertEquals("$script", message, signUp(it)?.message)
+                it.signup.sendCode()
+                settle(it)
+                assertEquals("$script", SignupStep.CODE, it.signup.state.value?.step)
+            }
         }
     }
 

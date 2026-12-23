@@ -26,6 +26,7 @@ enum class AccountScript(
     val flag: ScriptedAnswer = ScriptedAnswer.WORKS,
     val needsMigration: Boolean = false,
     val profile: ScriptedProfile = ScriptedProfile.EXISTS,
+    val homegate: ScriptedHomegate = ScriptedHomegate.WORKS,
 ) {
     SIGN_IN("signIn"),
     STARTING("starting", start = ScriptedAnswer.NEVER),
@@ -50,6 +51,13 @@ enum class AccountScript(
     NO_PROFILE("noProfile", profile = ScriptedProfile.MISSING_ONCE, record = ScriptedRecord.SESSION),
     PROFILE_NOT_CHECKED("profileNotChecked", profile = ScriptedProfile.OFFLINE_ONCE, record = ScriptedRecord.SESSION),
     PROFILE_LATE("profileLate", profile = ScriptedProfile.LATE, record = ScriptedRecord.SESSION),
+    SIGN_UP("signUp", profile = ScriptedProfile.MISSING_ONCE),
+    SIGN_UP_GEOBLOCKED("signUpGeoblocked", homegate = ScriptedHomegate.GEOBLOCKED),
+    SIGN_UP_UNAVAILABLE("signUpUnavailable", homegate = ScriptedHomegate.UNAVAILABLE),
+    SIGN_UP_NUMBER_REFUSED("signUpNumberRefused", homegate = ScriptedHomegate.BLOCKED_ONCE),
+    SIGN_UP_TOO_MANY("signUpTooMany", homegate = ScriptedHomegate.RATE_LIMITED_ONCE),
+    SIGN_UP_SEND_FAILS("signUpSendFails", homegate = ScriptedHomegate.SEND_FAILS_ONCE),
+    SIGN_UP_OFFLINE("signUpOffline", homegate = ScriptedHomegate.SEND_UNREACHABLE_ONCE),
     ;
 
     companion object {

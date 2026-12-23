@@ -81,7 +81,8 @@ internal fun copyOf(waiting: AccountState.WaitingForWallet): StatusCopy {
         StatusCopy(
             TestTags.SCREEN_WAITING,
             R.string.waiting_title,
-            R.string.waiting_body,
+            // Bitkit never comes back by itself, which somebody new cannot know.
+            if (waiting.isSignUp && signer == AuthSigner.BITKIT) R.string.waiting_body_sign_up_bitkit else R.string.waiting_body,
             wallet = when (signer) {
                 AuthSigner.RING -> R.string.wallet_ring
                 AuthSigner.BITKIT -> R.string.wallet_bitkit

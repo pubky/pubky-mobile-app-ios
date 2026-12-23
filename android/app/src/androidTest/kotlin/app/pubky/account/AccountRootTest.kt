@@ -46,6 +46,9 @@ import app.pubky.migration.MigrationScreen
 import app.pubky.migration.MigrationStage
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.session.SessionLogin
+import app.pubky.signup.RecordingSignup
+import app.pubky.signup.SignupState
+import app.pubky.signup.SignupStep
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.Assert.assertEquals
@@ -64,7 +67,9 @@ class AccountRootTest {
 
     private var state by mutableStateOf<AccountState>(AccountState.Launching)
     private var preferences by mutableStateOf<ViewerPreferencesState>(known("pubky"))
+    private var signingUp by mutableStateOf<SignupState?>(null)
     private val done = mutableListOf<String>()
+    private val signup = RecordingSignup(done)
     private lateinit var inputMode: InputModeManager
 
     private fun show(override: DeviceConfigurationOverride? = null) = compose.setContent {
@@ -74,6 +79,8 @@ class AccountRootTest {
                 AccountRoot(
                     state = state,
                     preferences = preferences,
+                    signingUp = signingUp,
+                    signup = signup,
                     signIn = { done += "sign in $it" },
                     getWallet = { done += "get $it" },
                     openLink = { done += it },
@@ -102,8 +109,8 @@ class AccountRootTest {
 
     private fun assertAbsent(vararg tags: String) = tags.forEach { compose.onNodeWithTag(it).assertDoesNotExist() }
 
-    private fun waiting(signer: AuthSigner?, finishing: Boolean = false) =
-        AccountState.WaitingForWallet(ATTEMPT, signer, finishing)
+    private fun waiting(signer: AuthSigner?, finishing: Boolean = false, isSignUp: Boolean = false) =
+        AccountState.WaitingForWallet(ATTEMPT, signer, finishing, isSignUp)
 
     private val missingRing =
         AccountState.SignedOut(SignInNotice.WalletNotOpened(AuthSigner.RING, WalletOpenOutcome.NOT_INSTALLED))
@@ -145,6 +152,28 @@ class AccountRootTest {
         }
         go(AccountState.SignedOut(SignInNotice.Failed))
         compose.onNodeWithTag(TestTags.SIGN_IN_RING).assertIsEnabled().assertTextEquals(text(R.string.sign_in_ring))
+    }
+
+    /** It stays in place of the sign-in screen while its wallet is being prepared, and gives way to every other state. */
+    @Test
+    fun newHereOpensTheSignUpWhichStandsInForTheSignInScreen() {
+        show()
+        go(AccountState.SignedOut())
+        press(TestTags.SIGN_IN_NEW_HERE)
+        assertEquals(listOf("open"), done)
+        go(AccountState.Starting)
+        compose.onNodeWithTag(TestTags.SIGN_IN_NEW_HERE).assertIsNotEnabled()
+
+        compose.runOnIdle { signingUp = SignupState(SignupStep.JOIN) }
+        for (at in listOf(AccountState.SignedOut(), AccountState.Starting, missingRing)) {
+            go(at)
+            compose.onNodeWithTag(TestTags.SCREEN_JOIN).assertIsDisplayed()
+            assertAbsent(TestTags.SCREEN_SIGN_IN)
+        }
+        go(waiting(AuthSigner.BITKIT, isSignUp = true))
+        assertAbsent(TestTags.SCREEN_JOIN)
+        compose.onNodeWithTag(TestTags.STATUS_BODY)
+            .assertTextEquals(text(R.string.waiting_body_sign_up_bitkit, text(R.string.wallet_bitkit)))
     }
 
     @Test
@@ -360,7 +389,7 @@ class AccountRootTest {
         show(DeviceConfigurationOverride.ForcedSize(size) then DeviceConfigurationOverride.FontScale(fontScale))
         for (at in listOf(AccountState.SignedOut(), AccountState.SignedOut(SignInNotice.Failed), missingRing)) {
             go(at)
-            val buttons = compose.onNodeWithTag(TestTags.SIGN_IN_BITKIT).getUnclippedBoundsInRoot().bottom
+            val buttons = compose.onNodeWithTag(TestTags.SIGN_IN_NEW_HERE).getUnclippedBoundsInRoot().bottom
             val footer = compose.onNodeWithTag(TestTags.SIGN_IN_FOOTER).getUnclippedBoundsInRoot().top
             assertTrue("$at: ${footer - buttons} between them", (footer - buttons).value >= 31.5f)
         }

@@ -75,8 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
   Only the debug build constructs it (see [Account engine](#account-engine)).
-- The rules of signing up (`app.pubky.signup`): the phone number, the SMS code and the invite code they earn, which the account engine
-  takes to a wallet. No screen yet, and no build constructs them (see [Signing up](#signing-up)).
+- Signing up (`app.pubky.signup`): "New here?", the phone number, the SMS code and the invite code they earn, with which Ring or Bitkit
+  makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
@@ -1657,8 +1657,8 @@ refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers t
 ## Signing up
 
 `app.pubky.signup` is iOS's Fair Access (`PubkyApp/Signup/`; `../docs/architecture.md`, "Sign-up and onboarding"): a phone number, the
-code texted to it, and the invite code Homegate hands out for it, which a wallet then makes a pubky with. **No build constructs it
-yet**: the screens are the next piece.
+code texted to it, and the invite code Homegate hands out for it, which a wallet then makes a pubky with. Only the debug build shows it, over the
+[scripted account](#scripted-account-debug) or the [real one](#real-account-debug), **where "Send Code" texts a real phone.**
 
 - **`Signup`** is `FairAccessModel` with the part of `RootView` that keeps it. One per process beside the engine, so a rotation finds
   a request in flight, and every action changes the state before it suspends, so a second tap finds the first one's. Its state holds
@@ -1678,7 +1678,21 @@ yet**: the screens are the next piece.
   a sign-in that failed to start. When the removal of a spent code fails and the user signs out at once, it is offered once more;
   the next start with a session removes it, and so does Back on the last step.
 
-Tests (`src/test/`), all against scripted answers or a server in the test's own process: `HomegateServiceTest`, `OkHttpHomegateTransportTest`
+The screens (`SignupScreen.kt`, `JoinStep.kt`, copy in `strings_signup.xml`) are iOS's `FairAccessView` and `JoinView`: Selection, Phone,
+Code and the last step, one `Signup` state for all. `AccountRoot` shows them in place of the sign-in screen while that state is not null.
+
+- **System back** is the step's own Back on Selection and Phone. Code has none, as on iOS, and the last step's gives up the invite code, so
+  there back leaves the app and everything waits.
+- **The SMS code** is one field drawn as six boxes, so it can be typed or pasted, and it says it is a one-time code (`ContentType.SmsOtpCode`):
+  the keyboard or the autofill service offers the one just received, where it can. No permission and no SMS API.
+- What is typed is kept in the process and never saved with the activity: a rotation keeps it, a process death does not.
+- **The last step** offers both wallets, and its notices are the sign-in screen's. Bitkit has two texts of its own: while waiting, that it does not
+  come back by itself, and, where it cannot take the request, that Ring can. A cancel says nothing, as on iOS: "No changes were made" could
+  be wrong by then. A new account has no profile, so it ends at `ProfileMissing` until onboarding exists.
+
+Tests, all against scripted answers or a server in the test's own process. The screens: `SignupScreenTest` (`src/androidTest/`: every step and
+message, back, 320 dp at twice the text size) and `SignupJourneyTest` (`src/androidTestDebug/`: the whole way with each wallet, each refusal,
+rotation and process death in every step). The rules (`src/test/`): `HomegateServiceTest`, `OkHttpHomegateTransportTest`
 (what really leaves the device when an answer goes wrong), `PhoneNumberRulesTest`, `PendingInviteStoreTest`, `SignupTest`, and
 `AccountEngineSignUpTest` (each wallet's link, and what keeps and what spends the code). **No test and no CI job may call the real
 Homegate: it would text somebody.**
@@ -1690,13 +1704,13 @@ and the actions, so a test needs no engine. One screen per state:
 
 | State | Screen |
 |-------|--------|
-| `SignedOut`, `Starting` | `SignInScreen`: both wallets' buttons ("Preparing…" and disabled while starting), a notice, the footer |
+| `SignedOut`, `Starting` | `SignInScreen`: both wallets' buttons ("Preparing…" and disabled while starting), "New here?", a notice, the footer. The [sign-up](#signing-up) while it is open |
 | `WaitingForWallet` | "Waiting for" the wallet, then "Finishing sign-in…"; Cancel |
 | `Launching`, `Restoring` | "Restoring your session…" |
 | `RestoreFailed` | Why, Retry and Sign Out. For a sign-in that could not be picked up there is no session: it says so, and the second button reads "Start over" |
 | `UnusableSession` | Why, and Sign Out |
 | `Migrating` | [`MigrationScreen`](#migration-gate) |
-| `ProfileMissing` | No profile yet and none can be created here; Check again and Sign Out. Until M5 |
+| `ProfileMissing` | No profile yet and none can be created here; Check again and Sign Out. Where a sign-up ends until onboarding is built |
 | `SignedIn` | The app's shell, once the account's own [preferences](#viewer-preferences) are `Known`. Until then "Restoring your session…"; when they are `Unavailable`, a screen that says so, with Retry and Sign Out |
 
 - Every notice and failure has fixed copy, chosen by an exhaustive `when` (`SignInNoticeCopy.kt`, `StatusScreen.kt`) from
@@ -1711,8 +1725,7 @@ and the actions, so a test needs no engine. One screen per state:
   again. A rotation is no return: the engine would take it for one from Ring.
 - `statusOf` alone decides whether the shell may show. A read after a return never takes it away: known preferences stay
   known.
-- The footer's pages open in the browser, where iOS shows the legal ones in an in-app browser. There is no "New here?":
-  sign-up is M5.
+- The footer's pages open in the browser, where iOS shows the legal ones in an in-app browser.
 
 Tests: `AccountCopyTest` (every notice, failure and state to its copy), `AccountRootTest` (`src/androidTest/`: every state
 and action, headings and live regions, focus, back, twice the font size on a small display), and `AccountJourneyTest`
@@ -1727,7 +1740,7 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.MainActivity --es pubk
 ```
 
 It is the real engine, records and Keystore encryption over `ScriptedAccount` (`src/debug/`), which stands in for the
-relay, the homeserver, the wallets and the profile read. It makes no request and opens no wallet or store. Its records are in
+relay, the homeserver, the wallets, Homegate and the profile read. It makes no request and opens no wallet or store. Its records are in
 `noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account-debug), and a
 fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. The
 shell has no sign-out yet. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
@@ -1741,13 +1754,19 @@ use; an unknown name shows the feed too, with a warning in the log that lists th
 | `waiting` | The wallet never answers |
 | `cancelled`, `declined` | Ring comes back with a cancel or an error (Bitkit never comes back) |
 | `noWallet`, `walletBroken` | Neither wallet is installed, or neither opens |
-| `bitkitCannotSignIn` | Bitkit has no key; Ring works |
+| `bitkitCannotSignIn` | Bitkit takes no request; Ring works |
 | `permissionsMissing` | The approval lacks permissions |
 | `signedIn`, `restoring` | A saved session that restores, or never finishes |
 | `offline`, `notChecked`, `storeUnavailable`, `signInUnavailable` | A restore that fails once in that way |
 | `otherVersion`, `keyLost` | A saved session that can never be used |
 | `migration`, `migrationNotChecked` | An account to migrate, or one whose check fails once |
 | `noProfile`, `profileNotChecked`, `profileLate` | A profile missing once, unreadable once, or slower than the 12 s |
+| `signUp` | As `signIn`, for a sign-up: the account has no profile until it is checked again |
+| `signUpGeoblocked`, `signUpUnavailable` | "New here?" where no code can be sent |
+| `signUpNumberRefused`, `signUpTooMany`, `signUpSendFails`, `signUpOffline` | The first "Send Code" fails in that way; the next works |
+
+"New here?" works in every script that starts signed out. It takes any valid number, texts nobody, and `123456` is the right code. With `signIn` the account
+has a profile already, as with a Bitkit that approves a sign-up with the pubky it has.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 
@@ -1775,6 +1794,7 @@ so stop the app first (`-S`).
   preferences, which writes a settings file if the account has none. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
   mutes and settings. These reads are public and carry no session. Nothing is asked of Nexus before the preferences are known, and
   nothing here is shared with the synthetic feed: not its viewer, its policy, its directories, its drafts or its scripted writes.
+- **"New here?"** asks the real Homegate, and "Send Code" **texts a real phone**. Never from a test, a CI job or an agent.
 - **What it writes.** The "+", the pills, the reply bar and the "More" menu are Home's and the threads' as over the synthetic feed, and **what is posted, edited
   or deleted is so on the account's homeserver, for everyone to see**. `AccountGraph.composers` makes them, one for each login and for its feed, which is there only
   once the migration gate, the profile check and the preferences have let the account in. Every write goes through the login's

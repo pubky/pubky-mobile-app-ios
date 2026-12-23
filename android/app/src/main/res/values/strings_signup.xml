@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signing up, worded as iOS's FairAccessView and JoinView. -->
+<resources>
+    <string name="sign_up_new_here">New here?</string>
+    <string name="sign_up_back">Back</string>
+
+    <!-- A title is two texts, the second in the brand colour: "Prove you’re" "not a Robot." -->
+    <string name="sign_up_selection_lead">Prove you’re</string>
+    <string name="sign_up_selection_highlight">not a Robot.</string>
+    <string name="sign_up_selection_subtitle">Verify quickly using your phone number.</string>
+    <!-- For a screen reader, while it is not known whether a code can be sent here. -->
+    <string name="sign_up_checking">Checking availability</string>
+    <string name="sign_up_geoblocked">Currently not available in your country</string>
+    <string name="sign_up_unavailable">Service temporarily unavailable</string>
+    <string name="sign_up_sms_title">Phone Number</string>
+    <string name="sign_up_sms_free">FREE</string>
+    <string name="sign_up_sms_kind">LESS PRIVATE, BUT EASY</string>
+    <string name="sign_up_sms_storage">1GB storage</string>
+    <string name="sign_up_sms_speed">1MB/s speed limit</string>
+    <string name="sign_up_receive_code">Receive Code</string>
+    <!-- The Terms of Service and the Privacy Policy, each a link. -->
+    <string name="sign_up_legal">By creating a Pubky account, you agree to the %1$s, %2$s, and confirm you are over 18 years old.</string>
+    <!-- Pubky Core, a link. -->
+    <string name="sign_up_powered_by">Pubky is powered by %1$s and was built by Synonym Software, S.A. de C.V. ©2026. All rights reserved.</string>
+
+    <!-- "Enter" "Phone." and "Enter" "Code." -->
+    <string name="sign_up_enter">Enter</string>
+    <string name="sign_up_phone_highlight">Phone.</string>
+    <string name="sign_up_phone_subtitle">We will send you a verification code.</string>
+    <string name="sign_up_phone_label">Phone number</string>
+    <string name="sign_up_phone_hint">Enter your phone number, including country code (e.g. +1 for US).</string>
+    <string name="sign_up_phone_placeholder" translatable="false">+316XXXXXXXX</string>
+    <string name="sign_up_phone_valid">Valid number</string>
+    <string name="sign_up_send_code">Send Code</string>
+
+    <string name="sign_up_code_highlight">Code.</string>
+    <!-- %1$s is the phone number. -->
+    <string name="sign_up_code_subtitle">We sent a 6-digit verification code to %1$s.</string>
+    <string name="sign_up_code_label">Verification code</string>
+    <string name="sign_up_code_hint">Enter the code you received on %1$s.</string>
+    <string name="sign_up_code_channels">It was likely sent by SMS, WhatsApp, or Telegram.</string>
+    <!-- %1$d counts down from 60 seconds. -->
+    <string name="sign_up_resend_in">Resend Code (%1$ds)</string>
+    <string name="sign_up_resend">Resend Code</string>
+    <string name="sign_up_verify_code">Verify Code</string>
+
+    <string name="sign_up_invalid_phone">Enter a valid mobile number including country code.</string>
+    <string name="sign_up_blocked">This phone number cannot be used for verification.</string>
+    <string name="sign_up_rate_limited">Too many verification attempts</string>
+    <string name="sign_up_send_failed">Could not send verification code. Try again later.</string>
+    <string name="sign_up_send_unreachable">Phone verification failed. Try again.</string>
+    <string name="sign_up_invalid_code">Verification Code Invalid. Try again.</string>
+    <string name="sign_up_verify_failed">Could not verify code. Try again later.</string>
+
+    <!-- The last step: a wallet makes the pubky. "Install" "Pubky Ring." on two lines. -->
+    <string name="join_title_lead">Install</string>
+    <string name="join_title_highlight">Pubky Ring.</string>
+    <string name="join_subtitle">Pubky Ring is a keychain for your identity keys in the Pubky ecosystem.</string>
+    <string name="join_install">Download and install the mobile app. Then continue to the next step.</string>
+    <!-- Pubky Ring and Pubky Core, each a link. -->
+    <string name="join_keychains">Use %1$s or any other %2$s–powered keychain.</string>
+    <string name="join_continue_ring">Continue with Pubky Ring</string>
+    <!-- Android's own, as iOS has no Bitkit sign-up: the button, what Bitkit's user has to do, and a Bitkit that cannot do it. -->
+    <string name="join_continue_bitkit">Continue with Bitkit</string>
+    <string name="waiting_body_sign_up_bitkit">Approve the request in %1$s, then come back to this app yourself. Bitkit doesn’t return here on its own.</string>
+    <string name="notice_bitkit_cannot_sign_up_detail">Bitkit on this device can’t create a pubky right now. Try Pubky Ring instead.</string>
+</resources>

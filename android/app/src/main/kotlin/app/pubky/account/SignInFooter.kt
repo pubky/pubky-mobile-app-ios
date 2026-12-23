@@ -84,25 +84,32 @@ internal fun SignInFooter(openLink: (String) -> Unit, modifier: Modifier = Modif
 }
 
 @Composable
-private fun legalCopy(open: (FooterLink) -> Unit, explainAge: () -> Unit): AnnotatedString {
-    val currentOpen by rememberUpdatedState(open)
-    val currentExplainAge by rememberUpdatedState(explainAge)
-    val links = listOf(
-        stringResource(R.string.sign_in_legal_terms) to { currentOpen(FooterLink.TERMS) },
-        stringResource(R.string.sign_in_legal_privacy) to { currentOpen(FooterLink.PRIVACY) },
-        stringResource(R.string.sign_in_legal_age) to { currentExplainAge() },
-        stringResource(R.string.sign_in_legal_core) to { currentOpen(FooterLink.PUBKY_CORE) },
-    )
+private fun legalCopy(open: (FooterLink) -> Unit, explainAge: () -> Unit): AnnotatedString = linkedCopy(
+    R.string.sign_in_legal,
+    listOf(
+        stringResource(R.string.sign_in_legal_terms) to { open(FooterLink.TERMS) },
+        stringResource(R.string.sign_in_legal_privacy) to { open(FooterLink.PRIVACY) },
+        stringResource(R.string.sign_in_legal_age) to explainAge,
+        stringResource(R.string.sign_in_legal_core) to { open(FooterLink.PUBKY_CORE) },
+    ),
+)
+
+/** The text [id] with a link, its words and what it does, in place of each of its arguments. */
+@Composable
+internal fun linkedCopy(@StringRes id: Int, links: List<Pair<String, () -> Unit>>): AnnotatedString {
+    val current by rememberUpdatedState(links)
+    val names = links.map { it.first }
     // Formatted with marks in place of the links, so a translation may put them in any order.
-    val copy = stringResource(R.string.sign_in_legal, mark(0), mark(1), mark(2), mark(3))
-    return remember(copy, links.map { it.first }) {
+    val copy = stringResource(id, *Array(links.size, ::mark))
+    return remember(copy, names) {
         buildAnnotatedString {
             for (character in copy) {
-                val link = links.getOrNull(character - FIRST_MARK)
-                if (link == null) {
+                val index = character - FIRST_MARK
+                val name = names.getOrNull(index)
+                if (name == null) {
                     append(character)
                 } else {
-                    withLink(LinkAnnotation.Clickable(link.first, LinkStyles) { link.second() }) { append(link.first) }
+                    withLink(LinkAnnotation.Clickable(name, LinkStyles) { current[index].second() }) { append(name) }
                 }
             }
         }

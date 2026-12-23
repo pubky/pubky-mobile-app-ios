@@ -43,7 +43,9 @@ import app.pubky.session.SessionStore
 import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
 import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.HomegateService
 import app.pubky.signup.PendingInviteStore
+import app.pubky.signup.Signup
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -62,8 +64,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A made-up account for looking at the account's screens: the real [AccountEngine] over a grant client, wallets and a profile
- * read that play [script]. Nothing here reaches a network, a wallet app or the Play Store. Its records are files of their
+ * A made-up account for looking at the account's screens: the real [AccountEngine] and [Signup] over a grant client,
+ * wallets, a Homegate and a profile read that play [script]. Nothing here reaches a network, a wallet app, the Play Store or a phone. Its records are files of their
  * own under [directory], never the ones a real account will use. The debug build shows it only when asked to
  * ([AccountScript.EXTRA]); the minified and release builds contain none of it.
  *
@@ -131,6 +133,18 @@ class ScriptedAccount(
         clock = clock,
     )
 
+    val homegate = ScriptedHomegateTransport(script.homegate) { pace }
+    val signup = Signup(
+        scope = scope,
+        homegate = HomegateService(homegate),
+        invites = inviteStore,
+        homeserver = policy.homeserver,
+        clock = clock,
+        account = engine.state,
+        dismissNotice = engine::dismissNotice,
+        signUp = engine::signUp,
+    )
+
     /**
      * Starts the engine. A [fresh] launch first puts the records where the script wants them; an activity rebuilt after the
      * process was killed goes on with what that process had saved.
@@ -165,6 +179,7 @@ class ScriptedAccount(
     @Composable
     fun Route(shell: @Composable () -> Unit) = AccountRoute(
         engine = engine,
+        signup = signup,
         preferences = preferences,
         openPlayPage = ::openPlayPage,
         onReturn = engine::onForeground,

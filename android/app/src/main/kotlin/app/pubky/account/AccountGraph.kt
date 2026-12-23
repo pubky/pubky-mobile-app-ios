@@ -35,7 +35,10 @@ import app.pubky.session.PendingFlowStore
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionStore
 import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.HomegateService
+import app.pubky.signup.OkHttpHomegateTransport
 import app.pubky.signup.PendingInviteStore
+import app.pubky.signup.Signup
 import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +61,7 @@ class AccountGraph(
     sessions: SessionStore,
     pendingFlows: PendingFlowStore,
     invites: PendingInviteStore,
+    homegate: HomegateService,
     val wallets: WalletOpener,
     inbox: AuthCallbackInbox,
     migrationRecords: MigrationRecordStore,
@@ -105,6 +109,18 @@ class AccountGraph(
         accountData = PreferencesAndDrafts(),
         policy = policy,
         clock = clock,
+    )
+
+    /** "New here?". It asks Homegate for nothing until it is opened. */
+    val signup = Signup(
+        scope = scope,
+        homegate = homegate,
+        invites = invites,
+        homeserver = policy.homeserver,
+        clock = clock,
+        account = engine.state,
+        dismissNotice = engine::dismissNotice,
+        signUp = engine::signUp,
     )
 
     /**
@@ -196,6 +212,7 @@ class AccountGraph(
             sessions = EncryptedSessionStore(context),
             pendingFlows = EncryptedPendingFlowStore(context),
             invites = EncryptedPendingInviteStore(context),
+            homegate = HomegateService(OkHttpHomegateTransport()),
             wallets = wallets,
             inbox = inbox,
             migrationRecords = MigrationRecordStore(context),
