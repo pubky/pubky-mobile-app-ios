@@ -1,0 +1,48 @@
+package app.pubky.attachments
+
+import java.io.File
+
+/** One attachment of a draft, as its files are on the device. None of these prints a name, a path or a type. */
+sealed interface Attachment {
+    /** In the [AttachmentScratch]. Whoever holds the attachment removes it from there once it is dropped. */
+    val file: File
+}
+
+/** A picture as it was picked, with all it says about its place and device. Never uploaded: [PicturePreparer] makes the other one. */
+data class OriginalPicture(override val file: File) : Attachment {
+    override fun toString(): String = "OriginalPicture(<redacted>)"
+}
+
+/** What is uploaded, byte for byte, now and on every retry: a sanitized picture, or any other file as it was picked. */
+data class PreparedAttachment(
+    override val file: File,
+    /** The name the post gives it: a random one for a picture, a file's own otherwise. */
+    val name: String,
+    /** One of [AttachmentTypes.mimeTypes]. */
+    val mimeType: String,
+    val byteCount: Long,
+) : Attachment {
+    override fun toString(): String = "PreparedAttachment(<redacted>)"
+}
+
+/** Why a pick is not attached: iOS's `AttachmentRejection`. The copy comes with the composer. */
+enum class AttachmentRefusal {
+    /** The provider failed, gave nothing or gave one of this app's own files, or there was no room for the copy. */
+    PHOTO_LOAD_FAILED,
+    FILE_LOAD_FAILED,
+    UNSUPPORTED_TYPE,
+
+    /** A file without a byte, which the specs refuse. iOS notices only when it publishes. */
+    EMPTY,
+
+    /** A picture over [PicturePreparer.MAX_RAW_BYTES]. */
+    PICTURE_TOO_LARGE,
+
+    /** Any other file over [AttachmentTypes.MAX_FILE_BYTES]. */
+    FILE_TOO_LARGE,
+}
+
+sealed interface IntakeResult {
+    data class Taken(val attachment: Attachment) : IntakeResult
+    data class Refused(val reason: AttachmentRefusal) : IntakeResult
+}
