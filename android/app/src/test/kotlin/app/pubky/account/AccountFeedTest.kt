@@ -29,6 +29,7 @@ import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.NexusTag
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureStore
 import app.pubky.preferences.SavedPreferences
@@ -43,6 +44,7 @@ import app.pubky.session.InMemorySessionStore
 import app.pubky.session.PUBKY
 import app.pubky.session.SentWrite
 import app.pubky.session.StoredSession
+import app.pubky.social.TagTarget
 import app.pubky.social.followKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -650,6 +652,47 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             follows.toggle("b", nexus = false)
             runCurrent()
             assertTrue(name, follows.isFollowing("b", nexus = false))
+            assertEquals(name, 1, next.writes.size)
+        }
+    }
+
+    /** The first of an untag's two requests is out when the login ends, and another tag. */
+    @Test
+    fun aTagThatIsOnItsWayWhenTheLoginEndsShowsWritesAndDropsNothingAfterIt() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val session = restore(process, session())
+            val answer = CompletableDeferred<Unit>()
+            session.beforeWrite = { answer.await() }
+            val before = process.composers.tagging
+            val post = TagTarget("a", "1")
+            val own = listOf(NexusTag("old", listOf(PUBKY), 1))
+            before.toggle(post, "old", own)
+            before.add(post, "new", own)
+            runCurrent()
+            assertEquals(listOf("fake://$PUBKY/tag/old/on/old/fake://a/post/1", "fake://$PUBKY/tag/new/on/fake://a/post/1"), session.writes.map { it.url })
+
+            end(process, session)
+            val next = signIn(process, session())
+            val reader = checkNotNull(process.feed).reader
+            val key = NexusRepository.Key.post("a:1", PUBKY)
+            reader.read { repository, epoch -> repository.cache.write(key, String.serializer(), key, epoch) }
+            answer.complete(Unit)
+            runCurrent()
+            before.add(post, "late", own)
+            before.own.showWritten(listOf("late"), post)
+            runCurrent()
+
+            assertEquals(name, own, before.own.shown(post, own))
+            assertNull(name, before.own.lastError)
+            assertEquals(name, 2, session.writes.size)
+            assertEquals(name, emptyList<SentWrite>(), next.writes)
+            assertNotNull(name, reader.read { repository, _ -> repository.cache.read(key, String.serializer()) })
+
+            val tagging = process.composers.tagging
+            assertEquals(name, own, tagging.own.shown(post, own))
+            tagging.add(post, "new", own)
+            runCurrent()
+            assertEquals(name, listOf("old", "new"), tagging.own.shown(post, own).map { it.label })
             assertEquals(name, 1, next.writes.size)
         }
     }

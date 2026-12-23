@@ -130,6 +130,10 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
         nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
 
+    /** A page of a post's tags, most tagged first; the post view carries only the first five. */
+    fun postTags(author: String, id: String, viewerId: String?, skip: Int, limit: Int): String =
+        nexus("v1/post/$author/$id/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
+
     // Search
 
     /** The ids of the people whose name starts with [prefix], as typed: it can hold spaces and any script. */
@@ -215,6 +219,9 @@ object NexusPolicy {
 
     /** Web `USER_TAGS_PER_PAGE`. */
     const val USER_TAGS_PER_PAGE = 20
+
+    /** As iOS: web asks for 3, but a first page takes the place of the five the post view carries. */
+    const val POST_TAGS_PER_PAGE = 20
 
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20

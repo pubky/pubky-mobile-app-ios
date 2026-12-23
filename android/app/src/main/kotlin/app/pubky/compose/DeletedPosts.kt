@@ -7,6 +7,8 @@ import app.pubky.nexus.FeedSort
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository.Key
 import app.pubky.nexus.TimelinePost
+import app.pubky.social.OwnTags
+import app.pubky.social.TagTarget
 
 /**
  * The posts the viewer deleted, gone at once and back when the homeserver refuses: iOS `DeletedPostsModel`. Nexus drops a post
@@ -15,6 +17,7 @@ import app.pubky.nexus.TimelinePost
 class DeletedPosts internal constructor(
     private val reader: NexusReader,
     private val published: PublishedPosts,
+    private val tags: OwnTags,
     private val now: () -> Long,
 ) {
     /** [isRemoved] is false for a post that is expected to stay as a tombstone. */
@@ -128,12 +131,12 @@ class DeletedPosts internal constructor(
     }
 
     /**
-     * Whether something points at [post] (web `isPostLinked`), the viewer's own replies and reposts that Nexus lacks included.
+     * Whether something points at [post] (web `isPostLinked`), the viewer's own tags, replies and reposts that Nexus lacks included.
      * [replyCount] can read one low, so a reply Nexus counts or one just published counts whatever it says.
      */
     private fun isLinked(post: TimelinePost): Boolean {
         val counts = post.post.counts
-        return counts.tags > 0 || published.repostCount(post) > 0 || counts.replies > 0 ||
+        return counts.tags > 0 || tags.shown(TagTarget.of(post), post.post.tags).any(tags::isOwn) || published.repostCount(post) > 0 || counts.replies > 0 ||
             published.replies(post.id, loaded = emptyList()).isNotEmpty() || replyCount(published.replyCount(post), post.id) > 0
     }
 }

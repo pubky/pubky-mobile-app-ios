@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import app.pubky.R
+import app.pubky.social.TagFailure
 import app.pubky.ui.LocalAnnouncer
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
@@ -28,15 +29,25 @@ internal fun DeletionConfirmation(composers: Composers) {
     }
 }
 
-/** Why a deletion or a follow failed and that it was taken back, for five seconds or as long as an accessibility service asks for: iOS's `WriteErrorBanner`. */
+/** Why a deletion, a follow or a tag failed and that it was taken back, for five seconds or as long as an accessibility service asks for: iOS's `WriteErrorBanner`. */
 @Composable
-internal fun WriteErrorBanner(error: WriteException, dismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WriteErrorBanner(error: WriteException, dismiss: () -> Unit, modifier: Modifier = Modifier) =
+    ErrorBanner(error, if (error is WriteException.NotSignedIn) R.string.write_failed_session else R.string.write_failed, dismiss, modifier)
+
+/** The same for a tag, which can also be no valid label. */
+@Composable
+internal fun TagErrorBanner(error: TagFailure, dismiss: () -> Unit, modifier: Modifier = Modifier) = when (error) {
+    is TagFailure.NotAllowed -> ErrorBanner(error, R.string.tag_not_allowed, dismiss, modifier)
+    is TagFailure.Refused -> WriteErrorBanner(error.error, dismiss, modifier)
+}
+
+@Composable
+private fun ErrorBanner(error: Any, message: Int, dismiss: () -> Unit, modifier: Modifier) {
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(error) {
         delay(accessibility?.calculateRecommendedTimeoutMillis(LIFETIME_MILLIS, containsText = true, containsControls = true) ?: LIFETIME_MILLIS)
         dismiss()
     }
-    val message = if (error is WriteException.NotSignedIn) R.string.write_failed_session else R.string.write_failed
     Banner(R.drawable.ic_triangle_alert, PubkyColors.Destructive, stringResource(message), dismiss, modifier.testTag(TestTags.WRITE_ERROR))
 }
 

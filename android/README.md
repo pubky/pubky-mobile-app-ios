@@ -31,7 +31,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
 - Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
-  links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)).
+  links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -548,7 +548,7 @@ the whole test APK.
   byte caps, and the collection, feed, link and bookmark limits.
 - `SocialObjectsContractTest`: `RustSocialObjects`, the app's way to these builders: a parent and an embed arrive in their own
   places, an edit changes the text alone, a tag's file depends on its target and label only, labels as they are stored, which
-  files are versions of a post, and the order of a deletion.
+  files are versions of a post, and the order in which a post, a follow and a tag are deleted, a tag's 0.x files by the crate's own vectors.
 - `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
   intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come
   from Rust; the variants that need a homeserver or a session are checked on the Kotlin side only, by feeding the
@@ -729,7 +729,7 @@ and release builds show the app's name on Home, as before, until they get sign-i
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
   author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
-  labels and counts are figures. Where the viewer can write, the counts of replies and reposts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)) and a
+  labels and counts are figures. Where the viewer can write, [tags are chips](#tagging), the counts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)) and a
   ["More" menu](#the-more-menu-editing-and-deleting) stands beside them.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
@@ -739,8 +739,8 @@ and release builds show the app's name on Home, as before, until they get sign-i
   link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
   text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
-  offers its first 24 links and files, at most 12 of them files, so 31 actions at most with its author, the reposted post, the
-  pictures of the two, the two pills and the menu: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
+  offers its first 24 links and files, at most 12 of them files, one less where its tag pill is an action, so 31 actions at most with its author, the reposted post, the
+  pictures of the two, the three pills and the menu: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
   screen, and in each block of an article there, "More links" is offered after 23 links and puts the next ones in their place, starting over
   after the last; files after the twelfth can only be tapped there too. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
@@ -893,7 +893,7 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 
 Where it departs from iOS:
 
-- No tags to add and no bookmark: they write, and come with later slices. The [pills and the reply bar](#replies-reposts-and-quotes) and the
+- No bookmark: it writes, and comes with a later slice. [Tagging](#tagging), the [pills and the reply bar](#replies-reposts-and-quotes) and the
   ["More" menu](#the-more-menu-editing-and-deleting) are there.
 - iOS's detail does not show what a reply answers, and stops at 50 replies. The parent and the later pages are additions,
   asked for by R3's acceptance scenario and this slice. The web shows the ancestors as a breadcrumb and the replies as a
@@ -908,7 +908,7 @@ and `PostCardSemanticsTest` (emulator).
 
 ### Profile
 
-`app.pubky.profile` is another user's profile, where only [following](#following) them writes: the iPhone app's `UserProfileView` with `UserProfileModel` and
+`app.pubky.profile` is another user's profile, where only [following](#following) and [tagging](#tagging) them write: the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
@@ -936,13 +936,14 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute, Edit profile, Sign out, status picker or tag editing: they write. Tags are labels and have no search
+- No Mute, Edit profile, Sign out or status picker: they write. Tags have no search
   button. The avatar does not enlarge yet.
 - The viewer's own profile is shown as anyone's, without "You", its own empty texts or Notifications.
-- "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
+- Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
   overlapped, each in a 48 dp target of its own, and go under the tag, at the end, where they do not fit beside it.
+- A label Nexus does not know yet, the viewer's own, is in the Tagged tab too when it is the only one; iOS then says "No tags yet".
 - A first page of tags that fails shows the error with Try again, and the spinner shows until it arrives when the user view
   has no tags; iOS says "No tags yet" in both cases.
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
@@ -1152,7 +1153,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   holds and pages on from its cursor. Each older page asked for by time repeats the two posts before
   its cursor; one asked for by offset (Popularity) starts at that offset and repeats none. The last page is short.
   Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
-  profile, a deleted post, reposts of a deleted and of a missing post, and each case of
+  profile, a deleted post, reposts of a deleted and of a missing post, one with 23 tags (post 13; two pages), and each case of
   [post text](#post-text): markdown, mentions, links under `example.com`, and other schemes that stay text.
 - Threads: every post has as many replies as it counts. Post 5 ("Line 1 of a long synthetic post") has 62, more than a
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
@@ -1200,16 +1201,16 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu and the Follow buttons write to a map in the process, through the app's own write path; only an
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons and the tags write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
+  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
 Where Android departs from iOS, and why:
 
 - No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
   [above](#filters).
-- The card has no collect pill, and its count of tags is no button (later work). It is one accessibility item that opens the post and
+- The card has no collect pill. It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
@@ -1217,7 +1218,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1726,6 +1727,8 @@ where `force-stop` and `-S` do not.
 | Follow | Follow someone from their profile; open a list they are in | "Following" at once in both, and after a refresh a minute later; on web they are among the people the viewer follows, and their posts are in Home under Following | not run |
 | Unfollow | Unfollow them from that list, then open their profile | "Follow" in both, also a minute later; on web they are gone from the list | not run |
 | Follow offline | `airplane-mode enable`, press Follow; `disable`, press again | "Follow" again with "Couldn't reach your homeserver…"; then "Following", and one follow on web | not run |
+| Tag | On a card "+", a new label, Done; on another tap somebody's tag; on a profile's overview "+" | The chips at once, bordered, the count one higher; the same on the post's own screen and after a refresh a minute later; on web with the viewer among the taggers | not run |
+| Untag | Tap the same chips again, one of them from the panel the tag pill opens | One less at once, and the new label gone; the same a minute later and on web. Also a tag made on web before the account moved to v1 | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
@@ -1972,11 +1975,43 @@ iOS's `FollowButton`, with its words, half opacity while its write is on its way
 
 Tests: `FollowsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and `FollowJourneyTest` (CI's emulator).
 
+### Tagging
+
+iOS's `TagModel` and `TagsEditor`, on every card with pills, at the end of an open article, in a profile's "Tagged as" and in its Tagged tab. Nothing
+opens by tag yet. A shell that cannot write shows labels, as before.
+
+- **A chip** adds the viewer's tag or removes it. It is bordered when it is the viewer's too, and faded while its write is out. The "+" opens a field for
+  another label, 20 whole characters at most, so an emoji is never split; the crate refuses more than 20 code points. Done adds it, and an empty field
+  closes when it is left. "Tagged as" shows six chips and how many more there are.
+- **The tag pill** opens the panel in place of a card's chips, with the field, unfocused, over a row per tag: its chip and who applied it, 20 at a time from
+  `v1/post/{author}/{id}/tags` (`ProfileTagsViewModel`, which the Tagged tab uses for a profile). The rows scroll within 320 dp. The pill's count stays
+  Nexus's, as on iOS.
+- **`SocialWriteService`** writes a tag as one PUT of the crate's object on the target's v1 address. Its end deletes the 0.x files, which are named after the
+  target's address of either layout, and then the v1 one; already gone counts as deleted.
+- **`OwnTags`** is the state, part of the login's `OwnPosts`, and `Tagging` what writes, part of its `Composers` (`LocalTagging`). A change shows at once
+  wherever the target is drawn: the count, whose it is, and a new label as a chip at the end. One write per target and label is on its way at a time, a
+  refused one is taken back, and an accepted one holds for the rest of the login and drops the cached post or profile, as `Follows` does.
+- **A label the crate refuses** is not sent, and the banner says what a label can be. A refused write says so in the banner, after that of a follow and before
+  that of a deletion, as on iOS.
+- **The tags of a plain repost** go on the original, and show there once written (`OwnTags.showWritten`). Any other post is recorded with its own.
+- **What is blurred** is judged by Nexus's tags alone: `OwnPosts.shown` leaves them as they are, and only what draws tags asks `OwnTags`. iOS does the same.
+- **A deletion** counts the viewer's tags that Nexus lacks: a post only they point at stays as a tombstone.
+- **For TalkBack** a card stays one item, and its chips and "+" are no controls of their own: "Show this post's tags" is one more action, out of those its links
+  and files share. What it opens is after the card, each an item: the field, the chips, whose double tap is said to "add your tag" or "remove your tag", and
+  the people. On a profile the chips and the "+" are items too.
+- The keyboard makes the screens above the bottom bar shorter (`imePadding`), so the field stays in sight.
+
+Where it departs from iOS: the "x" that closes the field stands beside it, in a target of 48 dp. An add that is refused goes back to what was shown, where iOS
+goes back to Nexus's word and can show a tag the viewer has just removed. A collection's card has labels only, as it has no pills here yet.
+
+Tests: `OwnTagsTest`, `DeletedPostsTest`, `ComposerModelTest`, `ProfileViewModelsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and
+`TagJourneyTest` (CI's emulator).
+
 ### What Nexus does not know yet
 
 Nexus indexes a homeserver seconds to minutes late. `OwnPosts` is what the viewer did meanwhile, in memory and part of a login's
 `Feed`: iOS's `LocalPostsModel`, `EditedPostsModel` and `DeletedPostsModel`. Each entry applies for 15 minutes at most, by the clock
-when it is read.
+when it is read; the viewer's [tags](#tagging), which are there too, for the whole login.
 
 - **`PublishedPosts`** holds a published post as Nexus will report it, until a loaded list has it (`reconcile`). It goes on top of the
   recent-first lists without a tag that would admit it, a reply after the loaded ones. A count is Nexus's from before the
@@ -2006,7 +2041,7 @@ The screens ask it, and with nothing recorded they show the very objects Nexus g
 
 - **Cards** take a post as Nexus gave it and show `OwnPosts.shown` of it and of the post it reposts (`LocalOwnPosts`): the edited text,
   then the counts, or a tombstone. So does what a reply answers, and an article on its own screen. Tags and attachments are untouched,
-  so what is blurred stays blurred. The counts are worked out once, from Nexus's.
+  so what is blurred stays blurred; whatever draws tags adds the viewer's own itself ([Tagging](#tagging)). The counts are worked out once, from Nexus's.
 - **Home and a profile's lists** (`VisibleFeed`) put the new posts on top and leave out the deleted ones and those by muted authors, new
   ones included. The holder keeps only what Nexus gave, so the cursor, the end and the asking for the next page stay its own. A new
   post that arrives while the very top is shown is seen, as after a refresh; anywhere else the list stays where it is.

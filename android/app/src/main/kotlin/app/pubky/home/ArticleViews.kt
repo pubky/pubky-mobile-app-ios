@@ -59,6 +59,8 @@ import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
+import app.pubky.social.LocalTagging
+import app.pubky.social.TagTarget
 import app.pubky.ui.TestTags
 import app.pubky.ui.rememberPicture
 import app.pubky.ui.theme.InterTight
@@ -134,7 +136,8 @@ internal fun ArticleTop(post: TimelinePost, article: OpenArticle, now: Long, ope
     val author = PostLink.Profile(post.details.author)
     val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val spokenCover = stringResource(R.string.article_cover)
-    val spokenRest = listOf(accessibleDateTime(post.details.indexedAt)) + post.post.tags.map { tagPhrase(it) } + countsPhrase(post.post.counts)
+    val tags = LocalTagging.current?.own?.shown(TagTarget.of(post), post.post.tags) ?: post.post.tags
+    val spokenRest = listOf(accessibleDateTime(post.details.indexedAt)) + tags.map { tagPhrase(it) } + countsPhrase(post.post.counts)
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
         modifier = Modifier
@@ -172,11 +175,12 @@ internal fun ArticlePartRow(part: ArticlePart, isFirst: Boolean, mentionNames: M
 
 /**
  * What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item that offers the
- * [pills] and the [menu] as actions.
+ * [pills], the [tagging] and the [menu] as actions.
  */
 @Composable
-internal fun ArticleEnd(post: TimelinePost, pills: CardPills?, menu: PostMenu?) {
-    val actions = pillActions(pills) + menuAction(menu)
+internal fun ArticleEnd(post: TimelinePost, pills: CardPills?, menu: PostMenu?, openProfile: (PostLink.Profile) -> Unit) {
+    val tagging = rememberPostTagging(post)
+    val actions = pillActions(pills, tagging) + menuAction(menu)
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
         modifier = Modifier
@@ -187,8 +191,8 @@ internal fun ArticleEnd(post: TimelinePost, pills: CardPills?, menu: PostMenu?) 
             .padding(start = Spacing.s6, top = PART_GAP, end = Spacing.s6, bottom = Spacing.s6),
     ) {
         Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
-        if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
-        Counts(post.post.counts, pills, menu)
+        PostTags(post, tagging, openProfile)
+        Counts(post.post.counts, pills, menu, tagging = tagging)
     }
 }
 

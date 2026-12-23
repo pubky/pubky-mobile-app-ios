@@ -2,6 +2,9 @@ package app.pubky.rustadapter
 
 import app.pubky.rustadapter.ffi.SpecsException
 import app.pubky.rustadapter.ffi.V1PostObject
+import app.pubky.rustadapter.ffi.createTag
+import app.pubky.rustadapter.ffi.postUri
+import app.pubky.rustadapter.ffi.userUri
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreatePost
 import app.pubky.rustadapter.ffi.v1CreateTag
@@ -10,6 +13,7 @@ import app.pubky.rustadapter.ffi.v1EditPost
 import app.pubky.rustadapter.ffi.v1ParseUri
 import app.pubky.rustadapter.ffi.v1PlanPostDelete
 import app.pubky.rustadapter.ffi.v1PostUri
+import app.pubky.rustadapter.ffi.v1UserUri
 import app.pubky.rustadapter.ffi.v1ValidateTagLabel
 import app.pubky.rustadapter.ffi.v1ValidationLimitsJson
 import java.nio.charset.CharacterCodingException
@@ -56,6 +60,9 @@ interface SocialObjects {
     /** `pubky://{author}/pub/social/v1/posts/{id}`. */
     fun postUrl(author: String, id: String): String
 
+    /** `pubky://{pubky}/pub/social/v1/profile.json`. */
+    fun profileUrl(pubky: String): String
+
     /** Where a post's private versions would be, `pubky://{author}/priv/social/v1/posts/{id}`. */
     fun privatePostUrl(author: String, id: String): String
 
@@ -73,6 +80,13 @@ interface SocialObjects {
 
     /** [label] on the post or profile at [target]. Throws [InvalidObjectException]. */
     fun createTag(author: String, target: String, label: String): TagObject
+
+    /**
+     * What to delete, one after the other, for [author]'s tag [label] to be gone from the post [postId] of [tagged], or without one
+     * from their profile: the 0.x files, named after the target's address of either layout, then the v1 one, whether or not there are
+     * any. Throws [InvalidObjectException].
+     */
+    fun tagDeletion(author: String, tagged: String, postId: String?, label: String): List<String>
 
     /** [label] as it is stored, trimmed and in ASCII lowercase; null when it is no valid label. */
     fun tagLabel(label: String): String?
@@ -102,6 +116,8 @@ object RustSocialObjects : SocialObjects {
 
     override fun postUrl(author: String, id: String): String = built { v1PostUri(author, id) }
 
+    override fun profileUrl(pubky: String): String = built { v1UserUri(pubky) }
+
     /** The crate names the public one only; that it takes this one for a version's directory is the contract tests' to show. */
     override fun privatePostUrl(author: String, id: String): String =
         postUrl(author, id).replaceFirst("pubky://$author/pub/", "pubky://$author/priv/")
@@ -114,6 +130,14 @@ object RustSocialObjects : SocialObjects {
 
     override fun createTag(author: String, target: String, label: String): TagObject =
         built { v1CreateTag(author, target, label).let { TagObject(it.url, it.json) } }
+
+    override fun tagDeletion(author: String, tagged: String, postId: String?, label: String): List<String> {
+        val current = if (postId == null) profileUrl(tagged) else postUrl(tagged, postId)
+        val old = orNull { if (postId == null) userUri(tagged) else postUri(tagged, postId) }
+        // What 0.x would not have built it never stored.
+        val legacy = listOfNotNull(old, current).mapNotNull { target -> orNull { createTag(author, uri = target, label = label).url } }
+        return legacy.distinct() + createTag(author, target = current, label = label).url
+    }
 
     override fun tagLabel(label: String): String? = orNull { v1ValidateTagLabel(label) }
 

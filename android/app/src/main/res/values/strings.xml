@@ -163,7 +163,18 @@
     <string name="post_delete_message">This action cannot be undone. The post will be permanently deleted.</string>
     <string name="post_delete_confirm">Delete</string>
     <string name="post_delete_cancel">Cancel</string>
-    <!-- After a deletion, a follow or an unfollow that failed: what was shown is taken back. -->
+    <!-- The card's action for its tag pill: opens or closes the list where tags are added and removed. -->
+    <string name="post_a11y_show_tags">Show this post\'s tags</string>
+    <string name="post_a11y_hide_tags">Hide this post\'s tags</string>
+    <!-- The list itself. -->
+    <string name="post_a11y_tag_list">This post\'s tags</string>
+    <!-- What a double tap on a tag does ("Double tap to …"). -->
+    <string name="tag_a11y_add">add your tag</string>
+    <string name="tag_a11y_remove">remove your tag</string>
+    <!-- Closes the field for a new tag. -->
+    <string name="tag_cancel">Cancel</string>
+    <string name="tag_not_allowed">That tag isn\'t allowed: 1–20 characters, no spaces or slashes.</string>
+    <!-- After a deletion, a follow, a tag or an unfollow that failed: what was shown is taken back. -->
     <string name="write_failed">Couldn\'t reach your homeserver. Your change was undone.</string>
     <string name="write_failed_session">Your session expired. Sign in again to save changes.</string>
     <string name="post_a11y_reply_to">Reply to %1$s</string>

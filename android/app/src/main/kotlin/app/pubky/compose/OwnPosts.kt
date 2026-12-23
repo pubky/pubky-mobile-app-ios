@@ -14,13 +14,15 @@ import app.pubky.nexus.NexusRepository.Key
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
+import app.pubky.social.OwnTags
 
 /**
  * What the viewer published, edited and deleted in one login, shown before Nexus knows it (seconds to minutes): iOS's
  * `LocalPostsModel`, `EditedPostsModel` and `DeletedPostsModel`. In memory only, and part of the login's [app.pubky.Feed].
  *
  * Screens ask while composing and call [reconcile] when what they loaded changed, never while composing. What is recorded applies
- * for [LIFETIME_MILLIS], checked whenever it is read. All on the main thread. Once the login has ended ([NexusReader.isOpen]) nothing
+ * for [LIFETIME_MILLIS], checked whenever it is read; the viewer's [tags] apply for the whole login, and cards ask for them themselves, as what
+ * is blurred goes by Nexus's. All on the main thread. Once the login has ended ([NexusReader.isOpen]) nothing
  * is shown and nothing is recorded any more, whatever answers late.
  */
 class OwnPosts(
@@ -30,7 +32,8 @@ class OwnPosts(
 ) {
     val published = PublishedPosts(reader, login, now)
     val edited = EditedPosts(reader, login, now)
-    val deleted = DeletedPosts(reader, published, now)
+    val tags = OwnTags(reader)
+    val deleted = DeletedPosts(reader, published, tags, now)
 
     /**
      * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, a tombstone where it is deleted, and the

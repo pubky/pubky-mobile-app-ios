@@ -50,6 +50,13 @@ internal class FakeSocialObjects : SocialObjects {
     override fun createTag(author: String, target: String, label: String): TagObject =
         TagObject(tagUrl(author, target, label), """{"made":${++built}}""")
 
+    override fun profileUrl(pubky: String): String = "fake://$pubky/profile"
+
+    override fun tagDeletion(author: String, tagged: String, postId: String?, label: String): List<String> {
+        val target = if (postId == null) profileUrl(tagged) else postUrl(tagged, postId)
+        return listOf(tagUrl(author, "old/$target", label), tagUrl(author, target, label))
+    }
+
     fun tagUrl(author: String, target: String, label: String) = "fake://$author/tag/$label/on/$target"
 
     /** The crate's answers for the labels of these tests: `SocialObjectsContractTest.aLabelIsTrimmedAndFoldedOrRefused`. */

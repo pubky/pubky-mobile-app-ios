@@ -89,6 +89,26 @@ class SocialObjectsContractTest {
         assertInvalid("a label of two words") { objects.createTag(AUTHOR, PARENT, "two words") }
     }
 
+    /** The 0.x ids are the crate's own vectors (`rust/pubky-app-specs-ffi/src/lib.rs`), so a tag that was migrated is found too. */
+    @Test
+    fun theEndOfATagDeletesItsOldFilesOfEitherSpellingThenTheNewOne() {
+        val post = "0035Q4D3H1SF0"
+        val old = "pubky://$AUTHOR/pub/pubky.app/tags"
+        val written = objects.createTag(AUTHOR, objects.postUrl(OTHER, post), "pubky").url
+        assertEquals(
+            listOf("$old/8Q3MK6KBDZDWXGH4HD1MY10EC8", "$old/07WQMR6FHXCQZJTGXT7GKYB2F0", written),
+            objects.tagDeletion(AUTHOR, OTHER, post, " Pubky "),
+        )
+        val ofProfile = objects.tagDeletion(AUTHOR, OTHER, null, "pubky")
+        assertEquals("$old/NJ8GZAFS556AHAFRM58JRVXCJG", ofProfile.first())
+        assertEquals(objects.createTag(AUTHOR, objects.profileUrl(OTHER), "pubky").url, ofProfile.last())
+        assertEquals(3, ofProfile.distinct().size)
+        assertEquals("pubky://$OTHER/pub/social/v1/profile.json", objects.profileUrl(OTHER))
+        assertEquals("a synthetic post of the debug build", 3, objects.tagDeletion(AUTHOR, OTHER, "SYNTHETIC0001", "pubky").size)
+        assertInvalid("a label of two words") { objects.tagDeletion(AUTHOR, OTHER, post, "two words") }
+        assertInvalid("a profile of nobody's") { objects.tagDeletion(AUTHOR, "nobody", null, "pubky") }
+    }
+
     /** The cases the app's JVM tests rely on, whose stand-in for the crate follows them (`FakeSocialObjects`). */
     @Test
     fun aLabelIsTrimmedAndFoldedOrRefused() {

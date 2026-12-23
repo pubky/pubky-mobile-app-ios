@@ -2,6 +2,7 @@ package app.pubky.navigation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import app.pubky.compose.Composers
 import app.pubky.compose.DeletionConfirmation
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.PublishNoticeBanner
+import app.pubky.compose.TagErrorBanner
 import app.pubky.compose.WriteErrorBanner
 import app.pubky.home.ComposerActions
 import app.pubky.home.HomeScreen
@@ -52,6 +54,7 @@ import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
 import app.pubky.profile.UserProfileRoute
 import app.pubky.social.LocalFollows
+import app.pubky.social.LocalTagging
 import app.pubky.ui.Announcements
 import app.pubky.ui.Announcer
 import app.pubky.ui.LocalAnnouncer
@@ -107,6 +110,7 @@ fun PubkyApp(
         LocalOwnPosts provides feed?.ownPosts,
         LocalPostActions provides postActions,
         LocalFollows provides composers?.follows,
+        LocalTagging provides composers?.tagging,
         LocalAnnouncer provides announcer,
     ) {
         composers?.let {
@@ -129,7 +133,8 @@ fun PubkyApp(
                 NavHost(
                     navController = navController,
                     startDestination = TopLevelDestination.Start.graphRoute,
-                    modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+                    // Above the keyboard too, which a field for a tag brings up.
+                    modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
                 ) {
                     TopLevelDestination.entries.forEach { destination ->
                         navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
@@ -177,12 +182,16 @@ fun PubkyApp(
                 }
                 Box(Modifier.padding(padding)) { Announcements(announcer) }
                 val follows = composers?.follows
+                val tags = composers?.tagging?.own
                 val deleted = feed?.ownPosts?.deleted
                 val unfollowed = follows?.lastError
+                val untagged = tags?.lastError
                 val undeleted = deleted?.lastError
                 // One at a time, in iOS's order: the next has its time after it, and the notice last.
                 if (unfollowed != null) {
                     WriteErrorBanner(unfollowed, follows::dismissError, Modifier.padding(padding))
+                } else if (untagged != null) {
+                    TagErrorBanner(untagged, tags::dismissError, Modifier.padding(padding))
                 } else if (undeleted != null) {
                     WriteErrorBanner(undeleted, deleted::dismissError, Modifier.padding(padding))
                 } else {
