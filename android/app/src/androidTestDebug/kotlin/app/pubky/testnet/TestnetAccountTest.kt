@@ -687,6 +687,13 @@ class TestnetAccountTest {
         }
         assertNotInNexus(onMain { screens.open(lone) })
 
+        // Nor has any list brought the reply: the profile's is the first, and has it from Nexus while the app still adds its own copy.
+        val reply = compositeId(unsent.url)
+        assertOutstanding(screens, reply)
+        onMain { screens.ownReplies.refresh() }
+        assertAsStored(onMain { screens.ownReplies.firstShown }.single { it.id == reply })
+        assertAsStored(onMain { screens.ownReplies.shown }.single { it.id == reply })
+
         // For the next step: a quote that was not sent either, left with the app.
         offline {
             val quote = screens.compose(KEPT) { actions.repost(home.card(parent.id)) }
