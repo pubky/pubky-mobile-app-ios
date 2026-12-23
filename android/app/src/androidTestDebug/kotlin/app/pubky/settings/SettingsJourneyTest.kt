@@ -134,10 +134,9 @@ class SettingsJourneyTest {
             row.performClick()
             toggle(setting).assertIsOff()
         }
-        fun off() = ViewerSettings.parse(writes.settingsJson.orEmpty())?.notificationsOff
-        waitFor { off() == ViewerSetting.notifications.toSet() }
+        waitFor { storedOff() == ViewerSetting.notifications.toSet() }
         toggle(ViewerSetting.REPLY).performClick().assertIsOn()
-        waitFor { off() == ViewerSetting.notifications.toSet() - ViewerSetting.REPLY }
+        waitFor { storedOff() == ViewerSetting.notifications.toSet() - ViewerSetting.REPLY }
         assertFalse(exists(TestTags.WRITE_ERROR))
     }
 
@@ -260,9 +259,9 @@ class SettingsJourneyTest {
         waitFor { exists(TestTags.WRITE_ERROR) }
         compose.onNodeWithText(string(R.string.settings_change_kept)).assertIsDisplayed()
         toggle(ViewerSetting.REPLY).assertIsOff()
-        assertFalse("false" in writes.settingsJson.orEmpty())
+        assertEquals("not there yet", emptySet<ViewerSetting>(), storedOff())
         compose.runOnUiThread { preferences.load(writes.login) }
-        waitFor { "false" in writes.settingsJson.orEmpty() }
+        waitFor { storedOff() == setOf(ViewerSetting.REPLY) }
         toggle(ViewerSetting.REPLY).assertIsOff()
     }
 
@@ -418,6 +417,9 @@ class SettingsJourneyTest {
     }
 
     private fun mute(pubky: String) = compose.runOnUiThread { preferences.setMuted(pubky, true) }
+
+    /** The notifications the homeserver has as switched off. */
+    private fun storedOff(): Set<ViewerSetting>? = ViewerSettings.parse(writes.settingsJson.orEmpty())?.notificationsOff
 
     private fun toggle(setting: ViewerSetting): SemanticsNodeInteraction = node(SettingsTags.toggle(setting)).performScrollTo()
 
