@@ -167,7 +167,13 @@ class HelpAndLegalJourneyTest {
         waitFor { started.isNotEmpty() }
         val intent = started.single()
         assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals(page.url, intent.dataString)
+        val expected = when (page) {
+            SettingsPage.GUIDE -> "https://support.synonym.to/hc/pubky-app-help-center/en"
+            SettingsPage.SUPPORT -> "https://t.me/pubkychat"
+            SettingsPage.TERMS -> "https://pubky.app/terms-of-use"
+            SettingsPage.PRIVACY -> "https://pubky.app/privacy-policy"
+        }
+        assertEquals(expected, intent.dataString)
         assertFalse("the app's own page: no question", exists(TestTags.LEAVE))
     }
 
