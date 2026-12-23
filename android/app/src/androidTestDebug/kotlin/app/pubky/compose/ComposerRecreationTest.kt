@@ -107,6 +107,8 @@ class ComposerRecreationTest {
         waitFor { exists(TestTags.PUBLISH_NOTICE) && !exists(TestTags.SCREEN_COMPOSER) }
         val post = onOwnPosts { published.onTop(FeedFilter(), emptyList()).first() }
         application.scriptedWrites.script = ScriptedWrites.Script.SLOW
+        // The composer can be done before Home's first page is there.
+        waitFor { isInHomeList(post.id) }
         compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(post.id)
         compose.onNode(hasTestTag(TestTags.POST_MENU) and hasAnyAncestor(hasTestTag(TestTags.postCard(post.id))), useUnmergedTree = true)
             .performScrollTo().performClick()
@@ -151,6 +153,11 @@ class ComposerRecreationTest {
     private fun typed() = compose.onNodeWithTag(TestTags.COMPOSER_TEXT).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
 
     private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    private fun isInHomeList(key: String): Boolean {
+        val lists = compose.onAllNodesWithTag(TestTags.HOME_LIST).fetchSemanticsNodes(atLeastOneRootRequired = false)
+        return lists.size == 1 && lists.single().config[SemanticsProperties.IndexForKey](key) >= 0
+    }
 
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 20_000L, condition = condition)
 }
