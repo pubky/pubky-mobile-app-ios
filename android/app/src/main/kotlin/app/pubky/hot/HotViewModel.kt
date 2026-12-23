@@ -42,7 +42,10 @@ enum class HotSection(val rawValue: String) {
 
 /** One of Hot's two lists that come whole: hot tags, or active users. */
 @Immutable
-data class HotList<T>(val items: List<T> = emptyList(), val phase: LoadPhase = LoadPhase.Idle)
+data class HotList<T>(val items: List<T> = emptyList(), val phase: LoadPhase = LoadPhase.Idle) {
+    /** How many, never whose or which. */
+    override fun toString(): String = "HotList(${items.size}, $phase)"
+}
 
 @Immutable
 data class HotState(
@@ -59,6 +62,8 @@ data class HotState(
 
     /** The rest, for the cloud. */
     val overview: List<NexusHotTag> get() = tags.items.drop(NexusPolicy.HOT_FEATURED_TAGS)
+
+    override fun toString(): String = "HotState($section, $filter, tags=$tags, users=$users)"
 }
 
 /**

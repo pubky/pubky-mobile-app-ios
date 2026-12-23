@@ -41,7 +41,9 @@ data class NexusHotTag(
     /** How many posts carry it in the timeframe. */
     @SerialName("tagged_count") val taggedCount: Long,
     @SerialName("taggers_count") val taggersCount: Long,
-)
+) {
+    override fun toString(): String = "NexusHotTag(<redacted>)"
+}
 
 /** The `reach` of hot tags and active users (iOS `hotReachParameter`); null, for everyone, is not sent. */
 internal val FeedReach.hotReach: String?
