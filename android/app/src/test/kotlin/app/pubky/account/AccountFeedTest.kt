@@ -14,6 +14,7 @@ import app.pubky.attachments.withFiles
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.bookmarks.Bookmarks
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
@@ -25,6 +26,7 @@ import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.nexusPost
 import app.pubky.home.AUTHOR
+import app.pubky.home.Answer
 import app.pubky.home.FakeNexus
 import app.pubky.home.ids
 import app.pubky.home.queryValue
@@ -303,6 +305,40 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         runCurrent()
         assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
         assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+    }
+
+    /** Bookmarks are private: the list the account's cache kept is gone, what was in memory too, and a list on its way is not kept either. */
+    @Test
+    fun nothingOfTheBookmarksIsLeftAfterASignOut() = onProcess { process ->
+        val session = restore(process, session())
+        val url = FakeSocialObjects().bookmarkUrl(PUBKY, "pubky://$AUTHOR/pub/social/v1/posts/SAVED")
+        session.listing = { directory -> listOf(url).filter { it.startsWith(directory) } }
+        nexus.postsById = { asked -> Answer.Body(asked.joinToString(",", "[", "]") { Fixtures.postJson(AUTHOR, it.substringAfter(':'), indexedAt = 1) }) }
+        val feed = checkNotNull(process.feed)
+        val bookmarks = checkNotNull(feed.composers?.bookmarks)
+        val post = nexusPost("SAVED", author = AUTHOR)
+        suspend fun list() = feed.reader.read { repository, epoch ->
+            repository.fetchBookmarked(Bookmarks.bookmarksFilter(), bookmarks.addresses(), PUBKY, epoch = epoch)
+        }
+        fun kept() = directory.walk().filter { it.isFile && "SAVED" in it.readText() }.toList()
+        assertEquals(listOf(post.id), list().posts.map { it.id })
+        assertTrue(kept().isNotEmpty())
+        assertTrue(bookmarks.isSaved(post))
+        bookmarks.toggle(nexusPost("NEW", author = AUTHOR))
+        nexus.hold { true }
+        val late = process.scope.async { runCatching { list() } }
+        runCurrent()
+
+        process.graph.engine.signOut()
+        runCurrent()
+        nexus.releaseHeld()
+        runCurrent()
+        assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+        assertEquals(emptyList<File>(), kept())
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        assertFalse(bookmarks.isSaved(post))
+        assertNull(bookmarks.count(reported = 1))
+        assertEquals(emptyList<TimelinePost>(), bookmarks.onTop(Bookmarks.bookmarksFilter(), emptyList()))
     }
 
     /** After a refused grant, so that nothing but the end of the login separates the two: the cache stays the account's. */

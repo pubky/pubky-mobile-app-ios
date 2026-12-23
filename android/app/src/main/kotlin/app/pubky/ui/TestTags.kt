@@ -96,6 +96,20 @@ object TestTags {
     const val POST_REPLY = "post.reply"
     const val POST_REPOST = "post.repost"
     const val POST_TAGS = "post.tags"
+    const val POST_SAVE = "post.save"
+
+    // The "Save post" sheet (iOS's identifiers) and what its last press came to.
+    const val SAVE_SHEET = "save.sheet"
+    const val SAVE_CLOSE = "save.close"
+    const val SAVE_BOOKMARKS = "save.bookmarks"
+    const val SAVE_NOTICE = "save.notice"
+
+    // Collections and, opened from its card, Bookmarks (iOS's identifiers).
+    const val COLLECTIONS_LIST = "collections.list"
+    const val BOOKMARKS_CARD = "collections.bookmarks"
+    const val SCREEN_BOOKMARKS = "screen.bookmarks"
+    const val BOOKMARKS_BACK = "bookmarks.back"
+    val BOOKMARKS = ListTags("bookmarks")
 
     // Changing the tags of a post or profile (iOS's identifiers): a chip, the "+" and its field, and the list of a card's panel.
     fun tagChip(label: String): String = "tag.$label"

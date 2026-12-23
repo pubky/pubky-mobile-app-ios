@@ -2,6 +2,7 @@ package app.pubky.nexus
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,5 +69,15 @@ class FeedFilterTest {
         assertTrue(FeedFilter(sort = FeedSort.POPULARITY).pagesByOffset)
         assertFalse(FeedFilter().pagesByOffset)
         assertEquals(listOf(null, "note", "collection", "article", "image", "video", "link", "file"), FeedKind.entries.map { it.kind })
+    }
+
+    /** What is saved is private: there is no request to ask Nexus for it with. */
+    @Test
+    fun bookmarksAreAListOfTheirOwnThatIsNeverAsked() {
+        val bookmarks = FeedFilter(reach = FeedReach.ALL, bookmarks = true)
+        assertThrows(IllegalStateException::class.java) { bookmarks.query(viewer) }
+        assertTrue(bookmarks.pagesByOffset)
+        val keys = listOf(bookmarks, bookmarks.copy(kind = FeedKind.COLLECTIONS), bookmarks.copy(bookmarks = false)).map { NexusRepository.Key.timeline(it, viewer) }
+        assertEquals(keys, keys.distinct())
     }
 }

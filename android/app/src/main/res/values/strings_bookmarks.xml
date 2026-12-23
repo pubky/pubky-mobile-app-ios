@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the viewer saved (app.pubky.bookmarks): the iPhone app's words (`PostSaveSheet`, `BookmarkModel`, `BookmarksCard`, `BookmarksScreen`). -->
+<resources>
+    <!-- The sheet, and the pill that opens it. -->
+    <string name="save_title">Save post</string>
+    <string name="save_section">Add to collection</string>
+    <string name="save_close">Close</string>
+    <string name="post_a11y_saved">Saved</string>
+
+    <!-- What a press came to. -->
+    <string name="bookmark_added">Post saved to bookmarks</string>
+    <string name="bookmark_removed">Post removed from bookmarks</string>
+    <string name="bookmark_add_failed">Could not add bookmark</string>
+    <string name="bookmark_remove_failed">Could not remove bookmark</string>
+
+    <!-- The list, and its card in Collections with how many posts it has, when that is known. -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="bookmarks_empty_title">No bookmarks yet</string>
+    <string name="bookmarks_empty_detail">Posts you save will show up here.</string>
+    <string name="bookmarks_detail">Everything you saved for later.</string>
+    <string name="bookmarks_uncounted">SAVED POSTS</string>
+    <string name="bookmarks_a11y_uncounted">Saved posts</string>
+</resources>

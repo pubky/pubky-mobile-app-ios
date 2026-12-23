@@ -59,6 +59,8 @@ class HomeTimelineViewModel(
     /** Null where what shows the list saves its own place, as Search. */
     private val savedState: SavedStateHandle?,
     initialFilter: FeedFilter = FeedFilter(),
+    /** Reads the addresses of what the viewer saved, for a filter of [FeedFilter.bookmarks]; throws a [NexusException] when it cannot. */
+    private val bookmarked: suspend () -> List<String> = { throw NexusException.Network() },
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(HomeTimelineState(filter = restoredFilter(initialFilter)))
     val state: StateFlow<HomeTimelineState> = mutableState.asStateFlow()
@@ -219,7 +221,9 @@ class HomeTimelineViewModel(
                 markBusy(showedCache)
             }
             // Stored, and returned, only while the cache is still this account's ([NexusReader.read]).
-            val page = reader.read { repository, epoch -> repository.fetchTimeline(filter, reader.viewer, epoch) }
+            val page = reader.read { repository, epoch ->
+                if (filter.bookmarks) repository.fetchBookmarked(filter, bookmarked(), reader.viewer, epoch = epoch) else repository.fetchTimeline(filter, reader.viewer, epoch)
+            }
             currentCoroutineContext().ensureActive()
             apply(page)
             mutableState.update { it.copy(lastError = null) }
@@ -264,7 +268,7 @@ class HomeTimelineViewModel(
     private suspend fun loadNextPage(filter: FeedFilter, requested: Int, before: Long, skip: Int) {
         try {
             val older = reader.read { repository, epoch ->
-                repository.fetchMoreTimeline(filter, reader.viewer, before, skip, epoch)
+                if (filter.bookmarks) repository.fetchBookmarked(filter, bookmarked(), reader.viewer, skip, epoch) else repository.fetchMoreTimeline(filter, reader.viewer, before, skip, epoch)
             }
             // The cursor came from the list as it was when the page was asked for; if a load or another filter has
             // replaced it since, this page does not continue the list on screen.
@@ -306,6 +310,11 @@ class HomeTimelineViewModel(
         /** The holder for [reader]'s list, [filter]'s at first, with the saved state of the screen that owns it. */
         fun factory(reader: NexusReader, filter: FeedFilter = FeedFilter()): ViewModelProvider.Factory = viewModelFactory {
             initializer { HomeTimelineViewModel(reader, createSavedStateHandle(), filter) }
+        }
+
+        /** The same for a list of what the viewer saved, whose addresses [bookmarked] reads. */
+        fun bookmarksFactory(reader: NexusReader, filter: FeedFilter, bookmarked: suspend () -> List<String>): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HomeTimelineViewModel(reader, createSavedStateHandle(), filter, bookmarked) }
         }
     }
 }

@@ -31,6 +31,10 @@ import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.Feed
 import app.pubky.R
+import app.pubky.bookmarks.BookmarksScreen
+import app.pubky.bookmarks.LocalBookmarks
+import app.pubky.bookmarks.SaveSheet
+import app.pubky.collections.CollectionsRoute
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composer
 import app.pubky.compose.Composers
@@ -122,6 +126,7 @@ fun PubkyApp(
     val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
     val announcer = remember { Announcer() }
     val ownProfile = composers?.profile
+    val bookmarks = composers?.bookmarks
     // Who cannot write has nothing to change them with.
     val preferences = feed?.preferences?.takeIf { composers != null }
     val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
@@ -133,6 +138,7 @@ fun PubkyApp(
         LocalPostActions provides postActions,
         LocalFollows provides composers?.follows,
         LocalTagging provides composers?.tagging,
+        LocalBookmarks provides bookmarks,
         LocalOwnProfile provides composers?.profile,
         LocalViewerPreferences provides preferences,
         LocalNotifications provides feed?.notifications,
@@ -143,6 +149,7 @@ fun PubkyApp(
             ComposerHost(it)
             DeletionConfirmation(it)
         }
+        bookmarks?.let { SaveSheet(it) }
         feed?.notifications?.let { NotificationsHost(it) }
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
@@ -181,6 +188,8 @@ fun PubkyApp(
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     destination == TopLevelDestination.Settings && reader != null && preferences != null ->
                                         SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
+                                    destination == TopLevelDestination.Collections && reader != null && bookmarks != null ->
+                                        CollectionsRoute(reader, bookmarks, openBookmarks = navController::openBookmarks)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
@@ -214,6 +223,11 @@ fun PubkyApp(
                                         signOut = signOut,
                                         edit = editProfile,
                                     )
+                                }
+                                if (destination == TopLevelDestination.Collections) {
+                                    composable(BookmarksRoute.PATTERN) { entry ->
+                                        if (bookmarks != null) BookmarksScreen(reader, bookmarks, openPost, openProfile, back = { navController.back(entry) })
+                                    }
                                 }
                                 composable(EditProfileRoute.of(destination)) { entry ->
                                     if (ownProfile != null) EditProfileScreen(ownProfile, reader.viewer, back = { navController.back(entry) })

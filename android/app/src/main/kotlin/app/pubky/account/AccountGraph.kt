@@ -10,6 +10,7 @@ import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
+import app.pubky.bookmarks.BookmarkService
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
 import app.pubky.compose.PostWriteService
@@ -180,6 +181,7 @@ class AccountGraph(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
+            BookmarkService(holder, login, objects),
         )
     }
 

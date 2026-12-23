@@ -96,8 +96,8 @@ fun PostCard(
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
  * the buttons that play a video or audio file,
  * and with [openProfile] the author opens their profile. Where the viewer can write ([LocalPostActions]) the counts of replies and reposts are pills
- * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags opens and closes their panel ([PostTags]). Elsewhere all three are plain figures. The collect
- * pill is left out.
+ * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags opens and closes their panel ([PostTags]). Elsewhere all three are plain figures. The
+ * save pill opens the "Save post" sheet ([app.pubky.bookmarks.SaveSheet]).
  *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
@@ -177,7 +177,7 @@ private fun ShownPostCard(
     // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
     val target = if (deleted) null else actionTarget(post, viewer, textCache)
     val tagging = rememberPostTagging(target)
-    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions - tagging.actionCount
+    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions - tagging.actionCount - pills.savingActionCount
     val texts = listOfNotNull(body?.text, originalBody?.text)
     val linkActions = rememberLinkActions(texts, links, mentionNames, author, linkLimit, reachesAll = isExpanded)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded) + playbackActions(playables)
@@ -656,10 +656,15 @@ internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?,
             if (tagging == null) {
                 Box(Modifier.spokenText(spoken).padding(end = Spacing.s1)) { Count(R.drawable.ic_tag, counts.uniqueTags) }
             } else {
-                PostPill(R.drawable.ic_tag, counts.uniqueTags, TestTags.POST_TAGS, spoken, tagging.toggle)
+                PostPill(R.drawable.ic_tag, counts.uniqueTags, TestTags.POST_TAGS, spoken, act = tagging.toggle)
             }
             PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, act = pills.reply)
             PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, act = pills.repost)
+            if (pills.save != null) {
+                val icon = if (pills.isSaved) R.drawable.ic_square_library else R.drawable.ic_library
+                val tint = if (pills.isSaved) PubkyColors.Brand else PubkyColors.MutedForeground
+                PostPill(icon, count = null, TestTags.POST_SAVE, if (pills.isSaved) stringResource(R.string.post_a11y_saved) else null, tint, pills.save)
+            }
             if (menu != null) MorePill(menu, isCovered)
         }
         return

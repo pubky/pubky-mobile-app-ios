@@ -69,7 +69,8 @@ internal class LinkAction(val name: String, val link: PostLink, val open: () -> 
  * The most links a card offers TalkBack at a time; on a post's own screen the others follow ([rememberLinkActions]). Compose throws while describing an item with 32 custom actions or more
  * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The files it offers
  * ([MAX_FILE_ACTIONS]) come out of these; the card's own actions, seven at most, come on top: its
- * author, the post it reposts, for each of the two posts what shows it when it is covered, or else opens its pictures, the two pills and "More".
+ * author, the post it reposts, for each of the two posts what shows it when it is covered, or else opens its pictures, the reply and repost pills and "More".
+ * The tag and save pills' actions come out of these too.
  */
 internal const val MAX_LINK_ACTIONS = 24
 

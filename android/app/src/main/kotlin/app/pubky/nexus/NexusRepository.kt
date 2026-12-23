@@ -102,7 +102,7 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
 
 /**
  * Reads from Nexus with a local-first cache in front: the iPhone app's `NexusRepository`
- * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks
+ * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap
  * or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
  * one after another, as on iOS. Errors are [NexusException]s; cancellation stays a `CancellationException`.
  *
@@ -257,6 +257,27 @@ class NexusRepository(
         }
         val pending = epoch?.let { Pending(it) } ?: Pending()
         val page = streamPage(query, viewer, pending)
+        pending.commit()
+        return page
+    }
+
+    /**
+     * The posts at [uris], the viewer's own list of what they saved, newest first, from the [skip]th on (iOS `fetchBookmarkedTimeline`):
+     * the collections among them for [FeedKind.COLLECTIONS], else the rest, as a collection is followed and not saved.
+     *
+     * Nexus is asked for the posts alone, by id, and for all of them each time, as only they say when they were indexed. The first page is
+     * stored under [epoch] as [fetchTimeline] stores. [TimelinePage.returned] is counted after what Nexus does not know, answers malformed
+     * or repeats is out, so none of that makes a page short, which would end the list.
+     */
+    suspend fun fetchBookmarked(filter: FeedFilter, uris: List<String>, viewer: String, skip: Int = 0, epoch: Long? = null): TimelinePage {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val listed = postsByIds(compositeIds(uris), viewer)
+            .distinctBy { it.details.compositeId }
+            .filter { (it.details.kind == FeedKind.COLLECTIONS.kind) == (filter.kind == FeedKind.COLLECTIONS) }
+            .sortedByDescending { it.details.indexedAt }
+            .drop(skip).take(NexusPolicy.POSTS_PER_PAGE)
+        val page = TimelinePage(hydrate(listed, viewer, pending), returned = listed.size)
+        if (skip == 0) pending.store(Key.timeline(filter, viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
     }
