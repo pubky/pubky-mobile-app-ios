@@ -1050,7 +1050,7 @@ Where Android departs from iOS: the controls are our own and stay in sight, with
 player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video.
 A file the viewer has just published does not play from the device yet: `MediaPlayers.playback` is where its address will be chosen.
 
-Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding). No test hears the sound or
+Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding), and, beside a card's pills and menu and for each way into the composer, by `CardActionsJourneyTest`. No test hears the sound or
 unplugs headphones, and nothing was tried with TalkBack speaking.
 
 ### Articles and collections

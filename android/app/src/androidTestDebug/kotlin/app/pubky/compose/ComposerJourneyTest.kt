@@ -36,6 +36,7 @@ import app.pubky.R
 import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
+import app.pubky.media.endlessPlayback
 import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.TopLevelDestination
 import app.pubky.navigation.openProfile
@@ -187,6 +188,23 @@ class ComposerJourneyTest {
         waitFor { exists(TestTags.HOME_LIST) }
         compose.waitForIdle()
         assertFalse(exists(TestTags.SCREEN_COMPOSER))
+    }
+
+    /** The other ways into the composer are `CardActionsJourneyTest`'s. */
+    @Test
+    fun aRestoredDraftPausesWhatPlays() {
+        show()
+        write("Half a tho")
+        leaveTheForeground()
+        container = newProcess()
+        val coordinator = checkNotNull(container.pictures(context)).players.coordinator
+        compose.runOnUiThread {
+            endlessPlayback(coordinator).play()
+            assertTrue(coordinator.isPlaying)
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor { exists(TestTags.COMPOSER_TEXT) && compose.runOnUiThread { !coordinator.isPlaying } }
+        assertEquals("Half a tho", typed())
     }
 
     @Test

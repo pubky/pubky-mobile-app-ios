@@ -334,8 +334,10 @@ class PlaybackJourneyTest {
         }
         waitFor { onMain { !playback.isPlaying } }
         onMain { assertFalse(playback.hasFailed) }
-        // Back at the start after its end, the player may ask for the beginning again.
-        assertEquals(List(6) { it * part }, synchronized(starts) { starts.take(6) })
+        // Back at the start after its end, the player may ask for the beginning again, and goes on in the same way.
+        val asked = synchronized(starts) { starts.toList() }
+        assertEquals(List(asked.size) { it % 6 * part }, asked)
+        assertTrue("$asked", asked.size >= 6)
         onMain { playback.release() }
     }
 
