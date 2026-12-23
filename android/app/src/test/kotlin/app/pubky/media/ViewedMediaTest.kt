@@ -1,5 +1,7 @@
 package app.pubky.media
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusFileUrls
@@ -61,10 +63,22 @@ class ViewedMediaTest {
     /** A page of 800 x 360 dp is a phone on its side: the video is as high as the page. On one of 411 x 914 dp it ends far above its foot. */
     @Test
     fun aVideosControlsStayOverTheSystemsBarAndTheCounterOnlyWhereItReachesThem() {
-        assertEquals(68.dp, controlsInset(width = 800.dp, height = 360.dp, taken = 68.dp))
-        assertEquals(0.dp, controlsInset(width = 411.dp, height = 914.dp, taken = 68.dp))
+        fun inset(width: Dp, height: Dp) = controlsInset(width, height, left = 0.dp, right = 0.dp, bottom = 68.dp).calculateBottomPadding()
+        assertEquals(68.dp, inset(width = 800.dp, height = 360.dp))
+        assertEquals(0.dp, inset(width = 411.dp, height = 914.dp))
         // 320 dp high on a page of 400: 40 dp are free under it.
-        assertEquals(28.dp, controlsInset(width = 512.dp, height = 400.dp, taken = 68.dp))
+        assertEquals(28.dp, inset(width = 512.dp, height = 400.dp))
+    }
+
+    /** A bar of three buttons or a cutout, on a phone on its side. */
+    @Test
+    fun aVideosControlsStayClearOfWhatIsAtTheSidesOnlyWhereItReachesThat() {
+        fun inset(width: Dp) = controlsInset(width, 360.dp, left = 24.dp, right = 48.dp, bottom = 0.dp).let {
+            it.calculateLeftPadding(LayoutDirection.Rtl) to it.calculateRightPadding(LayoutDirection.Rtl)
+        }
+        assertEquals("as wide as the page", 24.dp to 48.dp, inset(576.dp))
+        assertEquals("32 dp are free on each side", 0.dp to 16.dp, inset(640.dp))
+        assertEquals(0.dp to 0.dp, inset(800.dp))
     }
 
     private companion object {

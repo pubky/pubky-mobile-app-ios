@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,8 +83,8 @@ internal fun VideoAttachment(
     file: NexusFileDetails,
     playback: MediaPlayback,
     modifier: Modifier = Modifier,
-    /** Kept free under the controls, for what is drawn over the video. */
-    controlsInset: Dp = 0.dp,
+    /** Kept free around the controls, for what is drawn over the video. */
+    controlsInset: PaddingValues = PaddingValues(0.dp),
 ) {
     Box(modifier.follows(playback, file.uri), contentAlignment = Alignment.Center) {
         val engine = playback.engine
@@ -95,7 +96,7 @@ internal fun VideoAttachment(
             if (playback.isWaiting && playback.isPlaying) {
                 CircularProgressIndicator(color = PubkyColors.MutedForeground, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
             }
-            VideoControls(file, playback, engine, Modifier.align(Alignment.BottomCenter).padding(bottom = controlsInset))
+            VideoControls(file, playback, engine, Modifier.align(Alignment.BottomCenter).padding(controlsInset))
         }
     }
 }

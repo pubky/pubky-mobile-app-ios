@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -256,10 +258,14 @@ private fun rememberFullPicture(file: NexusFileDetails): PicturePhase {
     return phase
 }
 
-/** How far over its lower edge the controls of a video stay, on a page of this size, for what is [taken] of the page's foot: nothing where the video ends above that. */
-internal fun controlsInset(width: Dp, height: Dp, taken: Dp): Dp {
+/**
+ * How far from its edges the controls of a video stay, on a page of this size, for what is taken of the page at its [left], [right] and [bottom]:
+ * nothing where the video ends before that.
+ */
+internal fun controlsInset(width: Dp, height: Dp, left: Dp, right: Dp, bottom: Dp): PaddingValues {
+    val beside = (width - minOf(width, height * PLACEHOLDER_SHAPE)) / 2
     val under = (height - minOf(height, width / PLACEHOLDER_SHAPE)) / 2
-    return maxOf(0.dp, taken - under)
+    return PaddingValues.Absolute(left = maxOf(0.dp, left - beside), right = maxOf(0.dp, right - beside), bottom = maxOf(0.dp, bottom - under))
 }
 
 /** A video, let go when the page is turned; one that cannot be played says what it is. */
@@ -270,15 +276,24 @@ private fun VideoPage(file: NexusFileDetails, hasCounter: Boolean) {
     val playback = remember(players, file, local) { players?.playback(file, local) }
     if (playback != null) {
         BoxWithConstraints(Modifier.fillMaxSize().testTag(TestTags.viewerPage(file.uri)), contentAlignment = Alignment.Center) {
-            // On a phone on its side the video reaches down to the system's bar and the counter. Its controls stay over both.
-            val taken = with(LocalDensity.current) {
-                WindowInsets.safeDrawing.getBottom(this).toDp() + if (hasCounter) Spacing.s4 + CaptionStyle.lineHeight.toDp() + Spacing.s2 else 0.dp
+            // On a phone on its side the video reaches down to the system's bar and the counter, and on one that is not long also to a bar or a cutout
+            // at the side. Its controls stay clear of them all.
+            val taken = WindowInsets.safeDrawing
+            val direction = LocalLayoutDirection.current
+            val inset = with(LocalDensity.current) {
+                controlsInset(
+                    maxWidth,
+                    maxHeight,
+                    left = taken.getLeft(this, direction).toDp(),
+                    right = taken.getRight(this, direction).toDp(),
+                    bottom = taken.getBottom(this).toDp() + if (hasCounter) Spacing.s4 + CaptionStyle.lineHeight.toDp() + Spacing.s2 else 0.dp,
+                )
             }
             VideoAttachment(
                 file,
                 playback,
                 Modifier.aspectRatio(PLACEHOLDER_SHAPE).clip(CardShape).background(PubkyColors.Secondary),
-                controlsInset = controlsInset(maxWidth, maxHeight, taken),
+                controlsInset = inset,
             )
         }
         return
