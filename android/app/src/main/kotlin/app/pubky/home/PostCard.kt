@@ -84,9 +84,11 @@ fun PostCard(
     openPost: ((PostLink.Post) -> Unit)? = null,
     openProfile: ((PostLink.Profile) -> Unit)? = null,
     isExpanded: Boolean = false,
+    /** Drawn in a collection's card, under its tags. */
+    collectionActions: (@Composable () -> Unit)? = null,
 ) {
     val shown = LocalOwnPosts.current?.shown(post) ?: post
-    ShownPostCard(shown, rememberCardPills(post), rememberPostMenu(post), viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
+    ShownPostCard(shown, rememberCardPills(post), rememberPostMenu(post), viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded, collectionActions)
 }
 
 /**
@@ -133,6 +135,7 @@ private fun ShownPostCard(
     /** Null leaves the author, and the people its text mentions, without a way to open them. */
     openProfile: ((PostLink.Profile) -> Unit)?,
     isExpanded: Boolean,
+    collectionActions: (@Composable () -> Unit)?,
 ) {
     val deleted = post.isTombstone
     val protections = LocalProtections.current
@@ -156,7 +159,7 @@ private fun ShownPostCard(
         if (blurred) {
             ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
         } else {
-            OwnCollection(collection, post, now, modifier, openPost.takeUnless { isExpanded }, openProfile)
+            OwnCollection(collection, post, now, modifier, openPost.takeUnless { isExpanded }, openProfile, collectionActions)
         }
         return
     }
@@ -282,6 +285,7 @@ private fun OwnCollection(
     modifier: Modifier,
     openPost: ((PostLink.Post) -> Unit)?,
     openProfile: ((PostLink.Profile) -> Unit)?,
+    actionRow: (@Composable () -> Unit)?,
 ) {
     val openOwner = ownerOf(post, openProfile)
     val resources = LocalResources.current
@@ -299,7 +303,7 @@ private fun OwnCollection(
                     Modifier.clickable(onClickLabel = stringResource(R.string.post_a11y_open), role = Role.Button) { openPost(post.link) }
                 },
             ),
-    ) { CollectionCard(collection, post, now, openOwner) }
+    ) { CollectionCard(collection, post, now, openOwner, actions = actionRow) }
 }
 
 private fun ownerOf(post: TimelinePost, openProfile: ((PostLink.Profile) -> Unit)?): (() -> Unit)? =

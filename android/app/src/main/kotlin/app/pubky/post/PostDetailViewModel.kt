@@ -11,6 +11,7 @@ import app.pubky.home.LoadPhase
 import app.pubky.home.MentionNames
 import app.pubky.home.OpenArticle
 import app.pubky.home.ScrollAnchor
+import app.pubky.home.collectionOf
 import app.pubky.home.isArticle
 import app.pubky.home.openArticle
 import app.pubky.nexus.EmbeddedPost
@@ -23,6 +24,7 @@ import app.pubky.nexus.SocialUri
 import app.pubky.nexus.TimelinePage
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureUrls
+import app.pubky.posttext.CollectionContent
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import kotlinx.coroutines.CoroutineDispatcher
@@ -52,6 +54,7 @@ import kotlinx.coroutines.withContext
  * - An article is read, on [reading], before it shows: a long one would hold the main thread. Until then the post is loading.
  * - The parent (a reply's `replied`) is not on iOS's screen; it is read like the post, under the post's own cache key,
  *   so following it finds it there.
+ * - A collection has no replies: the posts it names are loaded in their place, once it is known what they are.
  * - iOS shows the first 50 replies. Here the same first page is followed by more, by Home's paging rules
  *   ([app.pubky.home.HomeTimelineViewModel]): a page asked for before a refresh replaced the replies is dropped, repeats
  *   are left out, and a page runs in this holder's scope. The end is a page with fewer entries than asked for, whatever
@@ -175,7 +178,9 @@ class PostDetailViewModel(
         }
         // Everything cached shows before the first request, so a slow or missing network holds none of it back.
         val postIsFresh = !force && showCachedPost()
-        val repliesAreFresh = !force && showCachedReplies()
+        val known = collection
+        val itemsAreFresh = known != null && !force && showCachedItems()
+        val repliesAreFresh = known == null && !force && showCachedReplies()
         val lookup = if (postIsFresh) null else async { fetchPost() }
         launch {
             // A post already on screen names its parent; only an unknown one has to be fetched first.
@@ -190,7 +195,44 @@ class PostDetailViewModel(
                 renamed?.let { loadParent(it, force) }
             }
         }
-        if (!repliesAreFresh) launch { fetchReplies(lookup) }
+        // Asked for beside a post that is not known yet, which may turn out to be a collection.
+        val replies = if (known == null && !repliesAreFresh) launch { fetchReplies(lookup) } else null
+        lookup?.await()
+        val named = collection
+        if (named != null) {
+            replies?.cancel()
+            val hasFresh = if (known == null) !force && showCachedItems() else itemsAreFresh && named.items == known.items
+            if (!hasFresh) fetchItems(named)
+        } else if (known != null && (force || !showCachedReplies())) {
+            // It was one, and has been deleted since.
+            fetchReplies(postLookup = null)
+        }
+    }
+
+    /** The collection the post is, as [collectionOf] tells it; null for any other post, and for one that is not known yet. */
+    private val collection: CollectionContent? get() = state.value.post?.let { collectionOf(it.details, PostTextCache.shared) }
+
+    /** Shows the cached posts of the collection, or the loading state; true when they need no request. */
+    private suspend fun showCachedItems(): Boolean {
+        val cached = cached { it.cachedCollectionItems(compositeId, reader.viewer) }
+        val page = cached.valueOrNull
+        mutableState.update { if (page != null) it.copy(items = page.posts, itemsPhase = LoadPhase.Loaded) else it.copy(itemsPhase = LoadPhase.Loading) }
+        return cached is LocalFirstRead.Fresh
+    }
+
+    private suspend fun fetchItems(collection: CollectionContent) {
+        try {
+            val page = reader.read { repository, epoch -> repository.fetchCollectionItems(compositeId, collection.items, reader.viewer, epoch) }
+            currentCoroutineContext().ensureActive()
+            mutableState.update { it.copy(items = page.posts, itemsPhase = LoadPhase.Loaded) }
+        } catch (error: NexusException) {
+            currentCoroutineContext().ensureActive()
+            if (error is NexusException.Cancelled) {
+                isIncomplete = true
+                return
+            }
+            mutableState.update { if (it.items.isEmpty()) it.copy(itemsPhase = LoadPhase.Failed(error)) else it }
+        }
     }
 
     /** Shows the cached post, or the loading state; true when it needs no request. */

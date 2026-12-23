@@ -46,7 +46,7 @@ import app.pubky.ui.theme.Spacing
  * an action. What a tap anywhere else does is for whatever holds this to say.
  */
 @Composable
-internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, now: Long, openOwner: (() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, now: Long, openOwner: (() -> Unit)?, modifier: Modifier = Modifier, actions: (@Composable () -> Unit)? = null) {
     val urls = LocalPictures.current?.urls
     val cover = remember(collection, urls) { urls?.let { PostCovers(it).collection(collection) } }
     val count = collection.items.size
@@ -82,6 +82,7 @@ internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, n
             val description = collection.description
             if (!description.isNullOrEmpty()) Text(description, style = BodyStyle, color = PubkyColors.SecondaryForeground)
             if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
+            actions?.invoke()
         }
     }
 }

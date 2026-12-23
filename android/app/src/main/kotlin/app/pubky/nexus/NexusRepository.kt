@@ -155,6 +155,9 @@ class NexusRepository(
 
         fun replies(compositeId: String, viewer: String?): String = "replies:$compositeId:${scope(viewer)}"
 
+        /** What the collection [compositeId] holds. */
+        fun collectionItems(compositeId: String, viewer: String?): String = "collection:$compositeId:${scope(viewer)}"
+
         fun user(pubky: String): String = "user:$pubky"
 
         fun userView(pubky: String, viewer: String?): String = "userview:$pubky:${scope(viewer)}"
@@ -417,15 +420,30 @@ class NexusRepository(
      * [NexusPolicy.BY_IDS_CHUNK] (iOS `fetchCollectionItems`, without the collection, so the page itself is not stored).
      * Ids Nexus does not know are dropped.
      */
-    suspend fun fetchPosts(compositeIds: List<String>, viewer: String?, epoch: Long? = null): TimelinePage {
+    suspend fun fetchPosts(compositeIds: List<String>, viewer: String?, epoch: Long? = null): TimelinePage = fetchPosts(compositeIds, viewer, epoch, key = null)
+
+    private suspend fun fetchPosts(compositeIds: List<String>, viewer: String?, epoch: Long?, key: String?): TimelinePage {
         val ids = compositeIds.distinct()
         val pending = epoch?.let { Pending(it) } ?: Pending()
         // The first of a repeated post wins, as on iOS; associateBy alone would keep the last.
         val found = postsByIds(ids, viewer, pending).distinctBy { it.details.compositeId }.associateBy { it.details.compositeId }
         val page = TimelinePage(hydrate(ids.mapNotNull { found[it] }, viewer, pending))
+        if (key != null) pending.store(key, TimelinePage.serializer(), page)
         pending.commit()
         return page
     }
+
+    // Collections
+
+    suspend fun cachedCollectionItems(compositeId: String, viewer: String?): LocalFirstRead<TimelinePage> =
+        cache.localFirst(Key.collectionItems(compositeId, viewer), TimelinePage.serializer(), NexusPolicy.POST_TTL)
+
+    /**
+     * The posts the collection [compositeId] names at [uris], all of them and in its order; what is no post's address, a repeat, or
+     * unknown to Nexus is left out. Stored under [epoch] as [fetchTimeline] stores.
+     */
+    suspend fun fetchCollectionItems(compositeId: String, uris: List<String>, viewer: String?, epoch: Long? = null): TimelinePage =
+        fetchPosts(compositeIds(uris), viewer, epoch, Key.collectionItems(compositeId, viewer))
 
     // Users
 

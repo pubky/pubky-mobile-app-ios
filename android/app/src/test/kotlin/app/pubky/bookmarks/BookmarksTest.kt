@@ -96,6 +96,26 @@ class BookmarksTest {
         assertTrue(rig.bookmarks.isSaved(post))
     }
 
+    /** Told by the app, as there is no sheet, and in a collection's words; a refused one in a bookmark's, as on iOS. */
+    @Test
+    fun followingACollectionIsToldInItsOwnWordsAndTakenBackWhenRefused() = test { rig ->
+        val collection = friendsPost("C", kind = "collection")
+        rig.bookmarks.follow(collection)
+        assertTrue(rig.bookmarks.isSaved(collection))
+        assertEquals(R.string.collection_followed, rig.bookmarks.followNotice?.message)
+        rig.refuses()
+        rig.bookmarks.follow(collection)
+        assertTrue("taken back", rig.bookmarks.isSaved(collection))
+        assertEquals(R.string.bookmark_remove_failed, rig.bookmarks.followNotice?.message)
+        rig.refuses(false)
+        rig.bookmarks.follow(collection)
+        assertFalse(rig.bookmarks.isSaved(collection))
+        assertEquals(R.string.collection_unfollowed, rig.bookmarks.followNotice?.message)
+        rig.bookmarks.dismissFollowNotice(checkNotNull(rig.bookmarks.followNotice))
+        rig.bookmarks.toggle(post)
+        assertNull("a post's own is the sheet's", rig.bookmarks.followNotice)
+    }
+
     /** The bookmark was stored: saved again it is one file still, and one that is gone counts as removed. */
     @Test
     fun aLostAnswerIsAFailureThatCanBeRepeated() = test { rig ->

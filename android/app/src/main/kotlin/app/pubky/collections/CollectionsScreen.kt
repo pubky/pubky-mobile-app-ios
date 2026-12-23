@@ -3,19 +3,30 @@ package app.pubky.collections
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,40 +34,160 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
 import app.pubky.bookmarks.Bookmarks
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.BodyStyle
 import app.pubky.home.CardShape
 import app.pubky.home.CardTitleStyle
 import app.pubky.home.CountCapsule
+import app.pubky.home.HomeTimelineViewModel
+import app.pubky.home.LoadPhase
+import app.pubky.home.PostCard
 import app.pubky.home.RefreshableList
+import app.pubky.home.anchorOf
+import app.pubky.home.messageFor
 import app.pubky.nexus.NexusReader
+import app.pubky.nexus.NexusUserDetails
+import app.pubky.posttext.PostLink
+import app.pubky.profile.SectionTitle
+import app.pubky.ui.Avatar
+import app.pubky.ui.PubkyButton
+import app.pubky.ui.PubkyButtonSize
+import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.joinAll
 
-/** The Collections destination (iOS `CollectionsView`). So far it has the way to the viewer's Bookmarks. */
+/**
+ * The Collections destination (iOS `CollectionsView`): the viewer's collections under their Bookmarks, those they follow, and the most popular ones. Each
+ * section is a list of its own, a page at a time. Creating a collection comes with a later slice.
+ */
 @Composable
-internal fun CollectionsRoute(reader: NexusReader, bookmarks: Bookmarks, openBookmarks: () -> Unit) = key(reader.viewer) {
+internal fun CollectionsRoute(
+    reader: NexusReader,
+    bookmarks: Bookmarks,
+    openBookmarks: () -> Unit,
+    openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
+) = key(reader.viewer) {
     val holder: CollectionsViewModel = viewModel(key = "collections:${reader.viewer}", factory = CollectionsViewModel.factory(reader))
-    LaunchedEffect(holder) { holder.onAppear() }
+    val feeds = CollectionsSection.entries.associateWith { section ->
+        viewModel<HomeTimelineViewModel>(
+            key = "${section.tag}:${reader.viewer}",
+            factory = HomeTimelineViewModel.bookmarksFactory(reader, section.filter(reader.viewer), bookmarks::addresses),
+        )
+    }
+    val states = feeds.mapValues { it.value.state.collectAsStateWithLifecycle().value }
+    LaunchedEffect(holder) {
+        holder.onAppear()
+        feeds.values.forEach { it.onAppear() }
+    }
+    val deleted = LocalOwnPosts.current?.deleted
+    val rows = collectionsRows(states) { state ->
+        val hidden = bookmarks.hidden(state.filter, state.posts)
+        val posts = bookmarks.onTop(state.filter, state.posts) + state.posts.filterNot { it.id in hidden }
+        deleted?.visible(posts) ?: posts
+    }
+    val listState = rememberLazyListState()
+    KeepPlace(holder, listState, rows, isLoaded = states.values.none { it.phase == LoadPhase.Idle || it.phase == LoadPhase.Loading })
+
     Column(Modifier.fillMaxSize().testTag(TestTags.SCREEN_COLLECTIONS)) {
         ScreenTopBar(stringResource(R.string.destination_collections), back = null, backTag = "")
-        RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
+        RefreshableList(refresh = { (feeds.values.map { it.refresh() } + holder.refresh()).joinAll() }) { refreshAction ->
+            val now = remember(states.values.map { it.generation to it.posts.size }) { System.currentTimeMillis() }
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = Spacing.s3),
                 verticalArrangement = Arrangement.spacedBy(Spacing.s3),
                 modifier = Modifier.fillMaxSize().testTag(TestTags.COLLECTIONS_LIST).semantics { customActions = listOf(refreshAction) },
             ) {
-                item(key = "bookmarks") { BookmarksCard(bookmarks.count(holder.bookmarkCount), openBookmarks) }
+                items(rows, key = { it.key }, contentType = { it.javaClass }) { row ->
+                    when (row) {
+                        is CollectionsRow.Title -> SectionHeading(row.section, holder.profile?.details)
+                        CollectionsRow.BookmarksCard -> BookmarksCard(bookmarks.count(holder.profile?.counts?.bookmarks), openBookmarks)
+                        is CollectionsRow.Card ->
+                            PostCard(row.post, reader.viewer, now, mentionNames = feeds.getValue(row.section).mentionNames, openPost = openPost, openProfile = openProfile)
+                        is CollectionsRow.Status -> SectionStatus(row)
+                        is CollectionsRow.Empty -> Text(
+                            stringResource(R.string.collections_discover_empty),
+                            style = BodyStyle,
+                            color = PubkyColors.MutedForeground,
+                            modifier = Modifier.testTag(TestTags.collectionsStatus(row.section.tag)),
+                        )
+                        is CollectionsRow.More -> PubkyButton(
+                            text = stringResource(R.string.collections_more),
+                            onClick = { feeds.getValue(row.section).loadMore() },
+                            variant = PubkyButtonVariant.Outline,
+                            modifier = Modifier.testTag(TestTags.collectionsMore(row.section.tag)),
+                            size = PubkyButtonSize.Small,
+                            enabled = !row.isLoading,
+                            busy = row.isLoading,
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** Records the row at the top, and after process death returns to it once every section [isLoaded], or to the top when it is not there any more. */
+@Composable
+private fun KeepPlace(holder: CollectionsViewModel, listState: LazyListState, rows: List<CollectionsRow>, isLoaded: Boolean) {
+    var isSettled by remember(holder) { mutableStateOf(holder.restoredAnchor == null) }
+    LaunchedEffect(holder, listState) {
+        snapshotFlow { if (isSettled) anchorOf(listState) else null }.filterNotNull().distinctUntilChanged().collect { holder.onScrolled(it) }
+    }
+    LaunchedEffect(holder, isLoaded) {
+        val anchor = holder.restoredAnchor
+        if (!isLoaded || anchor == null) return@LaunchedEffect
+        val index = rows.indexOfFirst { it.key == anchor.postId }
+        if (index >= 0) listState.scrollToItem(index, anchor.offset) else listState.scrollToItem(0)
+        holder.consumeRestoredAnchor()
+        isSettled = true
+    }
+}
+
+/** A section's title, the viewer's with their picture. */
+@Composable
+private fun SectionHeading(section: CollectionsSection, viewer: NexusUserDetails?) {
+    val isMine = section == CollectionsSection.MINE
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
+        modifier = Modifier.fillMaxWidth().padding(top = if (isMine) 0.dp else Spacing.s3),
+    ) {
+        SectionTitle(stringResource(section.title), Modifier.weight(1f, fill = false).testTag(section.tag))
+        if (isMine) Avatar(name = viewer?.name, size = 32.dp, user = viewer)
+    }
+}
+
+/** iOS's 80 points of spinner, or why the section could not be loaded; pulling the list down asks again. */
+@Composable
+private fun SectionStatus(status: CollectionsRow.Status) {
+    val tagged = Modifier.testTag(TestTags.collectionsStatus(status.section.tag))
+    if (status.error == null) {
+        Box(contentAlignment = Alignment.Center, modifier = tagged.fillMaxWidth().height(80.dp)) { CircularProgressIndicator(color = PubkyColors.Brand) }
+    } else {
+        Text(
+            stringResource(messageFor(status.error)),
+            style = CaptionStyle,
+            color = PubkyColors.MutedForeground,
+            modifier = tagged.semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 }
 

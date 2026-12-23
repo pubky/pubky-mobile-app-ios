@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.Lifecycle
@@ -31,6 +32,7 @@ import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.Feed
 import app.pubky.R
+import app.pubky.bookmarks.BookmarkBanner
 import app.pubky.bookmarks.BookmarksScreen
 import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.bookmarks.SaveSheet
@@ -78,6 +80,7 @@ import app.pubky.ui.Announcer
 import app.pubky.ui.LocalAnnouncer
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
+import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
 
 /** The shell of a build whose [container] has the feed, or none. */
@@ -189,7 +192,7 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Settings && reader != null && preferences != null ->
                                         SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
                                     destination == TopLevelDestination.Collections && reader != null && bookmarks != null ->
-                                        CollectionsRoute(reader, bookmarks, openBookmarks = navController::openBookmarks)
+                                        CollectionsRoute(reader, bookmarks, navController::openBookmarks, openPost, openProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
@@ -253,6 +256,7 @@ fun PubkyApp(
                 val undeleted = deleted?.lastError
                 val unsaved = preferences?.failure?.collectAsStateWithLifecycle()?.value
                 val unchanged = ownProfile?.lastError
+                val followed = bookmarks?.followNotice
                 // One at a time, in iOS's order: the next has its time after it, and the notice last.
                 if (unfollowed != null) {
                     WriteErrorBanner(unfollowed, follows::dismissError, Modifier.padding(padding))
@@ -264,6 +268,8 @@ fun PubkyApp(
                     PreferencesErrorBanner(unsaved, preferences::dismissFailure, Modifier.padding(padding))
                 } else if (unchanged != null) {
                     ProfileErrorBanner(unchanged, ownProfile::dismissError, Modifier.padding(padding))
+                } else if (followed != null) {
+                    BookmarkBanner(followed, { bookmarks.dismissFollowNotice(followed) }, Modifier.padding(padding).testTag(TestTags.FOLLOW_NOTICE))
                 } else {
                     composers?.notice?.let { notice ->
                         PublishNoticeBanner(notice, backStackEntry?.openPost, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))

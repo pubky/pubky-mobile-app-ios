@@ -85,7 +85,7 @@ internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks) {
                 tag = TestTags.SAVE_BOOKMARKS,
             ) { bookmarks.toggle(post) }
         }
-        bookmarks.notice?.let { SaveNotice(it) { bookmarks.dismissNotice(it) } }
+        bookmarks.notice?.let { BookmarkBanner(it, { bookmarks.dismissNotice(it) }, Modifier.padding(top = Spacing.s3).testTag(TestTags.SAVE_NOTICE)) }
     }
 }
 
@@ -116,7 +116,7 @@ private fun SaveTarget(@DrawableRes icon: Int, title: String, isSaved: Boolean, 
 
 /** For iOS's four seconds, or five for a failure, or as long as an accessibility service asks for. */
 @Composable
-private fun SaveNotice(notice: BookmarkNotice, dismiss: () -> Unit) {
+internal fun BookmarkBanner(notice: BookmarkNotice, dismiss: () -> Unit, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(notice.id) {
         val time = if (notice.isError) ERROR_MILLIS else NOTICE_MILLIS
@@ -128,7 +128,7 @@ private fun SaveNotice(notice: BookmarkNotice, dismiss: () -> Unit) {
         tint = if (notice.isError) PubkyColors.Destructive else PubkyColors.Brand,
         message = stringResource(notice.message),
         dismiss = dismiss,
-        modifier = Modifier.padding(top = Spacing.s3).testTag(TestTags.SAVE_NOTICE),
+        modifier = modifier,
     )
 }
 

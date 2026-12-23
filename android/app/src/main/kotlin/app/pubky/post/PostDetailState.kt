@@ -45,4 +45,11 @@ data class PostDetailState(
     /** A page failed; the retry row (or the next ask) tries again. */
     val pagingError: NexusException? = null,
     val generation: Int = 0,
-)
+    /** The posts of the collection [post] is, in its order. A collection's page shows them in place of the replies. */
+    val items: List<TimelinePost> = emptyList(),
+    val itemsPhase: LoadPhase = LoadPhase.Idle,
+) {
+    /** A collection's page: [shown], its posts, stand where the replies of any other post do, all of them at once. */
+    internal fun listingItems(shown: List<TimelinePost>): PostDetailState =
+        copy(replies = shown, repliesPhase = itemsPhase, isLoadingMore = false, reachedEnd = true, pagingError = null)
+}
