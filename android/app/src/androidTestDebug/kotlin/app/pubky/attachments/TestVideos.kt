@@ -24,8 +24,8 @@ internal object TestVideos {
 
     private class Encoded(val format: MediaFormat, val samples: List<Sample>)
 
-    /** Writes a video of a second or so with a sound to [file]: turned, and with a place. */
-    fun record(file: File) {
+    /** Writes a video of about [seconds] with a sound to [file]: turned, and with a place. */
+    fun record(file: File, seconds: Int = 1) {
         val video = encode(
             MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -33,7 +33,7 @@ internal object TestVideos {
                 setInteger(MediaFormat.KEY_FRAME_RATE, 15)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             },
-            inputs = 20,
+            inputs = 5 + 15 * seconds,
             stepUs = 1_000_000L / 15,
         ) { codec, index, number ->
             // Every plane gets one value, which moves on with each picture.
@@ -46,7 +46,7 @@ internal object TestVideos {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, CodecProfileLevel.AACObjectLC)
                 setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
             },
-            inputs = 50,
+            inputs = 7 + 43 * seconds,
             stepUs = 1_000_000L * PCM_BYTES / 2 / RATE,
         ) { codec, index, number ->
             val buffer = checkNotNull(codec.getInputBuffer(index))

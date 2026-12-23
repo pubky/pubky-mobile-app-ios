@@ -13,9 +13,12 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -181,7 +185,7 @@ class AttachmentsJourneyTest {
         val (video, audio) = post.attachments.map { it.uri }
         waitFor { exists(TestTags.mediaPlay(video)) }
         node(TestTags.mediaPlay(video)).performClick()
-        waitFor { played(video) > 0f }
+        waitUntilPlayed(video)
         node(TestTags.mediaPlay(audio)).performClick()
         waitFor { exists(TestTags.mediaPause(audio)) }
         // To its end, by itself.
@@ -192,7 +196,9 @@ class AttachmentsJourneyTest {
 
     @Test
     fun aVideoOfTheLibraryIsPublishedWithoutItsPlaceAndPlaysFromTheDevice() {
-        val clip = recorded()
+        // Long enough to be seen on its way. The slider asks for the position by the test's clock, which a slow emulator lets fall far behind the
+        // player's, and at its end a video goes back to the start: a short one can be over before the slider has moved.
+        val clip = recorded(seconds = 10)
         show()
         openPicker(TestTags.COMPOSER_PICK_PHOTOS)
         pickers.answer(video(clip))
@@ -210,7 +216,7 @@ class AttachmentsJourneyTest {
         val address = post.attachments.single().uri
         waitFor { exists(TestTags.mediaPlay(address)) }
         node(TestTags.mediaPlay(address)).performClick()
-        waitFor { played(address) > 0f }
+        waitUntilPlayed(address)
         assertFalse(exists(TestTags.mediaFailed(address)))
         assertEquals("nothing was asked of the CDN", asked, synchronized(nexus.media.requests) { nexus.media.requests.size })
     }
@@ -351,10 +357,18 @@ class AttachmentsJourneyTest {
 
     private fun openPicker(item: String) {
         val before = pickers.asked.size
-        node(TestTags.COMPOSER_ADD_IMAGE).performClick()
+        press(TestTags.COMPOSER_ADD_IMAGE)
         waitFor { exists(item) }
-        node(item).performClick()
+        press(item)
         waitFor { pickers.asked.size > before }
+    }
+
+    /**
+     * Not by touch: the button stands on the device's keyboard, which another process slides in at a time of its own. One that moves between finger down and
+     * up takes no tap, and Compose does not know that anything is still to come.
+     */
+    private fun press(tag: String) {
+        node(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun publish(): TimelinePost {
@@ -369,9 +383,9 @@ class AttachmentsJourneyTest {
         insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "photo.jpg", "image/jpeg", bytes)
 
     /** As the platform's muxer writes it, with a place. */
-    private fun recorded(): ByteArray {
+    private fun recorded(seconds: Int = 1): ByteArray {
         val file = File(root, "recorded").also { root.mkdirs() }
-        TestVideos.record(file)
+        TestVideos.record(file, seconds)
         return file.readBytes().also { file.delete() }
     }
 
@@ -431,6 +445,30 @@ class AttachmentsJourneyTest {
 
     private fun played(uri: String): Float = compose.onAllNodesWithTag(TestTags.mediaSeek(uri), useUnmergedTree = true).fetchSemanticsNodes()
         .singleOrNull()?.config?.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
+
+    /** Until the slider of the video at [uri] has moved, which only its player does. Else it fails, saying what was seen in the meantime. */
+    private fun waitUntilPlayed(uri: String) {
+        val seen = mutableListOf<String>()
+        fun state(): String {
+            val slider = compose.onAllNodesWithTag(TestTags.mediaSeek(uri), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
+            return when {
+                exists(TestTags.mediaFailed(uri)) -> "failed"
+                slider == null -> "no player"
+                SemanticsProperties.Disabled in slider.config -> "waiting for its length"
+                exists(TestTags.mediaPause(uri)) -> "playing"
+                else -> "stopped"
+            }
+        }
+        try {
+            waitFor {
+                state().let { if (it != seen.lastOrNull()) seen += it }
+                seen.last() == "failed" || played(uri) > 0f
+            }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("The slider did not move. Seen: $seen", error)
+        }
+        assertNotEquals("Seen: $seen", "failed", seen.last())
+    }
 
     private fun exists(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
