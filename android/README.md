@@ -10,7 +10,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
-  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
+  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) in the debug build only; Collections,
   and these four elsewhere, show one shared "Coming soon" screen. Only the debug build
@@ -950,7 +950,7 @@ and `PostCardSemanticsTest` (emulator).
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
 
-- The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count, "Follows you", the bio
+- The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count (under the pubky where both do not fit on a line), "Follows you", the bio
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
   links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
   have the [cards](#articles-and-collections) they have on Home.
@@ -2266,7 +2266,8 @@ Tests: `PostActionsTest` (JVM) and `CardActionsJourneyTest` (CI's emulator).
 ### The "More" menu: editing and deleting
 
 `PostMenu` (`app.pubky.home`) is iOS's: a pill beside the two others, in every list, on a post's own screen and at the end of an open article,
-and for TalkBack the card's action "More". It acts on the card's own post, where the pills may act on a repost's original, so deleting a repost
+and for TalkBack an action of the card. The action's label is the button's name and then iOS's hint, for what the menu offers at that moment:
+"More: Copy link or text, edit or delete this post", "More: Copy link or text, or delete this post" or "More: Copy link or text". An action has no hint of its own. It acts on the card's own post, where the pills may act on a repost's original, so deleting a repost
 undoes it; it is there also when that original is gone. A deleted post and a collection's card have none.
 
 - **What it offers** is `PostMenuEntries`, iOS's `PostMenuActions`: the link on pubky.app; the text, unless the post has none or its content is an
@@ -2288,7 +2289,7 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   or refused when that is nothing. After a lost answer the app cannot know what the homeserver did with the request, so an edit carried out very
   late could still land after a deletion, as on iOS. iOS keeps the two apart by its screens alone; web queues them.
 
-Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
+Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `PostCardSemanticsTest`, `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
 
 ### Files of a deleted post
 

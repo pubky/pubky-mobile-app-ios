@@ -6,6 +6,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -265,6 +266,40 @@ class PostCardSemanticsTest {
             assertTrue("$part holds its links", ".example" in text)
             assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
         }
+    }
+
+    /** iOS's hints of the "More" button, after its name; they follow what the menu offers. */
+    @Test
+    fun theMenusActionSaysWhatItOffersAtThatMoment() {
+        val shown = post(REPOSTER, "Some words.")
+        var entries by mutableStateOf(PostMenuEntries(link = "", text = null, canEdit = true, canDelete = true))
+        val actions = object : PostActions {
+            override fun reply(post: TimelinePost) = Unit
+            override fun repost(post: TimelinePost) = Unit
+            override fun replyTo(post: TimelinePost) = Unit
+            override fun menu(post: TimelinePost) = entries
+            override fun edit(post: TimelinePost) = Unit
+            override fun delete(post: TimelinePost) = Unit
+            override suspend fun viewer(): NexusUserDetails? = null
+        }
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalPostActions provides actions) {
+                PubkyTheme { PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = {}) }
+            }
+        }
+        fun said(): String {
+            compose.waitForIdle()
+            val id = compose.onNodeWithTag(TestTags.postCard(shown.id)).fetchSemanticsNode().id
+            val card = checkNotNull(compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(id) })
+            return card.actionList.mapNotNull { it.label?.toString() }.single { it.startsWith("More") }
+        }
+        assertEquals("More: Copy link or text, edit or delete this post", said())
+        compose.runOnIdle { entries = entries.copy(canEdit = false) }
+        assertEquals("More: Copy link or text, or delete this post", said())
+        compose.runOnIdle { entries = entries.copy(canDelete = false) }
+        assertEquals("More: Copy link or text", said())
     }
 
     /** On its own screen "More links" goes through all of them, never offering more than a card may hold, and then starts over. */

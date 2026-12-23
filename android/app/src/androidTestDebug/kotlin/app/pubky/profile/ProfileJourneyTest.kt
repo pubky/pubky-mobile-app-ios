@@ -1,9 +1,13 @@
 package app.pubky.profile
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -20,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -42,6 +47,8 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -234,6 +241,36 @@ class ProfileJourneyTest {
         }
         val (copy, share) = pills.map { it.getBoundsInRoot().height.value }
         assertEquals(share, copy, 0.5f)
+    }
+
+    @Test
+    fun theFollowerCountIsOneLineOnANarrowScreenAndWholeWordsAtTwiceTheTextSize() {
+        val container = container(nexus())
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            val sized = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(fontScale)
+            DeviceConfigurationOverride(sized) { PubkyTheme { PubkyApp(container = container) } }
+        }
+        show(TestTags.HOME_LIST, adaPost)
+        authorOf(TestTags.HOME_LIST, adaPost).performClick()
+        waitForProfile(ada.name)
+        for (scale in listOf(1f, 2f)) {
+            compose.runOnIdle { fontScale = scale }
+            compose.waitForIdle()
+            val followers = compose.onNodeWithTag(TestTags.PROFILE_FOLLOWERS).assertIsDisplayed().fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.runOnUiThread { followers.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
+            val label = layouts.single()
+            if (scale == 1f) assertEquals(1, label.lineCount)
+            for (line in 0 until label.lineCount - 1) {
+                assertTrue("between words at $scale", label.layoutInput.text[label.getLineEnd(line) - 1].isWhitespace())
+            }
+            assertFalse("cut at $scale", label.hasVisualOverflow)
+            for (other in listOf(TestTags.PROFILE_AVATAR, TestTags.PROFILE_NAME, TestTags.PROFILE_PUBKY, TestTags.PROFILE_COPY)) {
+                val bounds = compose.onNodeWithTag(other).fetchSemanticsNode().boundsInRoot
+                assertFalse("$other at $scale", bounds.overlaps(followers.boundsInRoot))
+            }
+        }
     }
 
     @Test

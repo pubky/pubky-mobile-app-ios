@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import app.pubky.R
 import app.pubky.compose.FRIEND
 import app.pubky.compose.VIEWER
 import app.pubky.compose.embedded
@@ -86,6 +87,13 @@ class PostMenuTest {
         val own = entries(locked(nexusPost("1")))
         assertFalse("the edit would drop its lock", own.canEdit)
         assertTrue(own.canDelete)
+    }
+
+    @Test
+    fun itSaysWhatItOffers() {
+        assertEquals(R.string.post_a11y_menu_edit_delete, entries(nexusPost("1")).spoken)
+        assertEquals(R.string.post_a11y_menu_delete, entries(locked(nexusPost("1"))).spoken)
+        assertEquals(R.string.post_a11y_menu_copy, entries(nexusPost("1", FRIEND)).spoken)
     }
 
     @Test

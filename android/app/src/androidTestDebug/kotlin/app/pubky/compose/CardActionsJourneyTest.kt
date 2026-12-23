@@ -235,7 +235,7 @@ class CardActionsJourneyTest {
         waitFor { indexOf(TestTags.POST_DETAIL_LIST, ROW_ARTICLE_END) >= 0 }
         node(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_ARTICLE_END)
         val labels = node(TestTags.ARTICLE_END).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
-        assertEquals(listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString), labels)
+        assertEquals(listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_a11y_menu_copy).map(context::getString), labels)
         within(TestTags.ARTICLE_END, TestTags.POST_REPOST).performClick()
         waitFor { exists(TestTags.COMPOSER_REPOST_PREVIEW) }
         node(TestTags.COMPOSER_CANCEL).performClick()
@@ -264,7 +264,7 @@ class CardActionsJourneyTest {
         waitFor { copied() == "https://pubky.app/post/$author/$id" }
         waitFor { said() == context.getString(R.string.post_a11y_link_copied) }
         // As TalkBack opens it.
-        val more = actionsOf(answered).single { it.label == context.getString(R.string.post_menu_more) }
+        val more = actionsOf(answered).single { it.label == context.getString(R.string.post_a11y_menu_copy) }
         compose.runOnUiThread { more.action() }
         waitFor { exists(TestTags.POST_MENU_COPY_TEXT) }
         node(TestTags.POST_MENU_COPY_TEXT).performClick()
@@ -427,7 +427,7 @@ class CardActionsJourneyTest {
             waitFor { actionsOf(id).size > 6 }
             val labels = actionsOf(id).map { it.label }
             assertTrue("${labels.size}", labels.size < 32)
-            assertTrue(labels.containsAll(listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString)))
+            assertTrue(labels.containsAll(listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_a11y_menu_copy).map(context::getString)))
             val node = node(TestTags.postCard(id)).fetchSemanticsNode().id
             val described = compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(node) }
             assertTrue(checkNotNull(described).actionList.mapNotNull { it.label?.toString() }.containsAll(labels))
@@ -455,7 +455,7 @@ class CardActionsJourneyTest {
         nexus.index(post(id, (1..30).joinToString(" ") { "https://h$it.example" }, files.map { it.uri }, reposted = uriOf(numbered(35))))
         show()
         fun check(vararg more: String) {
-            val expected = listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString) +
+            val expected = listOf(R.string.post_a11y_show_tags, R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_a11y_menu_copy).map(context::getString) +
                 songs.map { context.getString(R.string.media_play, it.name) } +
                 documents.map { context.getString(R.string.post_a11y_open_file, it.name) } +
                 context.getString(R.string.media_play_video, quotedFilm.name) + more

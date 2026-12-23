@@ -186,6 +186,8 @@ object TestTags {
     const val PROFILE_OVERVIEW = "profile.overview"
     const val PROFILE_AVATAR = "profile.avatar"
     const val PROFILE_NAME = "profile.name"
+    const val PROFILE_PUBKY = "profile.pubky"
+    const val PROFILE_FOLLOWERS = "profile.followers"
     const val PROFILE_BIO = "profile.bio"
 
     /** The pills that copy the pubky and share the profile. */

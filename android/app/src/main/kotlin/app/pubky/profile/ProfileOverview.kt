@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -237,13 +238,13 @@ private fun ProfileHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag(TestTags.PROFILE_NAME),
                 )
-                Sharing(large, Spacing.s3) {
+                PubkyAndFollowers(large) {
                     val spokenPubky = stringResource(R.string.profile_a11y_pubky, details.id)
                     Text(
                         text = shortPubky(details.id).uppercase(Locale.ROOT),
                         style = LabelStyle,
                         color = PubkyColors.MutedForeground,
-                        modifier = Modifier.semantics { contentDescription = spokenPubky },
+                        modifier = Modifier.testTag(TestTags.PROFILE_PUBKY).semantics { contentDescription = spokenPubky },
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s1)) {
                         Icon(
@@ -252,7 +253,10 @@ private fun ProfileHeader(
                             tint = PubkyColors.MutedForeground,
                             modifier = Modifier.size(16.dp),
                         )
-                        SectionLabel(pluralStringResource(R.plurals.profile_followers, user.counts.followers.toInt(), user.counts.followers))
+                        SectionLabel(
+                            pluralStringResource(R.plurals.profile_followers, user.counts.followers.toInt(), user.counts.followers),
+                            Modifier.testTag(TestTags.PROFILE_FOLLOWERS),
+                        )
                     }
                 }
                 if (!isOwn && user.relationship.followedBy) SectionLabel(stringResource(R.string.profile_follows_you))
@@ -273,6 +277,20 @@ private fun ProfileHeader(
         }
         val own = LocalOwnProfile.current
         if (isOwn && own != null) StatusPicker(own.status, details) else StatusLine(details.status)
+    }
+}
+
+/** Beside each other where both fit on one line, else the followers under the pubky, as always at the large font sizes. */
+@Composable
+private fun PubkyAndFollowers(stacked: Boolean, content: @Composable () -> Unit) {
+    if (stacked) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) { content() }
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
+            verticalArrangement = Arrangement.spacedBy(Spacing.s1),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) { content() }
     }
 }
 

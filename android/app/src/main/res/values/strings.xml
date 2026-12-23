@@ -151,7 +151,10 @@
     <string name="post_a11y_reply">Reply to this post</string>
     <string name="post_a11y_repost">Repost this post</string>
     <!-- The "More" menu of a post (iOS PostMenu), and what TalkBack says after something was copied or deleted. -->
-    <string name="post_menu_more">More</string>
+    <!-- The name of a post's "More" button, then what its menu offers. -->
+    <string name="post_a11y_menu_edit_delete">More: Copy link or text, edit or delete this post</string>
+    <string name="post_a11y_menu_delete">More: Copy link or text, or delete this post</string>
+    <string name="post_a11y_menu_copy">More: Copy link or text</string>
     <string name="post_menu_copy_link">Copy link to post</string>
     <string name="post_menu_copy_text">Copy text of post</string>
     <string name="post_menu_edit">Edit post</string>
