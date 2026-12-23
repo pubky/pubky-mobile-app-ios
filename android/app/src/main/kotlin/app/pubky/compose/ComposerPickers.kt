@@ -39,7 +39,7 @@ internal fun rememberComposerPickers(model: ComposerModel): ComposerPickers {
         if (askedFor == model.id) model.attach(uris.map { UriContent(context, it) }, origin)
         askedFor = null
     }
-    val photos = rememberLauncherForActivityResult(PickPhotos) { picked(it, PickOrigin.PHOTO_LIBRARY) }
+    val photos = rememberLauncherForActivityResult(PickPhotos) { picked(it, PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS) }
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { picked(it, PickOrigin.DOCUMENTS) }
     return remember(model, photos, files) {
         fun ask(refusal: AttachmentRefusal, launch: () -> Unit) {
@@ -53,24 +53,27 @@ internal fun rememberComposerPickers(model: ComposerModel): ComposerPickers {
             }
         }
         ComposerPickers(
-            photos = { ask(AttachmentRefusal.PHOTO_LOAD_FAILED) { photos.launch(model.attachments.room) } },
+            photos = { ask(AttachmentRefusal.PHOTO_LOAD_FAILED) { photos.launch(PhotoRequest(model.attachments.room, withVideos = !model.isArticle)) } },
             // Of any type: providers name the types of the same file differently, so the name decides once it is picked.
             files = { ask(AttachmentRefusal.FILE_LOAD_FAILED) { files.launch(arrayOf("*/*")) } },
         )
     }
 }
 
+/** [room] is how many may be chosen. An article's cover is a picture. */
+private class PhotoRequest(val room: Int, val withVideos: Boolean)
+
 /**
- * The photo picker, for pictures alone: a video would be uploaded with its place in it (android/README.md, "Attachments"). The input is how
- * many may be chosen. A picker that does not know a limit can give more, which the composer refuses.
+ * The photo picker. It is asked for the right types and number, and one that does not know them can give others and more: what may be attached is
+ * the composer's to say ([ComposerModel.attach]).
  */
-private object PickPhotos : ActivityResultContract<Int, List<Uri>>() {
+private object PickPhotos : ActivityResultContract<PhotoRequest, List<Uri>>() {
     private val several = PickMultipleVisualMedia()
 
-    override fun createIntent(context: Context, input: Int): Intent {
-        val pictures = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
+    override fun createIntent(context: Context, input: PhotoRequest): Intent {
+        val request = PickVisualMediaRequest(if (input.withVideos) PickVisualMedia.ImageAndVideo else PickVisualMedia.ImageOnly)
         // The contract for several takes no limit of one.
-        return if (input > 1) PickMultipleVisualMedia(input).createIntent(context, pictures) else PickVisualMedia().createIntent(context, pictures)
+        return if (input.room > 1) PickMultipleVisualMedia(input.room).createIntent(context, request) else PickVisualMedia().createIntent(context, request)
     }
 
     override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> = several.parseResult(resultCode, intent)

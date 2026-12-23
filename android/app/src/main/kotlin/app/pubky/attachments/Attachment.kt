@@ -13,10 +13,10 @@ data class OriginalPicture(override val file: File) : Attachment {
     override fun toString(): String = "OriginalPicture(<redacted>)"
 }
 
-/** What is uploaded, byte for byte, now and on every retry: a sanitized picture, or any other file as it was picked. */
+/** What is uploaded, byte for byte, now and on every retry: a sanitized picture, a cleaned video of the photo library, or any other file as it was picked. */
 data class PreparedAttachment(
     override val file: File,
-    /** The name the post gives it: a random one for a picture, a file's own otherwise. */
+    /** The name the post gives it: a random one for a picture and a video of the photo library, a file's own otherwise. */
     val name: String,
     /** One of [AttachmentTypes.mimeTypes]. */
     val mimeType: String,
@@ -29,6 +29,8 @@ data class PreparedAttachment(
 enum class AttachmentRefusal {
     /** The provider failed, gave nothing or gave one of this app's own files, or there was no room for the copy. */
     PHOTO_LOAD_FAILED,
+
+    /** The same, of a file or a video. Also a video of the photo library that cannot be cleaned. */
     FILE_LOAD_FAILED,
     UNSUPPORTED_TYPE,
 

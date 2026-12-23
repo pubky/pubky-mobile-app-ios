@@ -18,8 +18,16 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
-/** Which picker an item came from. A video of the photo library has none yet: it would be uploaded with its place in it. */
-enum class PickOrigin { PHOTO_LIBRARY, DOCUMENTS }
+/** Which picker an item came from, and what may come of it. */
+enum class PickOrigin {
+    /** A picture and nothing else, whatever the picker gave: an article's cover, an avatar. */
+    PHOTO_LIBRARY,
+
+    /** A picture or a video, for a post. The video goes through [VideoCleaner], or is refused. */
+    PHOTO_LIBRARY_WITH_VIDEOS,
+
+    DOCUMENTS,
+}
 
 /**
  * What a pick becomes in the draft, or why it is refused: iOS's `AttachmentPick.document` and `AttachmentIntake`. The checks are web's
@@ -27,12 +35,15 @@ enum class PickOrigin { PHOTO_LIBRARY, DOCUMENTS }
  *
  * - The item is copied once into the [scratch] and read from there ever after, so what was checked is what is uploaded. The copy stops at
  *   the first byte over the limit, whatever the provider declared.
- * - A photo goes by its bytes and its name is never asked for.
+ * - An item of the photo library goes by its bytes and its name, which can hold the time it was taken, is never asked for.
+ * - A video of the photo library is uploaded as [VideoCleaner] writes it, under a random name. What was picked is deleted whatever comes of it,
+ *   and there is no way from it to an attachment: a video that cannot be cleaned is a failed load, as on iOS.
  * - A document goes by its name first, and is refused at once when the name or the declared size rules it out. A picture under any allowed
  *   name is treated as a photo, so that it is sanitized; an SVG or an animated WebP, which cannot be, is refused.
  *
- * A caller that is cancelled gets its cancellation at once, even while the provider hangs, and no file is left. Of a refused pick none is
- * left either. After a [AttachmentScratch.purge] a pick that was under way, at whatever point, is a failed load.
+ * A caller that is cancelled gets its cancellation at once, even while the provider hangs, and no file is left. A video that is being cleaned
+ * stops first, which it does between two parts. Of a refused pick no file is left either. After a [AttachmentScratch.purge] a pick that was under
+ * way, at whatever point, is a failed load.
  *
  * Calls to providers run on [providerDispatcher], [PROVIDER_CALLS] at a time in the whole process, and one that never returns keeps its place.
  * They hold up later picks, which can be cancelled as they wait, but no other work of the app.
@@ -42,24 +53,71 @@ class AttachmentIntake(
     /** For this app's own files. Never the providers' one: a deletion must not wait for them. */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val providerDispatcher: CoroutineDispatcher = PROVIDERS,
+    /** [VideoCleaner.clean]. */
+    private val cleanVideo: suspend (File) -> File = VideoCleaner(scratch, ioDispatcher)::clean,
 ) {
-    suspend fun accept(content: PickedContent, origin: PickOrigin): IntakeResult {
+    /** [onVideo]: an item of the photo library has been copied, is a video, and is about to be cleaned. In the caller's context. */
+    suspend fun accept(content: PickedContent, origin: PickOrigin, onVideo: () -> Unit = {}): IntakeResult {
         // Before the provider is asked anything: a purge while it thinks is one of this pick too.
         val generation = scratch.generation
         val result = when (origin) {
             PickOrigin.PHOTO_LIBRARY -> photo(content, generation)
+            PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS -> photoOrVideo(content, generation, onVideo)
             PickOrigin.DOCUMENTS -> document(content, generation)
         }
         // A provider can also hold up the end, once the copy is whole. The purge has deleted it.
         if (scratch.generation != generation) {
-            return IntakeResult.Refused(if (origin == PickOrigin.PHOTO_LIBRARY) PHOTO_LOAD_FAILED else FILE_LOAD_FAILED)
+            return IntakeResult.Refused(if (origin == PickOrigin.DOCUMENTS) FILE_LOAD_FAILED else PHOTO_LOAD_FAILED)
         }
         return result
     }
 
     private suspend fun photo(content: PickedContent, generation: Int): IntakeResult {
-        val copy = stage(content, PicturePreparer.MAX_RAW_BYTES, generation) ?: return IntakeResult.Refused(PHOTO_LOAD_FAILED)
-        return if (PictureType.of(copy.header) == null) refuse(copy, UNSUPPORTED_TYPE) else picture(copy)
+        val copy = stage(content, generation) { PicturePreparer.MAX_RAW_BYTES } ?: return IntakeResult.Refused(PHOTO_LOAD_FAILED)
+        return photo(copy)
+    }
+
+    private suspend fun photo(copy: StagedCopy): IntakeResult =
+        if (PictureType.of(copy.header) == null) refuse(copy, UNSUPPORTED_TYPE) else picture(copy)
+
+    private suspend fun photoOrVideo(content: PickedContent, generation: Int, onVideo: () -> Unit): IntakeResult {
+        // Known once the first bytes are there, before the copy ends or fails.
+        var isVideo = false
+        val copy = stage(content, generation) { header ->
+            isVideo = AttachmentTypes.isMovie(header)
+            if (isVideo) AttachmentTypes.MAX_FILE_BYTES else PicturePreparer.MAX_RAW_BYTES
+        } ?: return IntakeResult.Refused(if (isVideo) FILE_LOAD_FAILED else PHOTO_LOAD_FAILED)
+        if (!isVideo) return photo(copy)
+        onVideo()
+        return video(copy)
+    }
+
+    /** The size, the cleaning, and the size of what came out: iOS's order. Only the clean file can become the attachment. */
+    private suspend fun video(copy: StagedCopy): IntakeResult {
+        var clean: File? = null
+        val result = try {
+            try {
+                if (!copy.isCutOff) clean = cleanVideo(copy.file)
+            } finally {
+                delete(copy.file)
+            }
+            val file = clean
+            // A purge can have taken it away.
+            val byteCount = withContext(ioDispatcher) { file?.length() ?: 0 }
+            when {
+                file == null || byteCount > AttachmentTypes.MAX_FILE_BYTES -> IntakeResult.Refused(FILE_TOO_LARGE)
+                byteCount == 0L -> IntakeResult.Refused(FILE_LOAD_FAILED)
+                else -> IntakeResult.Taken(PreparedAttachment(file, file.name, AttachmentTypes.CLEAN_VIDEO, byteCount))
+            }
+        } catch (refused: VideoCleaningException) {
+            IntakeResult.Refused(if (refused.reason == VideoCleaningException.Reason.TOO_LARGE) FILE_TOO_LARGE else FILE_LOAD_FAILED)
+        } catch (error: Throwable) {
+            // Cancelled, which can also happen after the clean file was made.
+            clean?.let { delete(it) }
+            throw error
+        }
+        if (result is IntakeResult.Refused) clean?.let { delete(it) }
+        return result
     }
 
     private suspend fun document(content: PickedContent, generation: Int): IntakeResult {
@@ -73,7 +131,7 @@ class AttachmentIntake(
         }
         if (declared.size != null && declared.size > limit) return IntakeResult.Refused(tooLarge)
 
-        val copy = stage(content, limit, generation) ?: return IntakeResult.Refused(FILE_LOAD_FAILED)
+        val copy = stage(content, generation) { limit } ?: return IntakeResult.Refused(FILE_LOAD_FAILED)
         return when {
             PictureType.of(copy.header) != null -> picture(copy)
             AttachmentTypes.isUnsanitizablePicture(copy.header) -> refuse(copy, UNSUPPORTED_TYPE)
@@ -93,13 +151,16 @@ class AttachmentIntake(
         }
 
     private suspend fun refuse(copy: StagedCopy, reason: AttachmentRefusal): IntakeResult {
-        withContext(NonCancellable + ioDispatcher) { scratch.remove(copy.file) }
+        delete(copy.file)
         return IntakeResult.Refused(reason)
     }
 
-    /** Null when it could not be loaded, for whatever reason. */
-    private suspend fun stage(content: PickedContent, limit: Long, generation: Int): StagedCopy? {
-        val copying = Copying(limit, generation)
+    /** Also for a caller that is cancelled, who is told so only once the file is gone. */
+    private suspend fun delete(file: File) = withContext(NonCancellable + ioDispatcher) { scratch.remove(file) }
+
+    /** Null when it could not be loaded, for whatever reason. [limitOf] says how large it may be, by its first [AttachmentTypes.HEADER_BYTES]. */
+    private suspend fun stage(content: PickedContent, generation: Int, limitOf: (header: ByteArray) -> Long): StagedCopy? {
+        val copying = Copying(limitOf, generation)
         return abandonable(content, copying::abandon) { copying.run(content) }
     }
 
@@ -127,30 +188,40 @@ class AttachmentIntake(
     }
 
     /** One copy, and the end of it from either side. */
-    private inner class Copying(private val limit: Long, private val generation: Int) {
+    private inner class Copying(private val limitOf: (header: ByteArray) -> Long, private val generation: Int) {
         private var file: File? = null
         private var isAbandoned = false
 
         fun run(content: PickedContent): StagedCopy {
             try {
                 return content.open().use { input ->
-                    val header = ByteArray(AttachmentTypes.HEADER_BYTES)
                     val buffer = ByteArray(BUFFER_BYTES)
+                    var header = ByteArray(0)
                     var total = 0L
                     var isCutOff = false
                     create().use { output ->
-                        while (true) {
+                        var isAtEnd = false
+                        // All of the header first, as a pipe gives what it has: the limit goes by it.
+                        while (!isAtEnd && total < AttachmentTypes.HEADER_BYTES) {
+                            val count = input.read(buffer, total.toInt(), AttachmentTypes.HEADER_BYTES - total.toInt())
+                            isAtEnd = count < 0
+                            if (isAtEnd) break
+                            output.write(buffer, total.toInt(), count)
+                            total += count
+                        }
+                        header = buffer.copyOf(total.toInt())
+                        val limit = limitOf(header)
+                        while (!isAtEnd) {
                             // One byte over the limit is enough to know.
                             val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
                             if (count < 0) break
                             isCutOff = total + count > limit
                             if (isCutOff) break
-                            if (total < header.size) buffer.copyInto(header, total.toInt(), 0, minOf(count, header.size - total.toInt()))
                             output.write(buffer, 0, count)
                             total += count
                         }
                     }
-                    finished(StagedCopy(checkNotNull(file), total, isCutOff, header.copyOf(minOf(total, header.size.toLong()).toInt())))
+                    finished(StagedCopy(checkNotNull(file), total, isCutOff, header))
                 }
             } catch (error: Exception) {
                 abandon()

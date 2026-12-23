@@ -22,12 +22,14 @@ data class DraftAttachment(
     private val origin: PickOrigin,
     /** Null while it loads. */
     val attachment: Attachment? = null,
+    /** It still loads and is known to be a video. */
+    private val isVideo: Boolean = false,
 ) {
     enum class Kind { IMAGE, VIDEO, AUDIO, FILE }
 
     val isLoading: Boolean get() = attachment == null
 
-    /** What a loading document is, only its provider knows: it is a file until it is there. */
+    /** What a loading document is, only its provider knows: it is a file until it is there. An item of the photo library is a picture until it is copied. */
     val kind: Kind get() = when (attachment) {
         is OriginalPicture -> Kind.IMAGE
         is PreparedAttachment -> when (attachment.mimeType.substringBefore('/')) {
@@ -36,11 +38,11 @@ data class DraftAttachment(
             "audio" -> Kind.AUDIO
             else -> Kind.FILE
         }
-        null -> if (origin == PickOrigin.PHOTO_LIBRARY) Kind.IMAGE else Kind.FILE
+        null -> if (isVideo) Kind.VIDEO else if (origin == PickOrigin.DOCUMENTS) Kind.FILE else Kind.IMAGE
     }
 
-    /** A file's own; a picture has none to show. */
-    val name: String? get() = (attachment as? PreparedAttachment)?.name?.takeIf { kind != Kind.IMAGE }
+    /** A file's own; a picture has none to show, and neither has a video of the photo library, whose name is random. */
+    val name: String? get() = (attachment as? PreparedAttachment)?.name?.takeIf { origin == PickOrigin.DOCUMENTS && kind != Kind.IMAGE }
 }
 
 /** So many picks were not attached, all for [reason]. */
@@ -88,8 +90,12 @@ class DraftAttachments internal constructor(
         for (pick in picks.take(room)) {
             val id = made++
             items += DraftAttachment(id, origin)
-            loads[id] = scope.launch { finish(id, tools.accept(pick, origin)) }
+            loads[id] = scope.launch { finish(id, tools.accept(pick, origin) { isVideo(id) }) }
         }
+    }
+
+    private fun isVideo(id: Int) {
+        items = items.map { if (it.id == id) it.copy(isVideo = true) else it }
     }
 
     private fun finish(id: Int, result: IntakeResult) {

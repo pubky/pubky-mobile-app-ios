@@ -492,9 +492,12 @@
     </plurals>
     <!-- What TalkBack says for an attachment: "Loading image 1 of 3", "Audio 2 of 3, song.mp3". -->
     <string name="composer_a11y_loading_picture">Loading image %1$d of %2$d</string>
+    <string name="composer_a11y_loading_video">Loading video %1$d of %2$d</string>
     <string name="composer_a11y_loading_file">Loading file %1$d of %2$d</string>
     <string name="composer_a11y_picture">Image %1$d of %2$d</string>
     <string name="composer_a11y_video">Video %1$d of %2$d, %3$s</string>
+    <!-- Of the photo library: its name is random, so it is not said. -->
+    <string name="composer_a11y_library_video">Video %1$d of %2$d</string>
     <string name="composer_a11y_audio">Audio %1$d of %2$d, %3$s</string>
     <string name="composer_a11y_file">File %1$d of %2$d, %3$s</string>
     <string name="composer_a11y_remove_attachment">Remove attachment</string>
