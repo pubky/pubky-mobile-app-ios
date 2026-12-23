@@ -74,7 +74,8 @@ class Signup(
     private val account: StateFlow<AccountState>,
     /** Takes an earlier attempt's notice off the signed-out screen. */
     private val dismissNotice: () -> Unit,
-    private val signUp: (AuthSigner, SignupInvite) -> Unit,
+    /** The record is the code's while it may not be saved: it has to be before the wallet opens. */
+    private val signUp: (AuthSigner, SignupInvite, unsaved: PendingInvite?) -> Unit,
 ) {
     private val _state = MutableStateFlow<SignupState?>(null)
     val state: StateFlow<SignupState?> = _state.asStateFlow()
@@ -86,6 +87,9 @@ class Signup(
     private var countdown: Job? = null
     private var codeSentAt = 0L
     private var invite: SignupInvite? = null
+
+    /** What could not be saved when [invite] was earned, with the time it was earned: every "Continue" writes it. */
+    private var unsaved: PendingInvite? = null
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { account.collect(::follow) }
@@ -149,6 +153,7 @@ class Signup(
         availabilityCheck = null
         countdown = null
         invite = null
+        unsaved = null
         _state.value = null
     }
 
@@ -268,10 +273,13 @@ class Signup(
     /** Saved before it is offered: opening a wallet may cost the app its process. */
     private suspend fun keep(earned: SignupInvite) {
         invite = earned
-        try {
-            invites.write(PendingInvite(homeserver, earned.code, clock.wallMillis()))
+        val record = PendingInvite(homeserver, earned.code, clock.wallMillis())
+        unsaved = try {
+            invites.write(record)
+            null
         } catch (_: SessionStoreException) {
-            // It lasts as long as the process.
+            // Offered all the same, but no wallet opens until it is saved.
+            record
         }
         update { copy(step = SignupStep.JOIN, isVerifying = false) }
     }
@@ -303,7 +311,7 @@ class Signup(
     /** Has [signer] make a pubky with the code. Whatever comes of it, the code stays until a session starts. */
     fun continueWith(signer: AuthSigner) {
         if (_state.value?.step != SignupStep.JOIN) return
-        invite?.let { signUp(signer, it) }
+        invite?.let { signUp(signer, it, unsaved) }
     }
 
     /** Back from the last step, the user's own way to another code: this one is forgotten. */
@@ -312,6 +320,7 @@ class Signup(
         if (now.step != SignupStep.JOIN || account.value !is AccountState.SignedOut) return
         dismissNotice()
         invite = null
+        unsaved = null
         _state.value = SignupState(SignupStep.SELECTION, availability = now.availability)
         scope.launch { forgetSavedInvite() }
         checkAvailability()

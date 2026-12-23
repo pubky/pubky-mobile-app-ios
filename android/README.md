@@ -1476,7 +1476,7 @@ never returns part of a listing: a later page that is a 404, or a cursor that co
 interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
 As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
 closed, which Swift's reference counting never meets. A request with a `SignUpTarget` (homeserver and invite code) starts a
-sign-up, the crate's `FlowKind.Signup`; without one it is a sign-in. A migration's report and progress become typed Kotlin values (`SocialMigration.kt`), without the
+sign-up, the crate's `FlowKind.Signup`; without one it is a sign-in. The app's own types that carry the code print as redacted; that generated one does not, and exists only as the argument of the call. A migration's report and progress become typed Kotlin values (`SocialMigration.kt`), without the
 crate's message, which can hold a path. `MigrationProgressRelay` swallows whatever the progress callback throws,
 because an exception that reached the bindings would abort the process.
 
@@ -1673,7 +1673,10 @@ yet**: the screens are the next piece.
 - **`PendingInviteStore`** keeps the one unused code: from the valid check until a session starts, for at most seven days, and only for
   the configured homeserver. It is a file and a Keystore key of its own beside the session's ([Session storage](#session-storage)),
   encrypted and out of every backup, where iOS has it unencrypted in `UserDefaults`. A sign-out leaves it, as on iOS. A code that cannot be read
-  right now is kept, and the phone step opens; one that never can be read counts as none. If it cannot be saved it lasts as long as the process.
+  right now is kept, and the phone step opens; one that never can be read counts as none. One that
+  could not be saved is offered all the same, and every "Continue" writes it first: until that works no wallet opens, and the notice is the one of
+  a sign-in that failed to start. When the removal of a spent code fails and the user signs out at once, it is offered once more;
+  the next start with a session removes it, and so does Back on the last step.
 
 Tests (`src/test/`), all against scripted answers or a server in the test's own process: `HomegateServiceTest`, `OkHttpHomegateTransportTest`
 (what really leaves the device when an answer goes wrong), `PhoneNumberRulesTest`, `PendingInviteStoreTest`, `SignupTest`, and

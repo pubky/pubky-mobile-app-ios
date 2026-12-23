@@ -43,7 +43,8 @@ sealed class GrantException : Exception() {
 
 /**
  * Has the wallet make a pubky, sign it up on [homeserver] (a bare z-base-32 key) with [inviteCode], and approve with it. The
- * code makes an account: this prints as redacted.
+ * code makes an account: this prints as redacted. The binding's `FlowKind.Signup` made from it does not, being generated code:
+ * it is only ever the argument of the call that starts the flow, never kept, printed or logged.
  */
 data class SignUpTarget(val homeserver: String, val inviteCode: String) {
     override fun toString(): String = "SignUpTarget(<redacted>)"

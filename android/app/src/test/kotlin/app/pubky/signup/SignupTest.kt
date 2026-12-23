@@ -44,6 +44,7 @@ class SignupTest(private val isImmediate: Boolean) {
         val invites = InMemoryPendingInviteStore(saved(clock.wallMillis()))
         val account = MutableStateFlow<AccountState>(AccountState.SignedOut())
         val asked = mutableListOf<Pair<AuthSigner, SignupInvite>>()
+        val unsaved = mutableListOf<PendingInvite?>()
         var dismissed = 0
         val signup = Signup(
             scope = scope,
@@ -53,7 +54,10 @@ class SignupTest(private val isImmediate: Boolean) {
             clock = clock,
             account = account,
             dismissNotice = { dismissed++ },
-            signUp = { signer, invite -> asked += signer to invite },
+            signUp = { signer, invite, unsaved ->
+                asked += signer to invite
+                this.unsaved += unsaved
+            },
         )
         val state get() = checkNotNull(signup.state.value)
     }
@@ -368,14 +372,18 @@ class SignupTest(private val isImmediate: Boolean) {
         openJoin(rig)
         for (signer in AuthSigner.entries) rig.signup.continueWith(signer)
         assertEquals(AuthSigner.entries.map { it to INVITE }, rig.asked)
+        assertEquals("already saved", listOf(null, null), rig.unsaved)
     }
 
     @Test
-    fun aCodeThatCouldNotBeSavedIsStillOffered() = onRig { rig ->
+    fun aCodeThatCouldNotBeSavedIsStillOfferedWithItsRecordOfWhenItWasEarned() = onRig { rig ->
         rig.invites.nextWriteFailure = failure
         openJoin(rig)
-        rig.signup.continueWith(AuthSigner.RING)
-        assertEquals(INVITE, rig.asked.single().second)
+        val earned = invite(rig.clock.wallMillis())
+        advanceTimeBy(60.seconds)
+        repeat(2) { rig.signup.continueWith(AuthSigner.RING) }
+        assertEquals(listOf(INVITE, INVITE), rig.asked.map { it.second })
+        assertEquals(listOf<PendingInvite?>(earned, earned), rig.unsaved)
     }
 
     @Test

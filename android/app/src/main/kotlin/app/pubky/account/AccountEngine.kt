@@ -31,6 +31,7 @@ import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.SessionStoreException
 import app.pubky.session.StoredSession
+import app.pubky.signup.PendingInvite
 import app.pubky.signup.PendingInviteRead
 import app.pubky.signup.PendingInviteStore
 import app.pubky.signup.SignupInvite
@@ -275,18 +276,27 @@ class AccountEngine(
     // Sign-in
 
     /** From [AccountState.SignedOut] only, so a second start while one runs does nothing. */
-    fun signIn(signer: AuthSigner) = act { start(signer, invite = null) }
+    fun signIn(signer: AuthSigner) = act { start(signer, invite = null, unsaved = null) }
 
     /**
      * As [signIn], and [signer] makes a pubky and signs it up with [invite] first. However it ends, the saved code stays until a
-     * session starts: the wallet may not have used it.
+     * session starts: the wallet may not have used it. [unsaved] is the code's record while it is not known to be saved: it is
+     * written before anything else, or no wallet opens.
      */
-    fun signUp(signer: AuthSigner, invite: SignupInvite) = act { start(signer, invite) }
+    fun signUp(signer: AuthSigner, invite: SignupInvite, unsaved: PendingInvite?) = act { start(signer, invite, unsaved) }
 
-    private suspend fun start(signer: AuthSigner, invite: SignupInvite?) {
+    private suspend fun start(signer: AuthSigner, invite: SignupInvite?, unsaved: PendingInvite?) {
         if (_state.value !is AccountState.SignedOut) return
         _state.value = AccountState.Starting
         cleanUp?.join()
+
+        try {
+            // As the flow's record below: without its code, a sign-up the app was killed during is dropped, and the code lost.
+            unsaved?.let { invites.write(it) }
+        } catch (_: SessionStoreException) {
+            _state.value = AccountState.SignedOut(SignInNotice.Failed)
+            return
+        }
 
         val id = UUID.randomUUID()
         val flow = try {

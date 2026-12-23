@@ -22,6 +22,10 @@ internal class InMemoryPendingInviteStore(var saved: PendingInvite? = null) : Pe
     var nextRead: PendingInviteRead? = null
     var nextWriteFailure: StoreFailure? = null
     var nextRemoveFailure: StoreFailure? = null
+    var writes = 0
+
+    /** Holds every write until completed. */
+    var writeGate: CompletableDeferred<Unit>? = null
 
     override suspend fun read(): PendingInviteRead {
         nextRead?.let {
@@ -32,6 +36,8 @@ internal class InMemoryPendingInviteStore(var saved: PendingInvite? = null) : Pe
     }
 
     override suspend fun write(invite: PendingInvite) {
+        writes++
+        writeGate?.await()
         nextWriteFailure?.let {
             nextWriteFailure = null
             throw SessionStoreException(it)
