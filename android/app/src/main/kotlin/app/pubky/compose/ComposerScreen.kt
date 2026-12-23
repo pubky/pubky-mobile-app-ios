@@ -241,6 +241,7 @@ private fun ComposerTextField(model: ComposerModel, focus: FocusRequester, modif
             .testTag(TestTags.COMPOSER_TEXT)
             .semantics { contentDescription = placeholder },
         readOnly = !model.isEditable,
+        inputTransformation = model.inputTransformation,
         textStyle = TextFieldStyle,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         cursorBrush = SolidColor(PubkyColors.Brand),

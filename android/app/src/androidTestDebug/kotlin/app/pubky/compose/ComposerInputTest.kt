@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pubky.debug.SyntheticNexus
@@ -90,6 +91,39 @@ class ComposerInputTest {
         type { setComposingText("´", 1) }
         type { commitText("é", 1) }
         assertEquals("say hallo é", rig.text)
+    }
+
+    @Test
+    fun theFieldSaysWhatAnEditReplaced() {
+        show()
+        type { commitText(".", 1) }
+        type { setSelection(0, 1) }
+        // Put in as a paste from the menu is, not by the keyboard.
+        compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("x".repeat(2_000) + ".")
+        compose.waitForIdle()
+        assertEquals("x".repeat(2_000), rig.text)
+
+        // The keyboard's are reported without what they share with the selection: the known limit.
+        type { setSelection(0, 2_000) }
+        type { commitText(".", 1) }
+        type { setSelection(0, 1) }
+        type { commitText("x".repeat(2_000) + ".", 1) }
+        assertEquals("x".repeat(1_999) + ".", rig.text)
+
+        // A correction in one batch, elsewhere than what was selected before.
+        val full = a(1_990) + "helo world"
+        type { setSelection(0, 2_000) }
+        type { commitText(full, 1) }
+        type { setSelection(1_990, 2_000) }
+        type {
+            beginBatchEdit()
+            setSelection(2_000, 2_000)
+            setComposingRegion(1_990, 1_994)
+            commitText("hello", 1)
+            setSelection(2_001, 2_001)
+            endBatchEdit()
+        }
+        assertEquals(full, rig.text)
     }
 
     @Test

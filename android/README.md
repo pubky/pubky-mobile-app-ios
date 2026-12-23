@@ -1791,8 +1791,8 @@ people suggested or the toolbar with `@` and the counter. Photos, files and arti
   to the text; with the field empty it only goes back.
 
 Tests (CI's emulator): `ComposerInputTest` is the keyboard itself, over the field's own `InputConnection`: composing at the limit and
-across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed, a tag composed, and `@` tapped
-from the tag field. `ComposerScreenTest` has the
+across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed, a tag composed, `@` tapped
+from the tag field, and what the field says an edit replaced. `ComposerScreenTest` has the
 question, a failure and its line, the tags, 320 dp with twice the text size, and a moderated post above a reply and under a quote.
 
 ### What Nexus does not know yet
