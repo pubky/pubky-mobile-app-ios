@@ -17,6 +17,7 @@ import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import java.util.Collections
 
@@ -58,9 +59,13 @@ class ScriptedWrites(
         Composers(SyntheticPosts(PostWriteService(holder, login, RustSocialObjects)), reader, ownPosts, drafts, scope)
     }
 
+    /** For tests: while it is there and not completed, nothing is answered. */
+    @Volatile var held: Job? = null
+
     private suspend fun answer(url: String) {
         val isTag = "/tags/" in url
         val asked = script
+        held?.join()
         delay(if (asked == Script.SLOW && !isTag) SLOW_MILLIS else latencyMillis)
         when {
             asked == Script.FAIL_ONCE && !isTag -> {
