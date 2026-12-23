@@ -3,7 +3,13 @@ package app.pubky.settings
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -16,19 +22,24 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,6 +63,9 @@ import app.pubky.preferences.ViewerSetting
 import app.pubky.preferences.ViewerSettings
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import java.io.File
+import java.util.Collections
+import java.util.UUID
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -62,9 +76,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.util.Collections
-import java.util.UUID
 
 /** Settings, and Mute on a profile, over the synthetic Nexus and the homeserver of [ScriptedWrites]. */
 @RunWith(AndroidJUnit4::class)
@@ -354,6 +365,50 @@ class SettingsJourneyTest {
         waitFor { exists(SettingsTags.MUTED_EMPTY) }
         openSettings(SettingsSection.ACCOUNT)
         node(SettingsTags.OPEN_RING).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun switchesWhoseLabelsHaveSeveralLinesStayApartAndOneLineKeepsItsHeight() {
+        val label = R.string.settings_new_follower
+        val scale = mutableFloatStateOf(1f)
+        val width = mutableStateOf(320.dp)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale.floatValue)) {
+                PubkyTheme { Column(Modifier.width(width.value)) { for (tag in listOf("first", "second")) ToggleRow(label, true, tag) {} } }
+            }
+        }
+        for (size in listOf(1f, 2f)) {
+            scale.floatValue = size
+            width.value = 600.dp
+            assertEquals("one line at $size", 48f, node("first").getBoundsInRoot().height.value, 0.5f)
+            val line = labels(label).first().height
+            width.value = 120.dp
+            val (first, second) = labels(label)
+            assertTrue("several lines at $size: $first", first.height > line * 1.5f)
+            assertTrue("$first $second", second.top - first.bottom >= 8.dp)
+        }
+    }
+
+    private fun labels(label: Int): List<DpRect> =
+        List(2) { compose.onAllNodesWithText(string(label), useUnmergedTree = true)[it].getBoundsInRoot() }
+
+    @Test
+    fun aHeadingInLargeTextOnANarrowPhoneIsNotBrokenInsideAWord() {
+        // The card's room on a phone 320 dp wide.
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                PubkyTheme { Column(Modifier.width(240.dp)) { for (section in SettingsSection.entries) IconHeading(section.title, section.icon) } }
+            }
+        }
+        for (section in SettingsSection.entries) {
+            val title = string(section.title)
+            val layouts = mutableListOf<TextLayoutResult>()
+            val config = compose.onNodeWithText(title).fetchSemanticsNode().config
+            compose.runOnUiThread { checkNotNull(config[SemanticsActions.GetTextLayoutResult].action)(layouts) }
+            val layout = layouts.single()
+            val starts = (1 until layout.lineCount).map { layout.getLineStart(it) }
+            assertTrue("$title $starts", starts.all { title[it - 1].isWhitespace() })
+        }
     }
 
     @Test
