@@ -1,8 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The onboarding of a new account. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_profile_failed">Could not refresh profile</string>
     <!-- Another app or the web gave this pubky its profile while the form was open here. -->
     <string name="onboarding_profile_exists">This pubky already has a profile. Yours was not saved.</string>
+
+    <string name="onboarding_profile_lead">Create your</string>
+    <string name="onboarding_profile_highlight">profile.</string>
+    <string name="onboarding_profile_subtitle">Add your name, bio, links, and avatar.</string>
+
+    <string name="onboarding_interests_lead">Tags of</string>
+    <string name="onboarding_interests_highlight">interest.</string>
+    <string name="onboarding_interests_subtitle">Select topics to get suggestions on who to follow.</string>
+    <string name="onboarding_popular">Popular interests</string>
+    <!-- After onboarding_popular. How many of the popular ones are selected. -->
+    <string name="onboarding_popular_selected" tools:ignore="PluralsCandidate">(%1$d selected)</string>
+    <string name="onboarding_popular_detail">Select which topics you find interesting.</string>
+    <string name="onboarding_popular_unavailable">Popular interests are unavailable. You can still add your own.</string>
+    <string name="onboarding_own">Your interests</string>
+    <string name="onboarding_own_detail">Add other topics you like.</string>
+    <!-- In the place of the hint, once no more can be added. -->
+    <string name="onboarding_interests_max" tools:ignore="PluralsCandidate">%1$d tags max</string>
+    <!-- What a listener is told that a double tap does. -->
+    <string name="onboarding_a11y_remove_interest">remove</string>
+
+    <string name="onboarding_suggestions_lead">Follow</string>
+    <string name="onboarding_suggestions_highlight">your best matches.</string>
+    <string name="onboarding_suggestions_subtitle">Add people you like to build your feed.</string>
+    <string name="onboarding_suggested">Suggested people</string>
+    <!-- How many people. -->
+    <string name="onboarding_follow_all">Follow all (%1$d)</string>
+    <!-- How many of how many are done. -->
+    <string name="onboarding_following">Following %1$d/%2$d</string>
+    <string name="onboarding_no_suggestions">No suggestions yet. You can still finish and explore.</string>
+    <string name="onboarding_suggestions_unavailable">Suggestions are unavailable right now. You can still finish and explore.</string>
+    <string name="onboarding_finish">Finish</string>
+    <plurals name="onboarding_followed_all">
+        <item quantity="one">Following %1$d person</item>
+        <item quantity="other">Following %1$d people</item>
+    </plurals>
+    <!-- How many of how many, and how many were refused. -->
+    <plurals name="onboarding_followed_some">
+        <item quantity="one">Followed %1$d of %2$d person, %3$d failed</item>
+        <item quantity="other">Followed %1$d of %2$d people, %3$d failed</item>
+    </plurals>
+    <string name="onboarding_followed_none">Failed to follow suggested people</string>
+
+    <!-- Over Home, once. -->
+    <string name="welcome_title">Welcome to Pubky!</string>
+    <string name="welcome_subtitle">Your keys, your content, your rules.</string>
+    <string name="welcome_explore">Explore Pubky</string>
 </resources>

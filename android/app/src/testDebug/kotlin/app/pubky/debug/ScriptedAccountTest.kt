@@ -1,15 +1,25 @@
 package app.pubky.debug
 
+import app.pubky.account.AccountFeed
 import app.pubky.account.AccountState
 import app.pubky.account.FakeClock
 import app.pubky.account.RestoreFailure
 import app.pubky.account.SignInNotice
 import app.pubky.account.UnusableReason
+import app.pubky.attachments.FakeMediaFiles
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
 import app.pubky.auth.WalletOpenOutcome
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.FakeSocialObjects
 import app.pubky.migration.MigrationStage
+import app.pubky.nexus.CrateRulesV1MediaNames
+import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusEndpoints
+import app.pubky.nexus.NexusRepository
+import app.pubky.onboarding.Onboarding
+import app.pubky.onboarding.SuggestionsModel
 import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
 import app.pubky.signup.InMemoryPendingInviteStore
@@ -164,8 +174,82 @@ class ScriptedAccountTest {
         }
         play(AccountScript.NO_PROFILE) {
             assertTrue(settle(it) is AccountState.ProfileMissing)
+            it.homeserver.write("pubky://${ScriptedAccount.NEW_PUBKY}/pub/social/v1/profile.json", "{}")
             it.engine.retryRestore()
             assertSignedIn(settle(it))
+        }
+    }
+
+    /** Over the synthetic Nexus, with everything between the app's; only the crate, which the JVM cannot load, is made up. */
+    private fun onboard(script: AccountScript, body: suspend TestScope.(ScriptedAccount, Onboarding) -> Unit) = runTest {
+        val account = account(script)
+        val io = StandardTestDispatcher(testScheduler)
+        val fails = SyntheticNexus.Script(
+            failHot = if (script.onboarding == ScriptedOnboarding.INTERESTS_FAIL) 1 else 0,
+            failSuggestions = if (script.onboarding == ScriptedOnboarding.SUGGESTIONS_FAIL) 1 else 0,
+        )
+        val repository = NexusRepository(
+            NexusClient(SyntheticNexus(latencyMillis = 0, script = fails), io),
+            NexusEndpoints(SyntheticNexus.CONFIGURATION),
+            CrateRulesV1MediaNames,
+            NexusCache(disk.newFolder(), ioDispatcher = io),
+        )
+        account.feed = AccountFeed(repository, SyntheticNexus.CONFIGURATION.moderation, pictures = null, composers = account.composers(FakeSocialObjects(), FakeMediaFiles(), scratch = null))
+        try {
+            account.start(fresh = true)
+            settle(account)
+            body(account, checkNotNull(account.feed?.state?.value?.onboarding))
+        } finally {
+            account.close()
+        }
+    }
+
+    private fun TestScope.createProfile(account: ScriptedAccount, onboarding: Onboarding) {
+        onboarding.profile.typeName("New Name")
+        onboarding.continueFromProfile()
+        settle(account)
+    }
+
+    @Test
+    fun anAccountWithoutAProfileFinishesItsOnboardingWhateverFailsOnce() {
+        for (script in AccountScript.entries.filter { it.record == ScriptedRecord.NEW_SESSION }) {
+            onboard(script) { account, onboarding ->
+                createProfile(account, onboarding)
+                if (script.onboarding == ScriptedOnboarding.PROFILE_FAILS) {
+                    assertEquals(Onboarding.Step.PROFILE, onboarding.step)
+                    assertEquals(true, onboarding.notice?.isError)
+                    createProfile(account, onboarding)
+                }
+                assertEquals("$script", Onboarding.Step.INTERESTS, onboarding.step)
+
+                onboarding.interests.loadPopular()
+                settle(account)
+                assertEquals("$script", script.onboarding == ScriptedOnboarding.INTERESTS_FAIL, onboarding.interests.popular.isEmpty())
+                onboarding.interests.loadPopular()
+                settle(account)
+                assertTrue("synthetic" in onboarding.interests.popular)
+                onboarding.interests.toggle("synthetic")
+                onboarding.continueFromInterests()
+
+                val suggestions = onboarding.suggestions
+                suggestions.load(onboarding.interests.selected)
+                settle(account)
+                assertEquals("$script", script.onboarding == ScriptedOnboarding.SUGGESTIONS_FAIL, suggestions.phase == SuggestionsModel.Phase.FAILED)
+                suggestions.load(onboarding.interests.selected)
+                settle(account)
+                assertEquals(listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY).map { it.id }, suggestions.unfollowed.map { it.pubky })
+
+                onboarding.followAll()
+                settle(account)
+                assertEquals("$script", if (script.onboarding == ScriptedOnboarding.FOLLOW_FAILS) 1 else 0, suggestions.unfollowed.size)
+                onboarding.followAll()
+                settle(account)
+                assertTrue(suggestions.unfollowed.isEmpty())
+
+                onboarding.finish()
+                assertSignedIn(settle(account))
+                assertTrue(checkNotNull(account.feed?.state?.value?.feed).arrival.showsWelcome)
+            }
         }
     }
 

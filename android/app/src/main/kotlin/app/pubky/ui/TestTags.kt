@@ -384,12 +384,29 @@ object TestTags {
     const val JOIN_BITKIT_RETURN = "join.bitkit.return"
     const val JOIN_BACK = "join.back"
 
+    // The onboarding: its steps (the profile's is Edit profile's form), the notice over them, a tag of interest by its label, and the welcome.
+    const val SCREEN_ONBOARDING_PROFILE = "screen.onboardingProfile"
+    const val SCREEN_ONBOARDING_INTERESTS = "screen.onboardingInterests"
+    const val SCREEN_ONBOARDING_SUGGESTIONS = "screen.onboardingSuggestions"
+    const val ONBOARDING_BACK = "onboarding.back"
+    const val ONBOARDING_CONTINUE = "onboarding.continue"
+    const val ONBOARDING_FINISH = "onboarding.finish"
+    const val ONBOARDING_NOTICE = "onboarding.notice"
+    const val ONBOARDING_INTERESTS_UNAVAILABLE = "onboarding.interestsUnavailable"
+    const val ONBOARDING_INTEREST_FIELD = "onboarding.interestField"
+    const val ONBOARDING_FOLLOW_ALL = "onboarding.followAll"
+    const val ONBOARDING_SUGGESTIONS_EMPTY = "onboarding.suggestionsEmpty"
+    const val SCREEN_WELCOME = "screen.welcome"
+    const val WELCOME_NAME = "welcome.name"
+    const val WELCOME_EXPLORE = "welcome.explore"
+
+    fun onboardingInterest(label: String): String = "onboarding.interest.$label"
+
     // The screens between signing in and signed in: one layout, so its parts are tagged once.
     const val SCREEN_RESTORING = "screen.restoring"
     const val SCREEN_WAITING = "screen.waiting"
     const val SCREEN_RESTORE_FAILED = "screen.restoreFailed"
     const val SCREEN_UNUSABLE_SESSION = "screen.unusableSession"
-    const val SCREEN_PROFILE_MISSING = "screen.profileMissing"
     const val SCREEN_PREFERENCES_UNAVAILABLE = "screen.preferencesUnavailable"
     const val STATUS_TITLE = "status.title"
     const val STATUS_BODY = "status.body"

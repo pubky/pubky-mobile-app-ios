@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import app.pubky.account.AccountData
 import app.pubky.account.AccountEngine
+import app.pubky.account.AccountFeed
 import app.pubky.account.AccountRoute
 import app.pubky.account.ProfileMarkStore
 import app.pubky.account.ProfileReader
+import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.AttachmentTools
 import app.pubky.auth.AttemptClock
 import app.pubky.auth.AuthCallback
 import app.pubky.auth.AuthCallbackInbox
@@ -15,18 +18,25 @@ import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
 import app.pubky.auth.WalletPlatform
+import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.Composers
+import app.pubky.compose.PostWriteService
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.profile.DeviceAvatarTools
+import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
 import app.pubky.rustadapter.GrantSession
+import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.MigrationOutcome
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationReport
 import app.pubky.rustadapter.MigrationStep
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.SignInRequest
+import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.AndroidKeystoreKeys
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedRecordFile
@@ -46,9 +56,11 @@ import app.pubky.signup.EncryptedPendingInviteStore
 import app.pubky.signup.HomegateService
 import app.pubky.signup.PendingInviteStore
 import app.pubky.signup.Signup
+import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -67,7 +79,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A made-up account for looking at the account's screens: the real [AccountEngine] and [Signup] over a grant client,
  * wallets, a Homegate and a profile read that play [script]. Nothing here reaches a network, a wallet app, the Play Store or a phone. Its records are files of their
- * own under [directory], never the ones a real account will use. The debug build shows it only when asked to
+ * own under [directory], never the ones a real account will use. What the account stores goes to a [ScriptedHomeserver] there. The debug build shows it only when asked to
  * ([AccountScript.EXTRA]); the minified and release builds contain none of it.
  *
  * [pace] is how long each scripted call takes. Main thread only, as the engine.
@@ -95,6 +107,17 @@ class ScriptedAccount(
     /** There while Bitkit has the request, which the saved sign-in does not say. */
     private val bitkitMark = File(directory, "in-bitkit")
     private val profileMarks = ProfileMarkStore(File(directory, "profile-exists"), ioDispatcher)
+    private val drafts = ComposerDraftStore(File(directory, "drafts"), ioDispatcher)
+    private val holder = SessionHolder()
+
+    /** What the signed-in account has stored. */
+    val homeserver = ScriptedHomeserver(File(directory, "homeserver.json"), script.onboarding, ioDispatcher)
+
+    /**
+     * For a script whose account has no profile: what its onboarding, and then its shell, are shown over. Set before [start] or not at all;
+     * without it [Route] takes any shell.
+     */
+    var feed: AccountFeed? = null
 
     /** Always known, for whichever account is let in: the synthetic feed brings a policy of its own. */
     private val preferences = MutableStateFlow(preferencesOf(EXISTING_PUBKY))
@@ -124,11 +147,12 @@ class ScriptedAccount(
                 }
         },
         invites = inviteStore,
-        holder = SessionHolder(),
+        holder = holder,
         wallets = wallets,
         inbox = inbox,
+        feedData = { feed },
         migrationRecords = migrationRecords,
-        profiles = ProfileReader { readProfile() },
+        profiles = ProfileReader(::readProfile),
         profileMarks = profileMarks,
         accountData = object : AccountData {
             override suspend fun activate(pubky: String) {
@@ -153,6 +177,26 @@ class ScriptedAccount(
         signUp = engine::signUp,
     )
 
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect { followWithFeed() } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { preferences.collect { followWithFeed() } }
+    }
+
+    private fun followWithFeed() {
+        feed?.follow(engine.state.value, preferences.value, SyntheticViewerPolicy, finishOnboarding = engine::finishOnboarding)
+    }
+
+    /** What writes to [homeserver] as the signed-in account, as [app.pubky.account.AccountGraph.composers] does to a real one. */
+    fun composers(objects: SocialObjects, files: MediaFiles, scratch: AttachmentScratch?) = Composers.Factory { reader, ownPosts, login ->
+        val posts = PostWriteService(holder, login, objects)
+        Composers(
+            posts, reader, ownPosts, drafts, scope,
+            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects),
+            scratch?.let { AttachmentTools.of(holder, login, posts, files, it) },
+            scratch?.let { DeviceAvatarTools.of(holder, login, files, it) },
+        )
+    }
+
     /**
      * Starts the engine. A [fresh] launch first puts the records where the script wants them; an activity rebuilt after the
      * process was killed goes on with what that process had saved.
@@ -165,10 +209,14 @@ class ScriptedAccount(
                 inviteStore.remove()
                 migrationRecords.removeAll()
                 profileMarks.removeAll()
+                drafts.removeAll()
+                homeserver.clear()
+                feed?.removeAll()
                 when (script.record) {
                     ScriptedRecord.NONE, ScriptedRecord.UNREADABLE_SIGN_IN_ONCE -> Unit
                     ScriptedRecord.SESSION, ScriptedRecord.KEY_LOST, ScriptedRecord.UNREADABLE_ONCE ->
                         savedSessions.write(StoredSession(EXISTING_PUBKY, SESSION_SECRET))
+                    ScriptedRecord.NEW_SESSION -> savedSessions.write(StoredSession(NEW_PUBKY, NEW_SESSION_SECRET))
                     ScriptedRecord.OTHER_VERSION ->
                         savedSessions.write(StoredSession(StoredSession.CURRENT_SCHEMA + 1, "later", EXISTING_PUBKY, SESSION_SECRET))
                 }
@@ -180,7 +228,10 @@ class ScriptedAccount(
     /** The wallet approves now: for [ScriptedWallet.SILENT]. */
     fun approve() = grants.approve()
 
-    fun close() = scope.cancel()
+    fun close() {
+        scope.cancel()
+        feed?.end()
+    }
 
     fun openPlayPage(signer: AuthSigner): Boolean = wallets.openPlayPage(signer)
 
@@ -207,11 +258,11 @@ class ScriptedAccount(
         }
     }
 
-    private suspend fun readProfile(): String {
+    private suspend fun readProfile(url: String): String {
         delay(pace)
         when (script.profile) {
             ScriptedProfile.EXISTS -> Unit
-            ScriptedProfile.MISSING_ONCE -> if (first("profile")) throw PublicReadException.NotFound()
+            ScriptedProfile.MISSING -> return homeserver.read(url) ?: throw PublicReadException.NotFound()
             ScriptedProfile.OFFLINE_ONCE -> if (first("profile")) throw PublicReadException.Unreachable()
             ScriptedProfile.LATE -> delay(AccountEngine.PROFILE_CHECK_TIMEOUT + 3.seconds)
         }
@@ -304,16 +355,27 @@ class ScriptedAccount(
         override suspend fun exportSecret(): String = if (isNew) NEW_SESSION_SECRET else SESSION_SECRET
         override suspend fun signOut() = delay(pace)
 
-        // An account with nothing stored: no screen reads any of it yet.
-        override suspend fun getText(url: String): String? = null
-        override suspend fun listAll(url: String): List<String> = emptyList()
+        override suspend fun getText(url: String): String? {
+            delay(pace)
+            return homeserver.read(url)
+        }
 
-        override suspend fun exists(url: String): Boolean = false
+        override suspend fun listAll(url: String): List<String> = homeserver.list(url)
 
-        // Nothing writes to it either.
-        override suspend fun putText(url: String, text: String): Unit = throw GrantException.Forbidden()
-        override suspend fun putFile(url: String, filePath: String): Unit = throw GrantException.Forbidden()
-        override suspend fun delete(url: String): Unit = throw GrantException.Forbidden()
+        override suspend fun exists(url: String): Boolean = getText(url) != null
+
+        override suspend fun putText(url: String, text: String) {
+            delay(pace)
+            homeserver.write(url, text)
+        }
+
+        /** Its bytes are not kept: the device's copy is what is shown. */
+        override suspend fun putFile(url: String, filePath: String) = putText(url, "")
+
+        override suspend fun delete(url: String) {
+            delay(pace)
+            homeserver.delete(url)
+        }
 
         override suspend fun readMigrationFlag(): Long? {
             answer("flag", script.flag)

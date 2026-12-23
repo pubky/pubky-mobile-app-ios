@@ -174,6 +174,12 @@ class EditProfileModel internal constructor(
     private var rowIds = 0
     private var hasLeft = false
 
+    /**
+     * The picker was opened for this form. It is another app's screen, and the activity can be rebuilt while it is open; what is picked then
+     * arrives in the new one. After the process was killed the form is another, and drops it.
+     */
+    internal var awaitsPick = false
+
     private val isOnboarding = start != Start.Edit
     private val idleText = if (isOnboarding) SubmitText.CONTINUE else SubmitText.SAVE
 

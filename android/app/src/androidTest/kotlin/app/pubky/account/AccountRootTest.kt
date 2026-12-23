@@ -127,7 +127,7 @@ class AccountRootTest {
             AccountState.Migrating("pubky", MigrationStage.Confirm) to TestTags.SCREEN_MIGRATION,
             AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE) to TestTags.SCREEN_RESTORE_FAILED,
             AccountState.UnusableSession(UnusableReason.UNSUPPORTED) to TestTags.SCREEN_UNUSABLE_SESSION,
-            AccountState.ProfileMissing(SessionLogin("pubky", 1)) to TestTags.SCREEN_PROFILE_MISSING,
+            AccountState.ProfileMissing(SessionLogin("pubky", 1)) to TestTags.SCREEN_HOME,
             AccountState.SignedIn(SessionLogin("pubky", 1)) to TestTags.SCREEN_HOME,
         )
         for ((at, screen) in screens) {
@@ -262,18 +262,13 @@ class AccountRootTest {
     }
 
     @Test
-    fun anUnusableSessionCanOnlyBeLeftAndAMissingProfileAlsoCheckedAgain() {
+    fun anUnusableSessionCanOnlyBeLeft() {
         show()
         go(AccountState.UnusableSession(UnusableReason.KEY_LOST))
         compose.onNodeWithTag(TestTags.STATUS_BODY).assertTextEquals(text(R.string.unusable_unreadable))
         assertAbsent(TestTags.statusButton(StatusAction.RETRY.name))
         press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
-
-        go(AccountState.ProfileMissing(SessionLogin("pubky", 1)))
-        compose.onNodeWithTag(TestTags.STATUS_TITLE).assertTextEquals(text(R.string.profile_missing_title))
-        press(TestTags.statusButton(StatusAction.RETRY.name))
-        press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
-        assertEquals(listOf("SIGN_OUT", "RETRY", "SIGN_OUT"), done)
+        assertEquals(listOf("SIGN_OUT"), done)
     }
 
     @Test
@@ -317,9 +312,9 @@ class AccountRootTest {
         compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_TITLE).assert(announced)
         compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_DETAIL).assert(announced)
 
-        go(AccountState.ProfileMissing(SessionLogin("pubky", 1)))
-        compose.onNodeWithTag(TestTags.SCREEN_PROFILE_MISSING)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, text(R.string.profile_missing_title)))
+        go(AccountState.UnusableSession(UnusableReason.KEY_LOST))
+        compose.onNodeWithTag(TestTags.SCREEN_UNUSABLE_SESSION)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, text(R.string.unusable_title)))
         compose.onNodeWithTag(TestTags.STATUS_TITLE).assert(heading)
         compose.onNodeWithTag(TestTags.STATUS_BODY).assert(announced)
     }

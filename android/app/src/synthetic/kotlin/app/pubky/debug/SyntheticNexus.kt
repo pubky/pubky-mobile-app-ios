@@ -30,6 +30,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -43,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/ids`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -97,6 +98,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * hot topics of [SyntheticHot] by all. A search for [SLOW_SEARCH] takes [SLOW] times as long.
  *
  * The viewer's notifications are [SyntheticNotifications]'.
+ * People to follow, for tags, are those Search finds with any of them. Whom somebody follows is what it knew at first, so nobody but [VIEWER]
+ * and the people of the feed follows anyone; a pubky it does not know, as a new account's, it goes on not knowing when asked to index it.
  *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
@@ -146,6 +149,8 @@ class SyntheticNexus(
         failNotifications: Int = 0,
         /** The ordinals (1 is the first) of the requests for older notifications that fail. */
         val failNotificationPages: Set<Int> = setOf(1),
+        /** The next this-many requests for people to follow fail, for tags or without. */
+        failSuggestions: Int = 0,
     ) {
         val notificationsToFail = AtomicInteger(failNotifications)
         val notificationPageRequests = AtomicInteger(0)
@@ -153,6 +158,8 @@ class SyntheticNexus(
         /** While set, older notifications are answered once it is over; the request is counted at once. */
         @Volatile
         var holdNotificationPages: Job? = null
+
+        val suggestionsToFail = AtomicInteger(failSuggestions)
         val searchesToFail = AtomicInteger(failSearch)
         val hotToFail = AtomicInteger(failHot)
         val filtersToFail = AtomicInteger(failFilters)
@@ -262,7 +269,8 @@ class SyntheticNexus(
             "v1/tags/hot" -> hotTags(query(url))
             "v1/search/users/by_tags" -> peopleTagged(query(url))
             "v1/search/posts/by_content" -> postsWith(query(url))
-            "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
+            "v1/stream/users/ids" -> starterPack(query(url))
+            "v1/stream/users/by_ids" -> users(ids(request, "user_ids"), viewerIn(request))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
             // Like Nexus, it knows nothing of v1 files.
             "v0/files/by_ids" -> ok(ListSerializer(NexusFileDetails.serializer()), ids(request, "uris").mapNotNull { files[it]?.details })
@@ -340,7 +348,7 @@ class SyntheticNexus(
             return tagPage(person?.let(::tagsOf).orEmpty(), query)
         }
         if (script.profilesToFail.failsNext()) throw IOException("synthetic profile failure")
-        return person?.let { ok(NexusUser.serializer(), user(it)) } ?: NOT_FOUND
+        return person?.let { ok(NexusUser.serializer(), user(it, query["viewer_id"])) } ?: NOT_FOUND
     }
 
     /** The ids of the people whose [key] starts with what was typed, in any case, in the order of [key]. */
@@ -355,7 +363,7 @@ class SyntheticNexus(
         val skip = query["skip"]?.toIntOrNull() ?: 0
         if (skip > 0) failListPage()
         val listed = people[query["user_id"]]?.let { related(it, query["source"].orEmpty()) }.orEmpty()
-        return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+        return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map { user(it, query["viewer_id"]) })
     }
 
     private suspend fun labels(prefix: String, query: Map<String, String>): NexusHttpResponse {
@@ -369,9 +377,21 @@ class SyntheticNexus(
     private suspend fun peopleTagged(query: Map<String, String>): NexusHttpResponse {
         startSearch()
         val labels = query["tags"].orEmpty().split(',')
-        val found = people.values.filter { person -> labels.all { label -> tagsOf(person).any { it.label == label } || (label in SyntheticHot.LABELS && person in SyntheticHot.TAGGERS) } }
+        val found = people.values.filter { person -> labels.all { person.carries(it) } }
         return hits("user_id", found.map { it.id }, query)
     }
+
+    private fun Author.carries(label: String) = tagsOf(this).any { it.label == label } || (label in SyntheticHot.LABELS && this in SyntheticHot.TAGGERS)
+
+    /** The ids of the people with any of the tags whom the viewer does not follow. */
+    private fun starterPack(query: Map<String, String>): NexusHttpResponse {
+        if (script.suggestionsToFail.failsNext()) throw IOException("synthetic suggestions failure")
+        val labels = query["tags"].orEmpty().split(',')
+        val found = people.values.filter { person -> person.id != query["viewer_id"] && !isFollowed(person, query["viewer_id"]) && labels.any { person.carries(it) } }
+        return ok(ListSerializer(String.serializer()), found.take(query["limit"]?.toIntOrNull() ?: PAGE).map { it.id })
+    }
+
+    private fun isFollowed(person: Author, viewer: String?) = person in (if (viewer == null) VIEWER else people[viewer])?.let(FOLLOWS::get).orEmpty()
 
     private suspend fun postsWith(query: Map<String, String>): NexusHttpResponse {
         val text = query["q"].orEmpty()
@@ -408,8 +428,10 @@ class SyntheticNexus(
     }
 
     private suspend fun activePeople(query: Map<String, String>): NexusHttpResponse {
+        // Hot asks for those around somebody, whatever the reach.
+        if ("user_id" !in query && script.suggestionsToFail.failsNext()) throw IOException("synthetic suggestions failure")
         val timeframe = hot(query)
-        return ok(ListSerializer(NexusUser.serializer()), SyntheticHot.people(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+        return ok(ListSerializer(NexusUser.serializer()), SyntheticHot.people(query["reach"], timeframe).take(query["limit"]?.toIntOrNull() ?: PAGE).map { user(it, query["viewer_id"]) })
     }
 
     /** The timeframe [query] is about, once its time is up; or its failure. */
@@ -551,8 +573,8 @@ class SyntheticNexus(
         }
     }
 
-    private fun users(ids: List<String>): NexusHttpResponse =
-        ok(ListSerializer(NexusUser.serializer()), ids.distinct().mapNotNull { people[it]?.let(::user) })
+    private fun users(ids: List<String>, viewer: String?): NexusHttpResponse =
+        ok(ListSerializer(NexusUser.serializer()), ids.distinct().mapNotNull { people[it]?.let { person -> user(person, viewer) } })
 
     private fun posts(ids: List<String>): NexusHttpResponse =
         ok(ListSerializer(NexusPost.serializer()), ids.mapNotNull(::find))
@@ -571,6 +593,9 @@ class SyntheticNexus(
         val body = request.body?.decodeToString() ?: return emptyList()
         return NexusClient.json.parseToJsonElement(body).jsonObject[field]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
     }
+
+    private fun viewerIn(request: NexusHttpRequest): String? =
+        request.body?.decodeToString()?.let { NexusClient.json.parseToJsonElement(it).jsonObject["viewer_id"]?.jsonPrimitive?.contentOrNull }
 
     // The posts
 
@@ -908,7 +933,8 @@ class SyntheticNexus(
         relationships = NexusPostRelationships(replied = replied, reposted = reposted, mentioned = emptyList()),
     )
 
-    private fun user(person: Author): NexusUser {
+    /** As [viewer] sees them; [VIEWER] when nobody asks. */
+    private fun user(person: Author, viewer: String?): NexusUser {
         val tags = tagsOf(person)
         val (profile, times) = newProfiles[person.id] ?: (person to 0L)
         return NexusUser(
@@ -934,8 +960,8 @@ class SyntheticNexus(
             ),
             tags = tags.take(TAGS_IN_USER_VIEW),
             relationship = NexusUserRelationship(
-                following = person in FOLLOWS[VIEWER].orEmpty(),
-                followedBy = VIEWER in FOLLOWS[person].orEmpty(),
+                following = isFollowed(person, viewer),
+                followedBy = (viewer ?: VIEWER.id) in FOLLOWS[person].orEmpty().map { it.id },
             ),
         )
     }

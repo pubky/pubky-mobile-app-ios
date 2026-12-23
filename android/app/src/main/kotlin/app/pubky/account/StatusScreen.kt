@@ -135,16 +135,6 @@ internal fun copyOf(unusable: UnusableReason): StatusCopy = StatusCopy(
     buttons = listOf(SignOut),
 )
 
-/** Android's own, until it can create a profile. */
-internal val profileMissingCopy = StatusCopy(
-    TestTags.SCREEN_PROFILE_MISSING,
-    R.string.profile_missing_title,
-    R.string.profile_missing_body,
-    R.string.profile_missing_note,
-    icon = R.drawable.ic_circle_user_round,
-    buttons = listOf(StatusButton(R.string.profile_missing_retry, StatusAction.RETRY), SignOut),
-)
-
 /** Android's own: signed in, but whom the viewer muted or whether they blur is not known. iOS goes on with its defaults. */
 internal val preferencesUnavailableCopy = StatusCopy(
     TestTags.SCREEN_PREFERENCES_UNAVAILABLE,
@@ -255,10 +245,4 @@ fun StatusScreen(copy: StatusCopy, act: (StatusAction) -> Unit, modifier: Modifi
 @Composable
 private fun RestoreFailedPreview() {
     PubkyTheme { StatusScreen(copyOf(RestoreFailure.HOMESERVER_UNREACHABLE), {}) }
-}
-
-@Preview(widthDp = 360, heightDp = 720)
-@Composable
-private fun ProfileMissingPreview() {
-    PubkyTheme { StatusScreen(profileMissingCopy, {}) }
 }

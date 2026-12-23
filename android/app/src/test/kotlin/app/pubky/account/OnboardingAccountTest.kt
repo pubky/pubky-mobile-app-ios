@@ -133,7 +133,7 @@ class OnboardingAccountTest(private val isImmediate: Boolean) {
     }
 
     /** As the system's saved state brings it to the next process. */
-    private fun Onboarding.killed() = snapshot().copy(process = "the one before")
+    private fun Onboarding.killed() = snapshot(process = "the one before")
 
     @Test
     fun itEndsAtHomeWithTheSameFeedItWroteWithAndALaterLaunchGoesThereAtOnce() = runTest {
@@ -233,12 +233,12 @@ class OnboardingAccountTest(private val isImmediate: Boolean) {
     fun aRotationChangesNothing() = runTest {
         launch(homeserver()) { process ->
             val onboarding = reach(Step.INTERESTS, process)
-            process.feeds.resume(onboarding.snapshot())
+            process.feeds.resume(checkNotNull(process.feeds.interrupt()))
             assertSame(onboarding, process.onboarding)
             onboarding.continueFromInterests()
             onboarding.suggestions.load(emptyList())
             runCurrent()
-            val saved = onboarding.snapshot()
+            val saved = checkNotNull(process.feeds.interrupt())
             onboarding.finish()
             runCurrent()
             process.feeds.resume(saved)
