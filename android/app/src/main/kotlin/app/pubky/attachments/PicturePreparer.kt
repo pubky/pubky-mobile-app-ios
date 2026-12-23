@@ -43,8 +43,10 @@ class PreparationException(val reason: Reason) : Exception() {
 /**
  * Makes the picture that is uploaded from the one that was picked: iOS's `ImagePreparer`, after web's `stripImageMetadata`.
  *
- * - The pixels are drawn anew, upright, as 8-bit sRGB, so nothing else of the original can come along: no EXIF, GPS, XMP or IPTC, no
+ * - The pixels are drawn anew as 8-bit sRGB, turned the way the platform's decoder turns them, so nothing else of the original can come along: no EXIF, GPS, XMP or IPTC, no
  *   colour profile (which can name the device), no HDR gain map, no second picture.
+ * - A JPEG, WebP or HEIC comes out upright. A PNG with an orientation (`eXIf`, rare) does not: the decoder ignores it, and what is
+ *   uploaded looks as it does in any other app that uses the decoder.
  * - PNG stays PNG, HEIC or WebP with transparency becomes PNG, the rest JPEG. The longest edge goes from 2048 to 768 pixels, for JPEG with
  *   qualities from 0.82 to 0.52 at each, never upscaled, and the first result of at most 5 MiB is taken.
  * - A GIF is copied as it is, up to 5 MiB.
@@ -121,13 +123,13 @@ class PicturePreparer(private val scratch: AttachmentScratch, private val dispat
         throw PreparationException(PreparationException.Reason.CANNOT_COMPRESS)
     }
 
-    private class Drawn(val bitmap: Bitmap, /** Of the original, upright. */ val longestEdge: Int)
+    private class Drawn(val bitmap: Bitmap, /** Of the original. */ val longestEdge: Int)
 
-    /** The picture upright, its longest edge at most [edge], in a new bitmap that has nothing of the decoder's but the pixels. */
+    /** The picture as the decoder turns it, its longest edge at most [edge], in a new bitmap that has nothing of the decoder's but the pixels. */
     private fun draw(original: File, edge: Int, maxPixels: Long): Drawn {
         val sRgb = ColorSpace.get(ColorSpace.Named.SRGB)
         var longest = 0
-        val decoded = try {
+        val decoded = decoding {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(original)) { decoder, info, _ ->
                 val width = info.size.width
                 val height = info.size.height
@@ -140,11 +142,9 @@ class PicturePreparer(private val scratch: AttachmentScratch, private val dispat
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setTargetColorSpace(sRgb)
             }
-        } catch (_: RuntimeException) {
-            throw IOException()
         }
         try {
-            val drawn = createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888, decoded.hasAlpha(), sRgb)
+            val drawn = decoding { createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888, decoded.hasAlpha(), sRgb) }
             Canvas(drawn).drawBitmap(decoded, null, Rect(0, 0, decoded.width, decoded.height), null)
             return Drawn(drawn, longest)
         } finally {
@@ -218,39 +218,107 @@ class PicturePreparer(private val scratch: AttachmentScratch, private val dispat
             return EDGES.flatMap { edge -> qualities.map { Attempt(minOf(edge, longestEdge), it) } }.distinct()
         }
 
-        /** 64 megapixels at 4 bytes are 256 MiB, the most a decoder that holds the whole picture may take. */
-        internal const val MAX_PIXELS_HELD = 64L * 1024 * 1024
+        /** [call], in which a picture that is broken or too large for the memory there is counts as one that cannot be read. */
+        internal inline fun <T> decoding(call: () -> T): T = try {
+            call()
+        } catch (_: RuntimeException) {
+            throw IOException()
+        } catch (_: OutOfMemoryError) {
+            throw IOException()
+        }
+
+        /** The most a decoder that holds the whole picture may take for it. */
+        private const val MAX_BYTES_HELD = 256L * 1024 * 1024
+
+        /** At 4 bytes a pixel, which is what WebP takes. */
+        internal const val MAX_PIXELS_HELD = MAX_BYTES_HELD / 4
+
+        /** At 8 bytes a pixel, the most there is: 16-bit RGBA, or a JPEG of four full components. */
+        internal const val MAX_DEEP_PIXELS_HELD = MAX_BYTES_HELD / 8
 
         /** The largest cameras have 200 megapixels. Read row by row, their pictures take no more memory than others. */
         internal const val MAX_PIXELS_STREAMED = 256L * 1024 * 1024
 
-        /** How many pixels a picture may declare: fewer for one that cannot be read row by row. */
-        internal fun maxPixels(type: PictureType, header: ByteArray, file: File): Long {
-            val isStreamed = when (type) {
-                // The last byte of IHDR, always the first chunk: 0 for a PNG that is not interlaced.
-                PictureType.PNG -> header.size > 28 && header[28] == 0.toByte()
-                PictureType.JPEG -> isBaselineJpeg(file)
-                PictureType.GIF, PictureType.WEBP, PictureType.HEIC -> false
-            }
-            return if (isStreamed) MAX_PIXELS_STREAMED else MAX_PIXELS_HELD
+        /** How many pixels a picture may declare: fewer for one that cannot be read row by row, by what it takes for each. */
+        internal fun maxPixels(type: PictureType, header: ByteArray, file: File): Long = when (type) {
+            PictureType.PNG -> maxPngPixels(header)
+            PictureType.JPEG -> RandomAccessFile(file, "r").use(::maxJpegPixels)
+            PictureType.GIF, PictureType.WEBP, PictureType.HEIC -> MAX_PIXELS_HELD
         }
 
-        /** Whether the frame header is one of a sequential JPEG. A progressive one is whole in memory before its first row is known. */
-        private fun isBaselineJpeg(file: File): Boolean = RandomAccessFile(file, "r").use { input ->
+        /**
+         * From IHDR, always the first chunk. The decoder (Skia's `SkPngCodec`, Android 9 to 16) holds an interlaced PNG as its rows are:
+         * 16-bit gray is cut to 8 bits before that, 16-bit colour is not, and RGB can get an alpha from a `tRNS` chunk further on.
+         */
+        private fun maxPngPixels(header: ByteArray): Long {
+            if (header.size <= 28) return MAX_DEEP_PIXELS_HELD
+            val isInterlaced = header[28] != 0.toByte()
+            val isDeepColour = header[24] == 16.toByte() && header[25] in listOf<Byte>(PNG_RGB, PNG_RGBA)
+            return when {
+                !isInterlaced -> MAX_PIXELS_STREAMED
+                isDeepColour -> MAX_DEEP_PIXELS_HELD
+                else -> MAX_PIXELS_HELD
+            }
+        }
+
+        private const val PNG_RGB: Byte = 2
+        private const val PNG_RGBA: Byte = 6
+
+        /**
+         * From the frame header and the first scan. The decoder (libjpeg-turbo) reads a sequential JPEG row by row if its first scan has every
+         * component. Of any other, a progressive one above all, it holds the coefficients, 2 bytes a sample: 3 bytes a pixel at 4:2:0,
+         * 6 at 4:4:4. A file this cannot follow gets the lowest limit.
+         */
+        private fun maxJpegPixels(input: RandomAccessFile): Long {
+            var isSequential = false
+            var components = 0
+            var held = MAX_DEEP_PIXELS_HELD
             var position = 2L
             while (position + 4 <= input.length()) {
                 input.seek(position)
-                if (input.read() != 0xFF) return false
+                if (input.read() != 0xFF) break
                 val marker = input.read()
                 when (marker) {
-                    0xFF -> position += 1
-                    0xC0, 0xC1 -> return true
-                    // Any other frame header, or the picture's data without one.
-                    0xC2, 0xC3, in 0xC5..0xC7, in 0xC9..0xCB, in 0xCD..0xCF, 0xD9, 0xDA -> return false
-                    else -> position += 2 + input.readUnsignedShort()
+                    // Fill, and the markers that stand alone.
+                    0xFF -> {
+                        position += 1
+                        continue
+                    }
+                    0x01, in 0xD0..0xD7 -> {
+                        position += 2
+                        continue
+                    }
+                    0xD9 -> break
                 }
+                val length = input.readUnsignedShort()
+                when (marker) {
+                    0xDA -> return if (isSequential && input.read() == components) MAX_PIXELS_STREAMED else held
+                    0xC4, 0xC8, 0xCC -> Unit
+                    in 0xC0..0xCF -> {
+                        isSequential = marker == 0xC0 || marker == 0xC1
+                        // Precision, height and width.
+                        input.skipBytes(5)
+                        components = input.read()
+                        held = maxPixelsOfCoefficients(input, components)
+                    }
+                }
+                position += 2 + length
             }
-            false
+            return MAX_DEEP_PIXELS_HELD
+        }
+
+        private fun maxPixelsOfCoefficients(input: RandomAccessFile, components: Int): Long {
+            val factors = List(maxOf(components, 0)) {
+                input.read()
+                val factor = input.read()
+                input.read()
+                (factor shr 4) to (factor and 0x0F)
+            }
+            // Others are not valid, and are not decoded.
+            if (factors.isEmpty() || factors.any { (across, down) -> across !in 1..4 || down !in 1..4 }) return MAX_DEEP_PIXELS_HELD
+            val whole = factors.maxOf { it.first } * factors.maxOf { it.second }
+            val samples = factors.sumOf { (across, down) -> across * down }
+            return minOf(MAX_PIXELS_HELD, MAX_BYTES_HELD * whole / (2 * samples))
         }
     }
 }

@@ -11,7 +11,11 @@ import app.pubky.attachments.PickOrigin.PHOTO_LIBRARY
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +31,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /** iOS `AttachmentIntakeTests` and `AttachmentPickTests`, and the lifetime of the files (`MediaScratchTests`). */
 class AttachmentIntakeTest {
@@ -267,6 +272,42 @@ class AttachmentIntakeTest {
         assertEquals(emptyList<File>(), files())
     }
 
+    @Test(timeout = 30_000)
+    fun providersThatHangHoldUpNothingButOtherPicks() = runBlocking {
+        val letGo = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val entered = AtomicInteger()
+        try {
+            // A pick that will have to be refused, which deletes its file.
+            val copied = CountDownLatch(1)
+            val refused = async(Dispatchers.Default) {
+                intake.accept(Picked("notes.jpg") { copied.countDown(); finish.await(); ByteArrayInputStream(ByteArray(9)) }, DOCUMENTS)
+            }
+            copied.await()
+            // More than Dispatchers.IO has threads.
+            val hung = List(100) {
+                val picked = Picked("a.txt", ByteArray(0)).apply { declare = { entered.incrementAndGet(); letGo.await(); null } }
+                async(Dispatchers.Default) { intake.accept(picked, DOCUMENTS) }
+            }
+            while (entered.get() < 3) delay(10)
+            delay(200)
+            finish.countDown()
+            assertEquals(IntakeResult.Refused(UNSUPPORTED_TYPE), withTimeout(5_000) { refused.await() })
+            assertEquals(emptyList<File>(), files())
+
+            while (entered.get() < 4) delay(10)
+            withTimeout(5_000) {
+                // Those that hang and those that wait for a place.
+                hung.forEach { it.cancelAndJoin() }
+                withContext(Dispatchers.IO) { }
+            }
+            assertEquals(4, entered.get())
+        } finally {
+            finish.countDown()
+            letGo.countDown()
+        }
+    }
+
     // The files' lifetime
 
     @Test
@@ -301,6 +342,8 @@ class AttachmentIntakeTest {
         }
         assertRefused(FILE_LOAD_FAILED, before)
         assertRefused(FILE_LOAD_FAILED, during)
+        // And while the provider has not even said what it is.
+        assertRefused(FILE_LOAD_FAILED, Picked("e.txt", ByteArray(9)).apply { declare = { scratch.purge(); DeclaredFile("e.txt", 9) } })
         assertTrue("what comes after it is kept", taken(accept(Picked("d.txt", ByteArray(9)))).file.exists())
     }
 }

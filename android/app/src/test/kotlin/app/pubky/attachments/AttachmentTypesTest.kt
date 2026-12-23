@@ -2,11 +2,13 @@ package app.pubky.attachments
 
 import app.pubky.attachments.AttachmentTypes.Category
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 /** iOS `AttachmentTypesTests`, and what [PicturePreparer] decides without Android. */
 class AttachmentTypesTest {
@@ -97,24 +99,60 @@ class AttachmentTypesTest {
         assertEquals(listOf(300), PicturePreparer.attempts(300, lossy = false).map { it.edge })
     }
 
+    // 256 MiB for a picture the decoder has to hold whole, by what it takes for a pixel.
+
+    private val megaPixels = 1024L * 1024
+
     @Test
-    fun aPictureThatHasToBeHeldWholeMayDeclareFewerPixels() {
-        fun jpeg(vararg frame: Int) = folder.newFile().apply {
-            // An APP1 segment comes first, as in any photo.
-            writeBytes((listOf(0xFF, 0xD8, 0xFF, 0xE1, 0, 4, 1, 2) + frame.toList()).map(Int::toByte).toByteArray())
+    fun anInterlacedPngMayDeclareWhatItsDepthAndColourAllow() {
+        fun limit(depth: Int, colour: Int, interlace: Int) = PicturePreparer.maxPixels(
+            PictureType.PNG,
+            PNG + ByteArray(16) + byteArrayOf(depth.toByte(), colour.toByte(), 0, 0, interlace.toByte()),
+            folder.root,
+        )
+        val gray = 0; val rgb = 2; val palette = 3; val grayAlpha = 4; val rgba = 6
+        val upTo4Bytes = listOf(1, 2, 4, 8, 16).map { it to gray } + listOf(1, 2, 4, 8).map { it to palette } +
+            listOf(8, 16).map { it to grayAlpha } + listOf(8 to rgb, 8 to rgba)
+        for ((depth, colour) in upTo4Bytes) assertEquals("$depth bits, colour $colour", 64 * megaPixels, limit(depth, colour, 1))
+        for (colour in listOf(rgb, rgba)) assertEquals("16 bits, colour $colour", 32 * megaPixels, limit(16, colour, 1))
+        for ((depth, colour) in upTo4Bytes + (16 to rgba)) assertEquals("row by row", 256 * megaPixels, limit(depth, colour, 0))
+    }
+
+    @Test
+    fun aJpegMayDeclareWhatItsCoefficientsAllow() {
+        val app1 = listOf(0xFF, 0xE1, 0, 4, 1, 2)
+        fun frame(marker: Int, vararg factors: Int) =
+            listOf(0xFF, marker, 0, 8 + 3 * factors.size, 8, 0, 9, 0, 9, factors.size) + factors.flatMap { listOf(1, it, 0) }
+        fun scan(components: Int) = listOf(0xFF, 0xDA, 0, 6 + 2 * components, components, 0, 0, 0, 0, 0, 0, 0, 0)
+        fun limit(vararg parts: List<Int>): Long {
+            val file = folder.newFile().apply { writeBytes((listOf(0xFF, 0xD8) + parts.flatMap { it }).map(Int::toByte).toByteArray()) }
+            return PicturePreparer.maxPixels(PictureType.JPEG, JPEG, file)
         }
-        fun of(type: PictureType, header: ByteArray = JPEG, frame: IntArray = intArrayOf()) =
-            PicturePreparer.maxPixels(type, header, jpeg(*frame))
-        val held = PicturePreparer.MAX_PIXELS_HELD
-        val streamed = PicturePreparer.MAX_PIXELS_STREAMED
-        assertTrue(held < streamed)
-        assertEquals(streamed, of(PictureType.JPEG, frame = intArrayOf(0xFF, 0xC0, 0, 17)))
-        assertEquals("progressive", held, of(PictureType.JPEG, frame = intArrayOf(0xFF, 0xC2, 0, 17)))
-        assertEquals("cut off", held, of(PictureType.JPEG))
-        assertEquals(streamed, of(PictureType.PNG, PNG + ByteArray(21)))
-        assertEquals("interlaced", held, of(PictureType.PNG, PNG + ByteArray(20) + 1))
-        assertEquals(held, of(PictureType.WEBP))
-        assertEquals(held, of(PictureType.HEIC))
+        val streamed = 256 * megaPixels
+        assertEquals("baseline", streamed, limit(app1, frame(0xC0, 0x22, 0x11, 0x11), scan(3)))
+        assertEquals("after fill and a marker of its own", streamed, limit(listOf(0xFF, 0xFF, 0x01), app1, frame(0xC1, 0x11), scan(1)))
+        assertEquals("a scan for each component", 256 * megaPixels / 6, limit(app1, frame(0xC0, 0x11, 0x11, 0x11), scan(1)))
+        assertEquals("progressive 4:2:0, 3 bytes", 64 * megaPixels, limit(app1, frame(0xC2, 0x22, 0x11, 0x11), scan(3)))
+        assertEquals("progressive 4:2:2, 4 bytes", 64 * megaPixels, limit(app1, frame(0xC2, 0x21, 0x11, 0x11), scan(3)))
+        assertEquals("progressive 4:4:4, 6 bytes", 256 * megaPixels / 6, limit(app1, frame(0xC2, 0x11, 0x11, 0x11), scan(3)))
+        assertEquals("progressive CMYK, 8 bytes", 32 * megaPixels, limit(app1, frame(0xC2, 0x11, 0x11, 0x11, 0x11), scan(4)))
+        for (unclear in listOf(emptyList(), frame(0xC0), frame(0xC0, 0x00), listOf(0, 0, 0, 0), frame(0xC0, 0x11).take(10))) {
+            assertEquals("$unclear", 32 * megaPixels, limit(app1, unclear))
+        }
+    }
+
+    @Test
+    fun webPAndHeicMayDeclare64Megapixels() {
+        for (type in listOf(PictureType.WEBP, PictureType.HEIC)) {
+            assertEquals(64 * megaPixels, PicturePreparer.maxPixels(type, ByteArray(0), folder.root))
+        }
+    }
+
+    @Test
+    fun aPictureThereIsNoMemoryForCannotBeRead() {
+        for (error in listOf(OutOfMemoryError(), IllegalArgumentException())) {
+            assertThrows(IOException::class.java) { PicturePreparer.decoding<Unit> { throw error } }
+        }
     }
 
     companion object {
