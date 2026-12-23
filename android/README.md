@@ -2528,7 +2528,7 @@ state is `Known`. What went wrong is in `failure`, with whether the change was t
 | Written | How |
 |---------|-----|
 | Settings | One `PUT` of the whole `/priv/app.pubky/v1/settings.json`, 0.6 s after the last change (iOS `pushDebounce`), with sorted keys |
-| A mute | `PUT /priv/social/v1/mutes/<pubky>`, path and content from the shared crate |
+| A mute | `PUT /priv/social/v1/mutes/<pubky>.json`, path and content from the shared crate |
 | An unmute | `DELETE` of the crate's paths for it, the 0.x one first |
 
 - **Settings are written only straight after they were read, on top of what was read.** A read that fails is followed by no write, and neither is a
