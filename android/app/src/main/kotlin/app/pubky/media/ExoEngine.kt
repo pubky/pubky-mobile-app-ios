@@ -100,7 +100,7 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
     /**
      * Media3's few retries in a row for a network that fails, and none for an answer that says no. None either for a file that breaks
      * off when neither its length nor its duration is known: Media3 takes it for a live stream, whose retry starts over from the first
-     * byte with a new count, so one that breaks every time would repeat its beginning for ever. What has arrived is still played.
+     * byte with a new count, so one that breaks every time would repeat its beginning for ever. Once it plays, what has arrived is still played.
      */
     private object Retries : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {

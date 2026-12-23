@@ -93,6 +93,8 @@ import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -297,11 +299,15 @@ class PlaybackJourneyTest {
     @Test
     fun aFileOfUnknownLengthThatKeepsBreakingOffFails() {
         val answers = AtomicInteger()
+        val isHeard = CountDownLatch(1)
         val playback = playing { _ ->
             answers.incrementAndGet()
             val half = bareTone.copyOf(bareTone.size / 2)
-            answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(half, length = -1))
+            answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(half, length = -1) { isHeard.await(20, TimeUnit.SECONDS) })
         }
+        // One that breaks off before it could start fails without a sound.
+        waitFor { onMain { playback.position > 0 } }
+        isHeard.countDown()
         waitFor { onMain { playback.hasFailed } }
         onMain {
             assertTrue(playback.engine == null && !playback.isPlaying)
@@ -313,7 +319,9 @@ class PlaybackJourneyTest {
     /** More breaks than there are retries in a row: each part that arrives starts the count again. */
     @Test
     fun aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd() {
-        val part = bareTone.size / 6 + 1
+        // Whole frames: it goes on from the last one it has read.
+        val part = bareTone.size / 6
+        assertEquals(0, bareTone.size % 6 + part % 36)
         val starts = Collections.synchronizedList(mutableListOf<Int>())
         val playback = playing { request ->
             val from = request.header("Range")?.substringAfter("bytes=")?.substringBefore("-")?.toInt() ?: 0
@@ -559,13 +567,18 @@ class PlaybackJourneyTest {
     private fun answer(code: Int) =
         Response.Builder().protocol(Protocol.HTTP_1_1).code(code).message("test").addHeader("Content-Type", "audio/mpeg")
 
-    /** [bytes], and then the connection breaks, unless they are all of [length]. */
-    private class CutOff(private val bytes: ByteArray, private val length: Long) : ResponseBody() {
+    /** [bytes], and then, after [beforeBreak], the connection breaks, unless they are all of [length]. */
+    private class CutOff(private val bytes: ByteArray, private val length: Long, private val beforeBreak: () -> Unit = {}) : ResponseBody() {
         override fun contentType() = "audio/mpeg".toMediaType()
         override fun contentLength() = length
         override fun source(): BufferedSource = object : ForwardingSource(Buffer().write(bytes)) {
             override fun read(sink: Buffer, byteCount: Long): Long =
-                super.read(sink, byteCount).also { if (it == -1L && bytes.size.toLong() != length) throw IOException("cut off") }
+                super.read(sink, byteCount).also {
+                    if (it == -1L && bytes.size.toLong() != length) {
+                        beforeBreak()
+                        throw IOException("cut off")
+                    }
+                }
         }.buffer()
     }
 
