@@ -52,7 +52,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
   [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
-  `SocialObjects` (the crate's builders of posts, tags and follows; see [Writing posts](#writing-posts)), which only the debug build uses.
+  `SocialObjects` (the crate's builders of posts, tags, follows and mutes; see [Writing posts](#writing-posts)), which only the debug build uses.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -75,8 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
   Only the debug build constructs it (see [Account engine](#account-engine)).
-- The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
-  [Viewer preferences](#viewer-preferences)).
+- The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and the code that changes
+  them there, which no screen calls yet (see [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
@@ -1733,7 +1733,7 @@ so stop the app first (`-S`).
 
 - **What it does.** The whole of the sign-in, the restore, the migration (which writes to the homeserver, and only once the user
   has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check and the
-  preferences. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
+  preferences, which writes a settings file if the account has none. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
   mutes and settings. These reads are public and carry no session. Nothing is asked of Nexus before the preferences are known, and
   nothing here is shared with the synthetic feed: not its viewer, its policy, its directories, its drafts or its scripted writes.
 - **What it writes.** The "+", the pills, the reply bar and the "More" menu are Home's and the threads' as over the synthetic feed, and **what is posted, edited
@@ -2522,16 +2522,18 @@ a small display.
 
 ## Viewer preferences
 
-`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted, whether they blur moderated content and
-whether a web link asks ["Leave Pubky?"](#leave-pubky), which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
-`PreferencesSyncService`. `AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
+`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted, whether they blur moderated content,
+whether a web link asks ["Leave Pubky?"](#leave-pubky) and which notifications they switched off, and changes all of it. A signed-in Home needs
+the mutes and the blur before it may show anything. It is iOS's `PreferencesModel` and `PreferencesSyncService`, without `last_read`.
+`AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
 on each return to the front; only the debug build's [real account](#real-account-debug) does so yet. The shell shows only
-once it is `Known` for the signed-in account ([Account screens](#account-screens)). **It never writes to the homeserver**: no
-settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
+once it is `Known` for the signed-in account ([Account screens](#account-screens)).
+
+### Reading
 
 | Read | From |
 |------|------|
-| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `privacy.showConfirm`, `updatedAt` and `version` are kept. A missing field has its default (both on). What is not a JSON object is a failure. |
+| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. The switches the app knows, `updatedAt` and `version` are understood; everything else in the file is kept as it is, to be written back. A missing field has its default (both on). What is not a JSON object is a failure. |
 | Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. A name that is no pubky is ignored. |
 
 | `state` | When |
@@ -2545,11 +2547,13 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   only the wait for an answer; the next return to the front asks again.
 - A failed read is never "no mutes, blur on". An account that has neither file nor mutes does get that answer.
 - Each half that was read replaces its saved half, whatever became of the other. Saved settings outlive the homeserver's only
-  when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win,
-  where iOS keeps its own and pushes them: nothing on Android changes them.
+  when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win, where iOS keeps and
+  pushes its own. Two devices can reach the same stamp by themselves; a change made here
+  and not sent goes on top of the homeserver's file then as well. Settings that are partly defaults nobody chose (`isWhole` is false: the account had no file yet, or an
+  earlier build saved the copy and read less of the file), or of which only a part could be read from the file, are shown, and never win against a file that is there.
 - The copy (`ViewerPreferencesStore`) is a JSON file per account in `noBackupFilesDir/viewer-preferences/`, replaced
   atomically. It names its pubky, and one that is damaged or another account's counts as none; one saved before the link setting was read means on. It holds no credential, so it
-  is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
+  is not encrypted. Changes not sent yet are in it too. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
   leaves them.
 - An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A
   refused grant ends the login through `SessionHolder.perform`; `AccountGraph` then clears the state in memory (`forget`).
@@ -2557,12 +2561,45 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   counts as failed. Its request goes on, since a public read cannot be cancelled: a retry waits for the same one, and an answer that
   still comes is shown and saved while the login lasts.
 - Once the login has ended, a refused grant included, nothing is known in memory and the policy blurs again.
+
+### Changing
+
+`set(setting, isOn)`, `setMuted(pubky, isMuted)` and `unmuteAll()` show at once (`state`) and save the copy; they do nothing unless the
+state is `Known`. What went wrong is in `failure`, with whether the change was taken back (`isUndone`).
+
+| Written | How |
+|---------|-----|
+| Settings | One `PUT` of the whole `/priv/app.pubky/v1/settings.json`, 0.6 s after the last change (iOS `pushDebounce`), with sorted keys |
+| A mute | `PUT /priv/social/v1/mutes/<pubky>.json`, path and content from the shared crate |
+| An unmute | `DELETE` of the crate's paths for it, the 0.x one first |
+
+- **Settings are written only straight after they were read, on top of what was read.** A read that fails is followed by no write, and neither is a
+  file that cannot be understood, or one whose `privacy` or `notifications` is no object, of which the other group is shown when the usual rules take the file, with this
+  device's values for the one that cannot be read (its defaults, if none are known) and the unsent changes on top. A single switch with a value the app does not understand
+  has its default here and keeps its value there until the viewer changes that switch. So nothing on the homeserver is replaced unseen: only the switches the viewer changed here are laid over its file, and `moderationBot` and members the app
+  does not know go back as they came. One write at a time; what is changed meanwhile goes with the next one, except a switch set again to the very
+  value the homeserver then refuses, which goes back with it.
+- A change is stamped with the time, and always later than both files. Changes that were not sent (`unsent`) are saved with the copy and sent by the next sync, unless
+  the homeserver's file has become newer meanwhile: then that one counts, as on iOS.
+- **A refused settings change goes back** (a 4xx that repeating cannot help, or 507): the homeserver's value shows again. After any other failure the outcome is not known,
+  or the homeserver was out of reach: the change stays and goes with the next sync. One whose answer alone was lost is recognised there and not sent twice.
+- **A mute that fails goes back**, whatever the failure, as on iOS. Presses during a write are followed by another until the homeserver has the last choice.
+  A mute never touches the settings' stamp.
+- The listing is the truth except for people muted or unmuted since it was asked for, and those whose write was then open.
+- An account with a settings file in neither place gets one with what is known here, at a sync, as on iOS. A failure of that, which the viewer did not ask for, is not shown.
+- A sync is a `load`: after a sign-in or restore and at each return to the front. There is no other trigger for a reconnect, as on iOS.
+- Everything runs in the login's own scope and is written as that login through `SessionHolder`: once it has ended nothing more is sent, shown or saved.
+- Neither the state, the settings, the saved copy nor a failure prints a pubky or a value.
+
+### Whom it serves
+
 - `PreferencesPolicy` is the state as a feed's `ViewerPolicy`, in snapshot state. It blurs while nothing is known, but cannot
   name the muted then, so it is no permission to show a feed. The real account's feed uses it.
 
 Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing), `ViewerPreferencesStoreTest`, and
-`ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ListAllPagesTest` in
-`rust-adapter` covers the paging. [The testnet run](#the-account-against-a-testnet) reads both halves from a homeserver.
+`ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ViewerSettingsTest` has the exact bytes of the
+file, `PreferenceChangesTest` the changes: two clients in turn over one homeserver, refusals, lost answers, offline and back, quick presses, an old listing, a login that ends during a write.
+`ListAllPagesTest` in `rust-adapter` covers the paging, `SocialObjectsContractTest` a mute's paths and bytes from the real crate. [The testnet run](#the-account-against-a-testnet) reads both halves from a homeserver.
 
 ## Never committed
 

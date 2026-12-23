@@ -5,58 +5,13 @@ import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.PublicReads
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
-import app.pubky.session.boolean
-import app.pubky.session.decodeRecord
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.longOrNull
-
-/**
- * What this app uses of the viewer's `settings.json`: iOS `SettingsDocument`, which holds all of it because iOS also writes
- * it. The defaults are those of an account that has no such file.
- */
-data class ViewerSettings(
-    /** `privacy.blurCensored`: moderated content is blurred until it is tapped. */
-    val blursModerated: Boolean = true,
-    /** Epoch milliseconds of the last change. */
-    val updatedAt: Long = 0,
-    val version: Long = 1,
-    /** `privacy.showConfirm`: a web link asks "Leave Pubky?" before it opens. */
-    val confirmsLinks: Boolean = true,
-) {
-    /** Web's conflict rule: a higher version, or the same version with a newer stamp. */
-    fun isNewerThan(other: ViewerSettings): Boolean =
-        version > other.version || (version == other.version && updatedAt > other.updatedAt)
-
-    companion object {
-        /** Null unless [text] is a JSON object. In one, whatever is missing or of another type has its default. */
-        fun parse(text: String): ViewerSettings? {
-            val json = decodeRecord(text.encodeToByteArray()) ?: return null
-            val default = ViewerSettings()
-            val privacy = json["privacy"] as? JsonObject
-            return ViewerSettings(
-                blursModerated = privacy?.boolean("blurCensored") ?: default.blursModerated,
-                updatedAt = json.wholeNumber("updatedAt") ?: default.updatedAt,
-                version = json.wholeNumber("version") ?: default.version,
-                confirmsLinks = privacy?.boolean("showConfirm") ?: default.confirmsLinks,
-            )
-        }
-
-        /** Another client may have written a fraction or an exponent, which iOS reads too. */
-        private fun JsonObject.wholeNumber(key: String): Long? {
-            val number = (this[key] as? JsonPrimitive)?.takeIf { !it.isString } ?: return null
-            return number.longOrNull ?: number.doubleOrNull?.toLong()
-        }
-    }
-}
 
 /** The settings file is there and is not a JSON object. */
 class MalformedSettingsException : Exception()
 
 /**
- * Reads the viewer's settings and mutes from their homeserver: the reading half of iOS `PreferencesSyncService`. Nothing here
- * writes. Each call is pinned to one login and throws whatever stopped it. [getPublic] is [PublicReads.get], or a test's
+ * Reads the viewer's settings and mutes from their homeserver: the reading half of iOS `PreferencesSyncService`; the other
+ * is [ViewerPreferencesWriter]. Each call is pinned to one login and throws whatever stopped it. [getPublic] is [PublicReads.get], or a test's
  * stand-in for it.
  */
 class ViewerPreferencesReader(
@@ -70,7 +25,7 @@ class ViewerPreferencesReader(
      * failure to read the 0.x file for its absence; here it is a failure, because the blur setting would be a guess.
      */
     suspend fun settings(login: SessionLogin): ViewerSettings? {
-        val text = holder.perform(login) { it.getText("pubky://${login.owner}/priv/app.pubky/v1/settings.json") }
+        val text = holder.perform(login) { it.getText(settingsUrl(login.owner)) }
             ?: legacySettings(login.owner)
             ?: return null
         return ViewerSettings.parse(text) ?: throw MalformedSettingsException()

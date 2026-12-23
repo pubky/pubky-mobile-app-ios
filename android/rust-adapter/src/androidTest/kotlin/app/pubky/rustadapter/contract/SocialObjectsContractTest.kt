@@ -225,6 +225,17 @@ class SocialObjectsContractTest {
     }
 
     @Test
+    fun aMuteIsOnePrivateFilePerPersonAndIsDeletedFromTheOldLayoutFirst() {
+        val mute = objects.createMute(AUTHOR, OTHER)
+        val url = "pubky://$AUTHOR/priv/social/v1/mutes/$OTHER.json"
+        assertEquals(url, mute.url)
+        assertTrue("another mute than expected", Regex("""\{"created_at":[0-9]+\}""").matches(mute.json))
+        assertEquals(listOf("pubky://$AUTHOR/pub/pubky.app/mutes/$OTHER", url), objects.muteDeletion(AUTHOR, OTHER))
+        assertInvalid("a mute of nobody") { objects.createMute(AUTHOR, "not-a-pubky") }
+        assertInvalid("the end of a mute of nobody") { objects.muteDeletion(AUTHOR, "not-a-pubky") }
+    }
+
+    @Test
     fun aProfileIsWrittenOverTheStoredOneAndKeepsWhatTheAppDoesNotKnow() {
         val image = "pubky://$AUTHOR/pub/pubky.app/files/0035Q4D3H1SF0"
         val stored = """{"name":"Before","bio":"Old","image":"$image","links":[],"status":"away","client_ext":{"a":[1]}}"""
