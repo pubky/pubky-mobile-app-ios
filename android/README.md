@@ -1024,7 +1024,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 `PlaybackEngine`; `ExoEngine` is the player, Media3's ExoPlayer with controls of our own; `VideoAttachment` and `AudioAttachment` draw it.
 
 - No player exists and nothing is requested before Play. One thing plays at a time in the whole app: starting one pauses the one before, and so does
-  opening the viewer. At its end a file is back at the start, showing Play. What a player that was let go still reports changes nothing.
+  opening the viewer or the composer. At its end a file is back at the start, showing Play. What a player that was let go still reports changes nothing.
 - The player is let go when its tile, row or page leaves the composition, and also when it is scrolled out of sight in an item that stays, as in a long
   post on its own screen. So nothing sounds without a control in sight.
 - The sound: audio focus is asked for with the first Play and given back when nothing plays (`SystemAudioSession`), so another app's music goes on, as
@@ -1044,7 +1044,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - Media3 brings two permissions, which the manifest removes: `ACCESS_NETWORK_STATE` and `WAKE_LOCK`.
 
 Where Android departs from iOS: the controls are our own and stay in sight, without a time or a full-screen button; a failure is said in words, where iOS's video
-player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer pauses the card's video.
+player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video.
 A file the viewer has just published does not play from the device yet: `MediaPlayers.playback` is where its address will be chosen.
 
 Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding). No test hears the sound or

@@ -41,6 +41,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
 import app.pubky.R
+import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.Composers
+import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticFile
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
@@ -57,6 +60,8 @@ import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,7 +89,11 @@ class PlaybackJourneyTest {
         latencyMillis = 0,
         script = SyntheticNexus.Script(newPostsPerRefresh = 0, failOlderPages = emptySet(), failReplyPages = emptySet()),
     )
-    private val container by lazy { AppContainer(syntheticHomeFeed(cacheRoot, nexus)) }
+    private val writes = ScriptedWrites(latencyMillis = 0)
+
+    /** Set before the first screen: Home then has its "+". */
+    private var composers: Composers.Factory? = null
+    private val container by lazy { AppContainer(syntheticHomeFeed(cacheRoot, nexus, login = writes.login, composers = composers)) }
     private val opened = mutableListOf<PostLink.Post>()
     private lateinit var scenario: ActivityScenario<ComponentActivity>
 
@@ -302,9 +311,10 @@ class PlaybackJourneyTest {
         val picture = files(28).first { it.extension == "png" }
         scrollTo(post)
         node(TestTags.mediaPlay(otherFilm.uri)).performClick()
-        waitFor { isPlaying() }
+        waitFor { progress(otherFilm) > 0f }
         node(TestTags.media(picture.uri)).performClick()
         waitFor { exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+        assertTrue("paused on the way, not at its end", progress(otherFilm) > 0f)
 
         node(TestTags.MEDIA_VIEWER).performTouchInput { swipeRight() }
         val page = TestTags.viewerPage(otherFilm.uri)
@@ -326,6 +336,31 @@ class PlaybackJourneyTest {
         waitFor { isPlaying() }
         compose.onNodeWithTag(TestTags.MEDIA_VIEWER_CLOSE).performClick()
         waitFor { !exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+    }
+
+    @Test
+    fun openingTheComposerPausesWhatPlaysInHomeAndClosingItLeavesItPaused() {
+        val scope = MainScope()
+        try {
+            composers = writes.composers(ComposerDraftStore(File(cacheRoot, "drafts")), scope)
+            show { PubkyApp(container) }
+            scrollTo(SyntheticNexus.compositeId(author(42), 42))
+            node(TestTags.mediaPlay(film.uri)).performClick()
+            waitFor { progress(film) > 0f }
+            node(TestTags.HOME_COMPOSE).performClick()
+            waitFor { exists(TestTags.SCREEN_COMPOSER) && !isPlaying() }
+            // Left to itself it would stop too, at its end, which is back at the start.
+            val paused = progress(film)
+            assertTrue("paused on the way, not at its end", paused > 0f)
+
+            node(TestTags.COMPOSER_CANCEL).performClick()
+            waitFor { !exists(TestTags.SCREEN_COMPOSER) }
+            Thread.sleep(500)
+            assertFalse(isPlaying())
+            assertEquals(paused, progress(film), 0.01f)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

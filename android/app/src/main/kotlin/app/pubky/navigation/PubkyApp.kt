@@ -192,7 +192,14 @@ fun PubkyApp(
 private fun ComposerHost(composers: Composers) {
     LaunchedEffect(composers) { composers.restore() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { composers.saveDraft() }
-    composers.open?.let { model -> key(model) { Composer(model, close = composers::close) } }
+    val coordinator = LocalPictures.current?.players?.coordinator
+    composers.open?.let { model ->
+        key(model) {
+            // What plays in a card would sound on behind the composer, with no control in sight.
+            LaunchedEffect(coordinator) { coordinator?.pause() }
+            Composer(model, close = composers::close)
+        }
+    }
 }
 
 private fun NavHostController.select(destination: TopLevelDestination, alreadySelected: Boolean) {
