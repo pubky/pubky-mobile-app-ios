@@ -6,7 +6,9 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.NexusUserLink
 import app.pubky.rustadapter.ProfileLinkValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** iOS `ProfileFormRulesTests`, less the random names, which are the onboarding's. */
@@ -68,6 +70,31 @@ class ProfileFormRulesTest {
         for (url in allowed) assertNull(url, rules.linkError(ProfileLinkValue("WEBSITE", url)))
         for (url in listOf("ftp://x", "javascript:alert(1)", "example.com", "https://")) assertEquals(url, invalid, rules.linkError(ProfileLinkValue("WEBSITE", url)))
         for (empty in listOf("", "   ")) assertNull("an empty row is fine", rules.linkError(ProfileLinkValue("WEBSITE", empty)))
+    }
+
+    /** What iOS's `URLComponents` takes and refuses. The Links section, which has a rule of its own, opens none of the refused either. */
+    @Test
+    fun aWebAddressNeedsAHostAndIfAnyAPortOfDigits() {
+        val wellFormed = listOf(
+            "https://example.com:8080/a", "https://example.com:/", "https://example.com?a:b", "https://example.com/a:b@c d", "https://sub_domain.example.",
+            "https://user:pass@example.com:443", "https://user@home@example.com", "https://ex%41mple.com", "https://münchen.example/ü", "https://例え.テスト",
+            "https://127.0.0.1", "https://[::1]", "https://[2001:db8::1]:8443/a", "https://user@[fe80::1%25en0]/",
+        )
+        for (url in wellFormed) assertTrue(url, ProfileFormRules.isAllowed(url))
+        val malformed = listOf(
+            // The port.
+            "https://example.com:abc/", "https://example.com:80a", "https://example.com:-1/", "https://example.com:80:80/", "https://example.com:٨٠/", "https://[::1]:abc/",
+            // No host, or none but credentials.
+            "https:", "https:example.com", "https:/example.com", "https:///a", "https://?a", "https://#a", "https://:80/", "https://user@", "https://user:pass@/a", "https://user@:80",
+            // The brackets.
+            "https://[::1", "https://[::1/a", "https://::1]/", "https://[::1]a/", "https://a[::1]/", "https://[::1]]/", "https://[a/b]", "https://[: :1]/", "https://[abc",
+            // The name.
+            "https://exa mple.com", "https://example.com /", "https://exa<mple.com", "https://exa\\mple.com", "https://example%zz.com", "https://mün chen.example", "httpſ://example.com",
+        )
+        for (url in malformed) {
+            assertFalse(url, ProfileFormRules.isAllowed(url))
+            assertEquals(url, emptyList<ProfileLink>(), ProfileLink.of(listOf(NexusUserLink("site", url))))
+        }
     }
 
     @Test

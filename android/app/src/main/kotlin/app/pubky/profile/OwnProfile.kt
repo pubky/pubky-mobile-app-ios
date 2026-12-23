@@ -7,6 +7,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import app.pubky.nexus.NexusReader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.plus
 
 /** Why a change of the profile failed, in the words to show. No two are equal: the same one again is told again. */
 class ProfileFailure(@param:StringRes val message: Int)
@@ -24,6 +28,9 @@ class OwnProfile(
 ) {
     private var failure: ProfileFailure? by mutableStateOf(null)
     private var isToBeShown by mutableStateOf(false)
+
+    /** Where the forms open what is picked. Unlike [scope] it is over with the login. */
+    private val pickScope = scope + SupervisorJob(scope.coroutineContext[Job])
 
     val status = ProfileStatusModel(writes, reader, scope) { failure = it }
 
@@ -47,6 +54,7 @@ class OwnProfile(
         writes,
         saved,
         scope,
+        pickScope,
         avatars,
         onSaved = {
             if (reader.isOpen) {
@@ -57,6 +65,9 @@ class OwnProfile(
         },
         onFailure = { failure = it },
     )
+
+    /** The login has ended. A picture still being opened is dropped; a save finds out by itself. */
+    fun end() = pickScope.cancel()
 }
 
 /** The login's [OwnProfile]; null where nothing can be written, and the own profile is only read there. */

@@ -2034,8 +2034,9 @@ its Links: the name, the bio, the links with "Add link", and the avatar. Where n
 - **Leaving** is iOS's: Cancel and back drop what was typed without a question, and Cancel is off while a save is under way. A rotation keeps the form and the "Add link" sheet with what is in them; after
   process death the form starts anew.
 - **A new avatar** is one picture from the system's photo picker, taken in as an [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy
-  deleted. `AvatarCropScreen` cuts a square out of it behind a circle: dragged, spread up to three times, or with Done alone the largest square in the middle. The square goes through
-  `PicturePreparer`, so what is uploaded has no metadata, and up it goes through `AttachmentUploadService` before the profile that names it. A refused save keeps the crop for the next try.
+  deleted. A pick that is still loading is cancelled, and what there is of its copy deleted, by the next pick, "Remove", leaving the form and the login's end. `AvatarCropScreen`
+  cuts a square out of it behind a circle: dragged, spread up to three times, or with Done alone the largest square in the middle. The square goes through `PicturePreparer`, so
+  what is uploaded has no metadata, and up it goes through `AttachmentUploadService` before the profile that names it. A refused save keeps the crop for the next try.
 - **Its file** (in `AttachmentScratch`) is what the form, the header and the viewer's cards draw until the login ends, as Nexus's address of an avatar is the same until it has the new one. It is
   deleted when another replaces it, it is removed, the form is left without saving, or the login ends, and by the purges at the process's start and a sign-out. In memory it is kept under its
   random name, so it is never drawn for another picture or another account.

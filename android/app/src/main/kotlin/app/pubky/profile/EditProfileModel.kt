@@ -35,12 +35,17 @@ import java.util.Locale
  * It works in [scope], the login's, so a save goes on when the screen is left or rebuilt, and reports through [onSaved] or [onFailure].
  * Once the login has ended nothing more is written, shown or told. Whoever shows the form calls [leave] when it is gone for good. On the
  * main thread.
+ *
+ * A pick is opened in [pickScope] and cancelled as soon as nobody waits for it, since the provider may never finish and what it has given
+ * so far is the original, with the place in it: by the next pick, [removeAvatar], [leave], and the login's end, which cancels [pickScope].
+ * A crop being written and a save are not cancelled.
  */
 class EditProfileModel internal constructor(
     private val reader: NexusReader,
     private val writes: ProfileWrites,
     private val saved: SavedProfile,
     private val scope: CoroutineScope,
+    private val pickScope: CoroutineScope,
     /** Null leaves the avatar as it is. */
     private val avatars: AvatarTools?,
     private val onSaved: () -> Unit,
@@ -111,11 +116,16 @@ class EditProfileModel internal constructor(
     var newLink by mutableStateOf(NewLink(rules, limits))
         private set
 
-    /** Picks being opened and crops being written. A save waits for them. */
-    private var avatarJobs by mutableIntStateOf(0)
+    /** A save waits for the pick being opened and the crops being written. */
+    private var isOpeningPick by mutableStateOf(false)
+    private var cropsBeingWritten by mutableIntStateOf(0)
 
-    /** The last pick alone counts. */
+    /** The last pick alone counts, and none that was dropped. */
     private var picks = 0
+    private var opening: Job? = null
+
+    /** The last crop alone counts, and none from before a removal. */
+    private var crops = 0
     private var rowIds = 0
     private var hasLeft = false
 
@@ -134,7 +144,7 @@ class EditProfileModel internal constructor(
     private var loading: Job? = null
 
     val canChangeAvatar: Boolean get() = avatars != null
-    val isPreparingAvatar: Boolean get() = avatarJobs > 0
+    val isPreparingAvatar: Boolean get() = isOpeningPick || cropsBeingWritten > 0
     val canAddLink: Boolean get() = links.size < limits.linksMaxCount
 
     val canSubmit: Boolean
@@ -223,29 +233,45 @@ class EditProfileModel internal constructor(
         return true
     }
 
-    /** A picture was picked. The last pick counts; one that is not open before a save began is dropped. */
+    /** A picture was picked. It takes the place of one that is still being opened. */
     fun pick(content: PickedContent) {
         val tools = avatars ?: return
-        if (isSaving) return
-        picks += 1
+        if (isSaving || hasLeft || !reader.isOpen) return
+        dropPick()
         val pick = picks
         avatarError = null
-        prepareAvatar {
-            val opened = tools.open(content)
-            if (pick != picks || isSaving || hasLeft || !reader.isOpen) {
-                (opened as? AvatarPick.Opened)?.source?.release()
-                return@prepareAvatar
-            }
-            when (opened) {
-                is AvatarPick.Opened -> {
-                    pendingCrop?.release()
-                    pendingCrop = opened.source
-                }
-                AvatarPick.NotAPicture -> avatarError = R.string.edit_profile_avatar_invalid
-                AvatarPick.TooLarge -> avatarError = R.string.edit_profile_avatar_too_large
-                AvatarPick.NotLoaded -> Unit
+        isOpeningPick = true
+        opening = pickScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                show(tools.open(content), pick)
+            } finally {
+                if (pick == picks) isOpeningPick = false
             }
         }
+    }
+
+    private fun show(opened: AvatarPick, pick: Int) {
+        if (pick != picks || !reader.isOpen) {
+            (opened as? AvatarPick.Opened)?.source?.release()
+            return
+        }
+        when (opened) {
+            is AvatarPick.Opened -> {
+                pendingCrop?.release()
+                pendingCrop = opened.source
+            }
+            AvatarPick.NotAPicture -> avatarError = R.string.edit_profile_avatar_invalid
+            AvatarPick.TooLarge -> avatarError = R.string.edit_profile_avatar_too_large
+            AvatarPick.NotLoaded -> Unit
+        }
+    }
+
+    /** Ends the pick being opened, if there is one: its provider is cancelled and what it gave is deleted. */
+    private fun dropPick() {
+        picks += 1
+        isOpeningPick = false
+        opening?.cancel()
+        opening = null
     }
 
     /** The crop screen's Done. If nothing can be written the avatar stays as it was. */
@@ -253,18 +279,25 @@ class EditProfileModel internal constructor(
         val tools = avatars ?: return
         val source = pendingCrop ?: return
         pendingCrop = null
-        prepareAvatar {
-            val picture = try {
-                tools.cut(source, area)
+        crops += 1
+        val crop = crops
+        cropsBeingWritten += 1
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val picture = try {
+                    tools.cut(source, area)
+                } finally {
+                    source.release()
+                } ?: return@launch
+                if (crop != crops || hasLeft || !reader.isOpen) {
+                    tools.remove(picture)
+                    return@launch
+                }
+                removePicked()
+                avatar = Avatar.Picked(picture)
             } finally {
-                source.release()
-            } ?: return@prepareAvatar
-            if (hasLeft || !reader.isOpen) {
-                tools.remove(picture)
-                return@prepareAvatar
+                cropsBeingWritten -= 1
             }
-            removePicked()
-            avatar = Avatar.Picked(picture)
         }
     }
 
@@ -273,9 +306,14 @@ class EditProfileModel internal constructor(
         pendingCrop = null
     }
 
-    /** The next save leaves the profile without a picture. On the homeserver the old file stays, as on web and iOS. */
+    /**
+     * The next save leaves the profile without a picture, also when one was still being opened or cropped. On the homeserver the old file
+     * stays, as on web and iOS.
+     */
     fun removeAvatar() {
         if (isSaving) return
+        dropPick()
+        crops += 1
         removePicked()
         avatar = Avatar.Removed
         avatarError = null
@@ -283,17 +321,6 @@ class EditProfileModel internal constructor(
 
     private fun removePicked() {
         (avatar as? Avatar.Picked)?.let { avatars?.remove(it.picture) }
-    }
-
-    private fun prepareAvatar(work: suspend () -> Unit) {
-        avatarJobs += 1
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                work()
-            } finally {
-                avatarJobs -= 1
-            }
-        }
     }
 
     /** Checks everything, then saves what was changed. Whether that began. */
@@ -387,6 +414,7 @@ class EditProfileModel internal constructor(
     /** The form is gone for good. A save under way goes on; a picture that no save needs is deleted. */
     fun leave() {
         hasLeft = true
+        dropPick()
         cancelCrop()
         if (!isSaving) removePicked()
     }

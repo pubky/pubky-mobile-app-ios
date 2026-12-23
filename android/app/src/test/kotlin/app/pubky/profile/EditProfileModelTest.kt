@@ -1,6 +1,9 @@
 package app.pubky.profile
 
 import app.pubky.R
+import app.pubky.attachments.AttachmentIntake
+import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.PreparationException
 import app.pubky.compose.VIEWER
 import app.pubky.home.LoadPhase
@@ -12,10 +15,12 @@ import app.pubky.rustadapter.ProfileLinkValue
 import app.pubky.session.FakeSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -452,7 +457,8 @@ class EditProfileModelTest {
     fun theLastPickCountsAndASaveWaitsForIt() = onRig { rig ->
         val slow = CompletableDeferred<AvatarPick>()
         val form = rig.form()
-        rig.avatars.opens = { slow.await() }
+        // One that is too far to be cancelled.
+        rig.avatars.opens = { withContext(NonCancellable) { slow.await() } }
         form.pick(FakePick())
         assertFalse(form.canSubmit || form.save())
         rig.avatars.opens = { AvatarPick.Opened(FakeAvatarTools.Source()) }
@@ -462,6 +468,86 @@ class EditProfileModelTest {
         slow.complete(AvatarPick.Opened(late))
         runCurrent()
         assertTrue(late.isReleased && shown != null && form.pendingCrop === shown)
+    }
+
+    /** What a provider that hangs has given by then is the original, with the place in it. [end] is what nobody waits for it after. */
+    private fun assertEndsAStalledPick(end: (ProfileRig, EditProfileModel) -> Unit) = onRig { rig ->
+        val directory = disk.newFolder()
+        val intake = AttachmentIntake(AttachmentScratch(directory))
+        rig.avatars.opens = { intake.accept(it, PickOrigin.PHOTO_LIBRARY).let { AvatarPick.NotLoaded } }
+        val form = rig.form()
+        StalledPick().use { stalled ->
+            form.pick(stalled)
+            stalled.awaitStall(directory)
+            assertTrue(form.isPreparingAvatar && !form.canSubmit && !stalled.isCancelled)
+            end(rig, form)
+            runCurrent()
+            assertTrue("the provider is told", stalled.isCancelled)
+            assertEquals("while it still hangs", emptyList<String>(), directory.list().orEmpty().toList())
+            assertFalse(form.isPreparingAvatar)
+        }
+    }
+
+    @Test
+    fun leavingEndsAPickThatHangs() = assertEndsAStalledPick { _, form -> form.leave() }
+
+    @Test
+    fun theLoginsEndEndsAPickThatHangs() = assertEndsAStalledPick { rig, _ ->
+        rig.own.reader.close()
+        rig.profile.end()
+    }
+
+    @Test
+    fun aSecondPickEndsOneThatHangsAndCanBeSaved() = assertEndsAStalledPick { rig, form ->
+        rig.avatars.opens = { AvatarPick.Opened(FakeAvatarTools.Source()) }
+        form.pickAndCrop()
+        assertTrue(form.avatar is Avatar.Picked && form.canSubmit)
+    }
+
+    @Test
+    fun aRemovalEndsAPickThatHangsAndCanBeSaved() = assertEndsAStalledPick { _, form ->
+        form.removeAvatar()
+        assertTrue(form.avatar == Avatar.Removed && form.canSubmit)
+    }
+
+    @Test
+    fun aRemovedPictureIsNotBroughtBackByWhatWasStillBeingOpenedOrCropped() = onRig { rig ->
+        val slow = CompletableDeferred<AvatarPick>()
+        val form = rig.form()
+        rig.avatars.opens = { withContext(NonCancellable) { slow.await() } }
+        form.pick(FakePick())
+        form.removeAvatar()
+        val late = FakeAvatarTools.Source()
+        slow.complete(AvatarPick.Opened(late))
+        runCurrent()
+        assertTrue(late.isReleased && form.pendingCrop == null)
+
+        val cutting = CompletableDeferred<Unit>()
+        rig.avatars.cutting = { cutting.await() }
+        form.pickAndCrop()
+        form.removeAvatar()
+        assertFalse("a save waits for the crop", form.canSubmit)
+        cutting.complete(Unit)
+        runCurrent()
+        assertTrue(form.avatar == Avatar.Removed && form.canSubmit)
+        assertEquals(1, rig.avatars.cut.size)
+        assertEquals(rig.avatars.cut, rig.avatars.removed)
+    }
+
+    /** It is not cancelled, so that it can delete what it wrote. */
+    @Test
+    fun aCropBeingWrittenAsTheFormIsLeftOrTheLoginEndsIsFinishedAndDeleted() {
+        for (end in listOf<(ProfileRig, EditProfileModel) -> Unit>({ _, form -> form.leave() }, { rig, _ -> rig.own.reader.close().also { rig.profile.end() } })) onRig { rig ->
+            val cutting = CompletableDeferred<Unit>()
+            rig.avatars.cutting = { cutting.await() }
+            val form = rig.form()
+            form.pickAndCrop()
+            end(rig, form)
+            cutting.complete(Unit)
+            runCurrent()
+            assertEquals(1, rig.avatars.cut.size)
+            assertEquals(rig.avatars.cut, rig.avatars.removed)
+        }
     }
 
     @Test

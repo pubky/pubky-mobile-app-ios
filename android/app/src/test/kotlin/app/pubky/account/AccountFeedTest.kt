@@ -45,6 +45,7 @@ import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.PostVersion
 import app.pubky.profile.SavedProfile
+import app.pubky.profile.StalledPick
 import app.pubky.rustadapter.ProfileValue
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.session.FakeSession
@@ -829,6 +830,23 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             assertTrue(name, next.isEmpty)
             assertNull(name, next.picture(PUBKY))
             assertEquals(name, emptyList<String>(), folder.list().orEmpty().toList())
+        }
+    }
+
+    /** A refused grant purges nothing, so the pick itself has to end. */
+    @Test
+    fun anAvatarStillBeingPickedGoesWithItsLogin() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val session = restore(process, session())
+            val folder = disk.root.resolve("attachments")
+            StalledPick().use { stalled ->
+                process.composers.profile.edit().pick(stalled)
+                runCurrent()
+                stalled.awaitStall(folder)
+                end(process, session)
+                assertTrue(name, stalled.isCancelled)
+                assertEquals(name, emptyList<String>(), folder.list().orEmpty().toList())
+            }
         }
     }
 

@@ -27,9 +27,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 internal const val PROFILE_URL = "fake://$VIEWER/profile"
 
@@ -108,13 +112,16 @@ internal class FakeAvatarTools : AvatarTools {
     var opens: suspend (PickedContent) -> AvatarPick = { AvatarPick.Opened(Source()) }
     var uploads: suspend (PreparedAttachment) -> String = { "pubky://a/new${uploaded.size}" }
     val uploaded = mutableListOf<PreparedAttachment>()
+    var cutting: suspend () -> Unit = {}
     val cut = mutableListOf<PreparedAttachment>()
     val removed = mutableListOf<PreparedAttachment>()
 
     override suspend fun open(content: PickedContent) = opens(content)
 
-    override suspend fun cut(source: AvatarSource, area: CropArea): PreparedAttachment? =
-        PreparedAttachment(File("avatar${cut.size}"), "avatar${cut.size}", "image/jpeg", 3).also(cut::add)
+    override suspend fun cut(source: AvatarSource, area: CropArea): PreparedAttachment? {
+        cutting()
+        return PreparedAttachment(File("avatar${cut.size}"), "avatar${cut.size}", "image/jpeg", 3).also(cut::add)
+    }
 
     override suspend fun upload(picture: PreparedAttachment): String {
         uploaded += picture
@@ -133,6 +140,50 @@ internal class FakePick : PickedContent {
     override fun open(): InputStream = throw IOException()
 
     override fun cancel() = Unit
+}
+
+/** A photo whose provider gives the start of it and then nothing, not even when it is cancelled, until the test ends ([close]). */
+internal class StalledPick : PickedContent, AutoCloseable {
+    private val stalled = CountDownLatch(1)
+    private val ended = CountDownLatch(1)
+
+    @Volatile
+    var isCancelled = false
+        private set
+
+    override fun declared(): DeclaredFile? = null
+
+    override fun open(): InputStream = object : InputStream() {
+        private var isStarted = false
+
+        override fun read() = throw UnsupportedOperationException()
+
+        override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+            if (isStarted) {
+                stalled.countDown()
+                ended.await()
+                return -1
+            }
+            isStarted = true
+            return START.copyInto(buffer, offset).let { START.size }
+        }
+    }
+
+    override fun cancel() {
+        isCancelled = true
+    }
+
+    /** Waits until the provider hangs, with the start of the photo written to [directory]. */
+    fun awaitStall(directory: File) {
+        assertTrue("the provider was asked", stalled.await(10, TimeUnit.SECONDS))
+        assertEquals(listOf(START.size.toLong()), directory.listFiles().orEmpty().map { it.length() })
+    }
+
+    override fun close() = ended.countDown()
+
+    private companion object {
+        val START = byteArrayOf(-1, -40, -1, -31) + ByteArray(100)
+    }
 }
 
 internal fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

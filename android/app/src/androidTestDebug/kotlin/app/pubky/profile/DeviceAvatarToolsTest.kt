@@ -23,6 +23,9 @@ import app.pubky.attachments.TestPictures.webP
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,8 +36,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import kotlin.coroutines.CoroutineContext
 
 /** iOS `AvatarCropTests`, by reading the file that would be uploaded. */
 @RunWith(AndroidJUnit4::class)
@@ -45,10 +50,30 @@ class DeviceAvatarToolsTest {
     val folder = TemporaryFolder(app.cacheDir)
 
     private val directory by lazy { File(folder.root, "attachments") }
-    private val scratch by lazy { AttachmentScratch(directory) }
+    private val scratch by lazy { AttachmentScratch(directory) { Written(it) } }
+
+    /** Called once each, when work is about to start on its thread and when a file has been written. */
+    private var onWork: (() -> Unit)? = null
+    private var onWritten: (() -> Unit)? = null
+
+    private inner class Written(file: File) : FileOutputStream(file) {
+        override fun close() {
+            super.close()
+            onWritten?.also { onWritten = null }?.invoke()
+        }
+    }
+
+    private val dispatcher = object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            onWork?.also { onWork = null }?.invoke()
+            Dispatchers.Default.dispatch(context, block)
+        }
+    }
 
     /** Nobody is signed in: nothing is sent here. */
-    private val tools by lazy { DeviceAvatarTools(scratch, AttachmentUploadService(SessionHolder(), SessionLogin("nobody", epoch = 1), RustMediaFiles)) }
+    private val tools by lazy {
+        DeviceAvatarTools(scratch, AttachmentUploadService(SessionHolder(), SessionLogin("nobody", epoch = 1), RustMediaFiles), dispatcher)
+    }
 
     private class Bytes(private val bytes: ByteArray?) : PickedContent {
         override fun declared() = DeclaredFile("IMG_0001.jpg", null)
@@ -135,11 +160,27 @@ class DeviceAvatarToolsTest {
         assertEquals(emptyList<File>(), files())
     }
 
-    /** At a sign-out, say. */
+    /** At a sign-out, say: once the cut has begun and before its file is there, and once that is written and not yet sanitized. */
     @Test
     fun aPurgeWhileACropWaitsLeavesNothingBehindAfterIt() {
         val source = source(jpeg(marked(640, 480)))
-        val avatar = checkNotNull(source.cut())
+        var purges = 0
+        val purge = {
+            purges += 1
+            scratch.purge()
+        }
+        for (arrange in listOf({ onWork = purge }, { onWritten = purge })) {
+            arrange()
+            assertNull("no picture comes back", source.cut())
+            assertEquals(emptyList<File>(), files())
+        }
+        assertEquals("each during a cut", 2, purges)
+        assertEquals("the next is as good as any", listOf(checkNotNull(source.cut()).file), files())
+    }
+
+    @Test
+    fun aPurgeDeletesAnAvatarThatWasCropped() {
+        val avatar = checkNotNull(source(jpeg(marked(640, 480))).cut())
         scratch.purge()
         assertFalse(avatar.file.exists())
         assertEquals(emptyList<File>(), files())

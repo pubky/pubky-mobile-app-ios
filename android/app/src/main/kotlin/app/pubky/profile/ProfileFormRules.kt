@@ -5,6 +5,7 @@ import app.pubky.R
 import app.pubky.compose.ComposeRules
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.rustadapter.ProfileLinkValue
+import java.net.IDN
 import java.util.Locale
 
 /** What is wrong with a field, in the words under it, with the limit those name. */
@@ -66,9 +67,9 @@ class ProfileFormRules(private val limits: ProfileLimits) {
 
         private val HANDLE = Regex("@?([A-Za-z0-9_]{1,15})")
 
-        /** A host behind the scheme, perhaps after credentials. */
-        private val WEB = Regex("https?://(?:[^/?#@]*@)?[^/?#@:\\s][^/?#\\s]*(?:[/?#].*)?", RegexOption.IGNORE_CASE)
-        private val DIRECT = Regex("(?:mailto|tel):.*", RegexOption.IGNORE_CASE)
+        /** What RFC 3986 lets a host hold as it is, beside letters, digits and `%` with two hexadecimal digits. */
+        private const val HOST_MARKS = "-._~!$&'()*+,;="
+        private val ESCAPE = Regex("%[0-9A-Fa-f]{2}")
 
         /** The rows the form starts with. */
         fun rowsOf(details: NexusUserDetails): List<ProfileLinkValue> =
@@ -88,13 +89,53 @@ class ProfileFormRules(private val limits: ProfileLimits) {
         fun saved(rows: List<ProfileLinkValue>): List<ProfileLinkValue> =
             rows.map { it.copy(url = savedUrl(it)) }.filter { it.url.isNotEmpty() }
 
-        /** A web address with a host, `mailto:` or `tel:`: what the profile's Links section opens. */
+        /**
+         * A web address with a host, `mailto:` or `tel:`. The profile's Links section has its own, narrower rule for what it opens
+         * ([ProfileLink.of]).
+         */
         fun isAllowed(url: String): Boolean {
             val value = ComposeRules.trimmed(url)
-            // The patterns fold Unicode case, and `ſ` is no `s`.
-            val scheme = value.substringBefore(':')
-            return scheme.all { it.code < 128 } && value.none { it.isISOControl() } && (WEB.matches(value) || DIRECT.matches(value))
+            val scheme = value.substringBefore(':', missingDelimiterValue = "").lowercase(Locale.ROOT)
+            if (value.any { it.isISOControl() }) return false
+            return when (scheme) {
+                "http", "https" -> hasHost(value.substring(scheme.length + 1))
+                "mailto", "tel" -> true
+                else -> false
+            }
         }
+
+        /**
+         * Whether [rest], what follows the scheme, starts with a well-formed authority that names a host. Taken apart as iOS's `URLComponents`
+         * does it: credentials up to the last `@`, a host or an address in brackets, and a port of digits, which may be empty.
+         */
+        private fun hasHost(rest: String): Boolean {
+            if (!rest.startsWith("//")) return false
+            val authority = rest.drop(2).takeWhile { it !in "/?#" }
+            val hostAndPort = authority.substringAfterLast('@')
+            val bracket = if (hostAndPort.startsWith('[')) hostAndPort.indexOf(']') else -1
+            val host = if (bracket >= 0) hostAndPort.take(bracket + 1) else hostAndPort.substringBefore(':')
+            val port = hostAndPort.drop(host.length)
+            if (port.isNotEmpty() && (port[0] != ':' || !port.drop(1).all { it in '0'..'9' })) return false
+            return if (bracket >= 0) isLiteral(host.substring(1, bracket)) else isName(host)
+        }
+
+        /** Between brackets. As on iOS its characters are checked and not whether they make an address; a zone (`%en0`) can be any. */
+        private fun isLiteral(address: String): Boolean = address.substringBefore('%').all { it == ':' || isHostCharacter(it) }
+
+        private fun isName(host: String): Boolean {
+            val ascii = if (host.all { it.code < 128 }) {
+                host
+            } else {
+                try {
+                    IDN.toASCII(host, IDN.ALLOW_UNASSIGNED)
+                } catch (_: IllegalArgumentException) {
+                    return false
+                }
+            }
+            return ascii.isNotEmpty() && ascii.replace(ESCAPE, "").all(::isHostCharacter)
+        }
+
+        private fun isHostCharacter(char: Char) = char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in HOST_MARKS
 
         /** The first [units] of [text], never half of a pair. */
         fun capped(text: String, units: Int): String = when {

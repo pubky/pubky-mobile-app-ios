@@ -156,6 +156,7 @@ class Composers(
         close()
         notice = null
         deletion = null
+        profile.end()
         ownPosts.deleteFiles()
         ownPosts.profile.end()
     }
