@@ -19,6 +19,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** An attachment and the address it will have, which its bytes and type alone decide. Nothing has been sent. */
 data class DescribedAttachment(
+    /** The login it was described in, and the only one it is uploaded as. */
+    val login: SessionLogin,
     val attachment: PreparedAttachment,
     /** `pubky://{owner}/pub/social/v1/files/{hash}.{ext}`: what the post names. */
     val url: String,
@@ -28,6 +30,8 @@ data class DescribedAttachment(
 
 /** An attachment the homeserver has accepted. */
 data class UploadedAttachment(
+    /** The login it was uploaded in, and the only one it is rolled back as: what was absent then may be another post's by the next. */
+    val login: SessionLogin,
     val attachment: PreparedAttachment,
     val url: String,
     /**
@@ -60,7 +64,7 @@ class AttachmentUploadService(
         if (!holder.isCurrent(login)) throw WriteException.NotSignedIn()
         return attachments.map { attachment ->
             try {
-                DescribedAttachment(attachment, files.describe(login.owner, attachment.file.path, attachment.mimeType).url)
+                DescribedAttachment(login, attachment, files.describe(login.owner, attachment.file.path, attachment.mimeType).url)
             } catch (_: GrantException.NotFound) {
                 throw PreparationException(PreparationException.Reason.UNREADABLE)
             } catch (error: GrantException) {
@@ -74,8 +78,11 @@ class AttachmentUploadService(
      *
      * After a failure no other upload starts, but those under way are waited for; then the first failure in the order of the attachments
      * is thrown. What was stored stays, as on web and iOS: the next attempt finds it there.
+     *
+     * [WriteException.NotSignedIn], with nothing sent, if any of them was described in another login, also one of the same pubky.
      */
     suspend fun upload(attachments: List<DescribedAttachment>): List<UploadedAttachment> {
+        if (attachments.any { it.login != login }) throw WriteException.NotSignedIn()
         val slots = Semaphore(WIDTH)
         val hasFailed = AtomicBoolean()
         val outcomes = coroutineScope {
@@ -95,7 +102,7 @@ class AttachmentUploadService(
         }.filterNotNull()
         outcomes.firstNotNullOfOrNull { it.failure }?.let { throw it }
         val wasAbsent = outcomes.associate { it.url to it.wasAbsent }
-        return attachments.map { UploadedAttachment(it.attachment, it.url, wasAbsent.getValue(it.url)) }
+        return attachments.map { UploadedAttachment(login, it.attachment, it.url, wasAbsent.getValue(it.url)) }
     }
 
     private class Outcome(val url: String, val wasAbsent: Boolean, val failure: WriteException? = null)
@@ -117,9 +124,15 @@ class AttachmentUploadService(
     /**
      * Deletes the files of a post that was definitely refused, but only those the homeserver did not have before. Best effort: up to
      * [DELETE_ATTEMPTS] requests for each, [DELETE_PAUSE] times the attempt apart. Answers the addresses that are gone.
+     *
+     * If any of them was uploaded in another login, also one of the same pubky, nothing is sent and the answer is empty, as after a
+     * sign-out: the files stay.
      */
-    suspend fun rollback(attachments: List<UploadedAttachment>): Set<String> =
-        attachments.groupBy { it.url }.filterValues { same -> same.all { it.wasAbsent } }.keys.filterTo(mutableSetOf()) { deleteOne(it) }
+    suspend fun rollback(attachments: List<UploadedAttachment>): Set<String> {
+        if (attachments.any { it.login != login }) return emptySet()
+        return attachments.groupBy { it.url }.filterValues { same -> same.all { it.wasAbsent } }.keys
+            .filterTo(mutableSetOf()) { deleteOne(it) }
+    }
 
     private suspend fun deleteOne(url: String): Boolean {
         for (attempt in 1..DELETE_ATTEMPTS) {

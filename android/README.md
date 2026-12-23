@@ -1853,7 +1853,8 @@ made with those addresses, `upload` stores the files, and the caller sends the p
 - Attachments with the same bytes and type have one address, and are one upload and one rollback. iOS uploads each of them: two that
   start together can both find the file absent, PUT it at the same time and delete it twice.
 - Everything runs through `SessionHolder.perform` for the login it was made for, so after a sign-out nothing more is sent, not even once the
-  same account is back.
+  same account is back. What `describe` and `upload` answer names that login too, and a service for another refuses to upload it and
+  rolls nothing of it back.
 
 When to roll back, that a post sent again never is, and the table of the files a post owns belong to the slice that joins this to the post.
 

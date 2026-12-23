@@ -86,7 +86,7 @@ class AttachmentUploadServiceTest {
         assertEquals(listOf(url("a"), url("b")), session.probes)
         assertEquals(listOf(put("a"), put("b")), session.writes)
         assertEquals(
-            listOf(UploadedAttachment(attachment("a"), url("a"), true), UploadedAttachment(attachment("b"), url("b"), false)),
+            listOf(UploadedAttachment(login, attachment("a"), url("a"), true), UploadedAttachment(login, attachment("b"), url("b"), false)),
             uploaded,
         )
         for (printed in uploaded + service.describe(attachments("a")) + uploaded.map { it.attachment }) {
@@ -261,6 +261,25 @@ class AttachmentUploadServiceTest {
         assertFails<WriteException.NotSignedIn> { service.upload(described) }
         assertEquals(emptySet<String>(), service.rollback(uploaded))
         assertTrue(session.probes.isEmpty() && session.writes.isEmpty())
+    }
+
+    @Test
+    fun whatAnEarlierLoginMadeIsNotSentAsTheNextOfTheSamePubky() = runTest {
+        val described = service.describe(attachments("a", "b"))
+        val uploaded = service.upload(described)
+        assertTrue(uploaded.all { it.wasAbsent })
+
+        val next = FakeSession().apply { stored += session.stored }
+        val nextService = AttachmentUploadService(holder, holder.install(next), files)
+        val own = nextService.describe(attachments("c"))
+        assertFails<WriteException.NotSignedIn> { nextService.upload(described) }
+        assertFails<WriteException.NotSignedIn> { nextService.upload(own + described) }
+        assertEquals(emptySet<String>(), nextService.rollback(uploaded))
+        assertTrue(next.probes.isEmpty() && next.writes.isEmpty())
+
+        // Described again, they are this login's, and were there before it.
+        assertEquals(emptySet<String>(), nextService.rollback(nextService.upload(nextService.describe(attachments("a", "b")))))
+        assertEquals(setOf(url("a"), url("b")), next.stored.keys)
     }
 
     @Test
