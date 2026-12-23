@@ -158,6 +158,11 @@ private fun VideoControls(file: NexusFileDetails, playback: MediaPlayback, engin
     var held by remember(engine) { mutableStateOf<Float?>(null) }
     val shown = held ?: if (length == null) 0f else (position.toFloat() / length).coerceIn(0f, 1f)
     val slider = remember(engine) { SliderState() }
+    val colours = SliderDefaults.colors(
+        thumbColor = PubkyColors.Foreground,
+        activeTrackColor = PubkyColors.Foreground,
+        inactiveTrackColor = PubkyColors.MutedForeground,
+    )
     slider.value = shown
     val label = stringResource(R.string.media_position)
     val spoken = if (length == null) "" else stringResource(R.string.media_position_of, clock((shown * length).toLong()), clock(length))
@@ -175,11 +180,18 @@ private fun VideoControls(file: NexusFileDetails, playback: MediaPlayback, engin
                 held = null
             },
             enabled = length != null,
-            colors = SliderDefaults.colors(
-                thumbColor = PubkyColors.Foreground,
-                activeTrackColor = PubkyColors.Foreground,
-                inactiveTrackColor = PubkyColors.MutedForeground,
-            ),
+            colors = colours,
+            // A plain one, as on iOS: Material would leave a gap around the thumb and draw a dot at the end.
+            track = {
+                SliderDefaults.Track(
+                    it,
+                    enabled = length != null,
+                    colors = colours,
+                    drawStopIndicator = null,
+                    thumbTrackGapSize = 0.dp,
+                    trackInsideCornerSize = 0.dp,
+                )
+            },
             modifier = Modifier.weight(1f).testTag(TestTags.mediaSeek(file.uri)).semantics {
                 contentDescription = label
                 stateDescription = spoken

@@ -1,5 +1,6 @@
 package app.pubky.media
 
+import androidx.compose.ui.unit.dp
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusFileUrls
 import org.junit.Assert.assertEquals
@@ -55,6 +56,15 @@ class ViewedMediaTest {
         assertEquals(0, holder.shown?.start)
         holder.update(POST, listOf(pictures[4], notes))
         assertNull("the one on screen is gone", holder.shown)
+    }
+
+    /** A page of 800 x 360 dp is a phone on its side: the video is as high as the page. On one of 411 x 914 dp it ends far above its foot. */
+    @Test
+    fun aVideosControlsStayOverTheSystemsBarAndTheCounterOnlyWhereItReachesThem() {
+        assertEquals(68.dp, controlsInset(width = 800.dp, height = 360.dp, taken = 68.dp))
+        assertEquals(0.dp, controlsInset(width = 411.dp, height = 914.dp, taken = 68.dp))
+        // 320 dp high on a page of 400: 40 dp are free under it.
+        assertEquals(28.dp, controlsInset(width = 512.dp, height = 400.dp, taken = 68.dp))
     }
 
     private companion object {
