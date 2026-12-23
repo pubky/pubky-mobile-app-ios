@@ -1385,9 +1385,8 @@ The bootstrap and bookmarks come in later slices.
 
 ### Nexus cache
 
-`NexusCache` is the iPhone app's `NexusCache` (`../PubkyApp/Nexus/NexusCache.swift`) without its file table, which
-comes with deletions. `NexusRepository`'s `cached…` reads answer from it alone; its `fetch…` reads ask Nexus and store
-what iOS stores.
+`NexusCache` is the iPhone app's `NexusCache` (`../PubkyApp/Nexus/NexusCache.swift`). `NexusRepository`'s
+`cached…` reads answer from it alone; its `fetch…` reads ask Nexus and store what iOS stores.
 
 - Entries are JSON files in `nexus-cache/` under `Context.cacheDir` (`NexusCache.DIRECTORY_NAME`), which the system may
   purge and which is never backed up. There must be one live instance per directory: the lock, the owner and the
@@ -1414,6 +1413,9 @@ what iOS stores.
   `activate` reads it in its own locked step, and wipes the cache when it is missing, since the pages would show those people's pictures.
   When it cannot be saved, its old file is deleted; if that fails too, the pages stay in memory only, never on disk beside an older
   record. Every later fetch tries to save it again.
+- The file table is iOS's: which blob each of the viewer's own 0.x file records names, from every post read from Nexus or the cache, a repost's
+  original included. It is in memory only, `trimMemory()` leaves it, a wipe empties it, and [the clean-up after a deletion](#files-of-a-deleted-post)
+  asks it. iOS records its uploads there too; Android's are all v1 files, which that never deletes.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
 - What that lets a reader see offline: the first page of each Home filter and profile list read before, each post opened (with its
@@ -2076,8 +2078,7 @@ the login it was made in, and the service of any other login refuses it and its 
    `publish` writes it as a new version file beside the older ones.
 5. `prepareArticle` and `prepareArticleEdit` do the same for an [article](#writing-articles).
 6. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
-   call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
-   iOS and web delete them once the deletion of a post nothing pointed at was accepted.
+   call goes on after a failure. The post's old files go after it ([Files of a deleted post](#files-of-a-deleted-post)); its v1 files stay.
 
 Failures are `WriteException`s, by what the user can do: sign in again, try again, free some space, or change the post.
 
@@ -2280,6 +2281,31 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   late could still land after a deletion, as on iOS. iOS keeps the two apart by its screens alone; web queues them.
 
 Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
+
+### Files of a deleted post
+
+`LegacyFileDeletion` (`app.pubky.attachments`) is iOS's `FileDeletionService`. Once the homeserver has accepted the deletion of a post that nothing
+points at, it deletes the 0.x files that post had. A post that stays as a placeholder keeps its files.
+
+- **A social v1 file is never deleted.** Its address comes from its content, so another post, a cover or the avatar can have the same one. iOS skips
+  them for that reason too. Web deletes one after it has looked through the profile and the posts for it, and leaves 0.x files.
+- A 0.x file is a record that names a blob. The blob goes first and then the record, one file after the other. A blob that another known record names
+  stays, and a record whose blob could not be deleted stays with it. Only the viewer's own records and blobs are asked for, spelled as the crate
+  builds them (`LegacyFileAddresses`).
+- Which blob a record names comes from the post as it was loaded, then from the [cache](#nexus-cache), then from the record on the homeserver. One
+  that is gone or cannot be read is left alone.
+- It is best effort: up to three requests for each file, 500 ms and then 1 s apart, a 404 counting as done. Nothing is shown, a failure never brings the
+  post back, and the success of the deletion is told before it starts.
+- All of it is sent as the login that deleted the post, and nothing once that has ended or the cache was cleared. iOS keeps the session it read at the
+  start, and there the record of a blob already deleted still goes. A list that brings the post as a tombstone while its deletion is on the way also
+  keeps the files, as something points at it after all.
+
+Known limits, as on iOS: a record seen only by an earlier process protects its blob only once a cached page with it was read again, and a post whose last
+reply, repost or tag the viewer has just taken away can stay a placeholder and keep its files. The synthetic feed's viewer has no post with a file, so
+the clean-up is wired for a real account only.
+
+Tests: `LegacyFileDeletionTest`, `NexusCacheTest`, `NexusRepositoryCacheTest` and `AccountFeedTest` (JVM); `LegacyFileAddressesContractTest` for the
+crate's addresses (CI's emulator).
 
 ### Following
 

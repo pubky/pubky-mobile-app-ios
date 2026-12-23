@@ -4,9 +4,13 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import app.pubky.Feed
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.attachments.DeclaredFile
+import app.pubky.attachments.FakeLegacyFileAddresses
 import app.pubky.attachments.FakeMediaFiles
 import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.PickedContent
+import app.pubky.attachments.blobUri
+import app.pubky.attachments.legacyFile
+import app.pubky.attachments.withFiles
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
@@ -184,7 +188,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             private set
 
         private fun countedComposers(): Composers.Factory {
-            val factory = graph.composers(FakeSocialObjects(), FakeMediaFiles())
+            val factory = graph.composers(FakeSocialObjects(), FakeMediaFiles(), FakeLegacyFileAddresses)
             return Composers.Factory { reader, ownPosts, login -> factory.composers(reader, ownPosts, login).also { composersMade++ } }
         }
 
@@ -362,6 +366,16 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             assertFalse(posts.deleted.isDeleted(shown))
         }
         assertEquals("the page of the new login stays", ids("NEW"), feed.reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull?.posts?.map { it.id })
+    }
+
+    /** What the account is made of has the clean-up, for its own login ([app.pubky.attachments.LegacyFileDeletionTest] has the rules). */
+    @Test
+    fun theOldFilesOfADeletedPostGoAfterItAsTheSignedInAccount() = onProcess { process ->
+        val session = restore(process, session())
+        val file = legacyFile("FA", blobUri("BA", PUBKY), PUBKY)
+        assertTrue(checkNotNull(process.feed?.composers).delete(nexusPost("D", PUBKY).withFiles(listOf(file))))
+        runCurrent()
+        assertEquals(listOf("fake://$PUBKY/old/D", file.src, file.uri), session.writes.map { it.url })
     }
 
     @Test

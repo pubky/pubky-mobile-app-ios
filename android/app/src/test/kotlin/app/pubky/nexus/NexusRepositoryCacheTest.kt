@@ -96,6 +96,36 @@ class NexusRepositoryCacheTest {
     private suspend fun App.cachedUserDetails(pubky: String): NexusUserDetails? =
         cache.read(NexusRepository.Key.user(pubky), NexusUserDetails.serializer())?.value
 
+    // Whose blob a file has (iOS `FileTableTests`)
+
+    /** P1 is A's and has a file, and so has P5, B's, which P4 reposts. */
+    @Test
+    fun everyReadOfPostsRecordsTheViewersOwnFilesThoseOfARepostedPostIncluded() = test {
+        for ((author, id) in listOf(AUTHOR_A to "0FX00000000F1", AUTHOR_B to "0FX00000000F2")) {
+            val own = Fixtures.legacyFileUri(author, id)
+            suspend fun App.assertKnows(isKnown: Boolean, how: String) {
+                val known = listOf(AUTHOR_A to "0FX00000000F1", AUTHOR_B to "0FX00000000F2")
+                    .mapNotNull { (owner, file) -> cache.blobOf(Fixtures.legacyFileUri(owner, file), cache.epoch()) }
+                assertEquals(how, if (isKnown) listOf("pubky://$author/pub/pubky.app/blobs/0FX00000000Z1") else emptyList(), known)
+            }
+
+            val first = launchApp(viewer = author)
+            val page = first.repository.fetchTimeline(filter, author)
+            first.assertKnows(true, "fetched")
+
+            suspend fun relaunched(read: suspend (NexusRepository) -> Unit) = launchApp(first.directory, author, offline).also {
+                it.assertKnows(false, "nothing was read yet")
+                read(it.repository)
+            }.assertKnows(true, "cached")
+            relaunched { it.cachedTimeline(filter, author) }
+            val post = page.posts.first { post -> (post.attachments + post.original?.attachments.orEmpty()).any { it.uri == own } }
+            first.cache.write(NexusRepository.Key.post(post.id, author), TimelinePost.serializer(), post, first.cache.epoch())
+            first.cache.write(NexusRepository.Key.replies("x:y", author), TimelinePage.serializer(), page, first.cache.epoch())
+            relaunched { it.cachedPost(post.id, author) }
+            relaunched { it.cachedReplies("x:y", author) }
+        }
+    }
+
     // Keys
 
     @Test

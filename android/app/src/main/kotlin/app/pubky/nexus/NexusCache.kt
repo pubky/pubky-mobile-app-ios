@@ -63,8 +63,8 @@ sealed interface LocalFirstRead<out T> {
 }
 
 /**
- * The local-first read cache: the iPhone app's `NexusCache` (`PubkyApp/Nexus/NexusCache.swift`) without its file table
- * (the deletions that read it come later). Entries are JSON files in [directory], which the app puts under
+ * The local-first read cache: the iPhone app's `NexusCache` (`PubkyApp/Nexus/NexusCache.swift`), with its file
+ * table ([recordFiles]). Entries are JSON files in [directory], which the app puts under
  * `Context.cacheDir` (the system may purge it), fronted by an in-memory layer bounded in bytes, least recently used out
  * first, that [trimMemory] empties. Reads never touch the network; [NexusRepository] decides when a stale entry must be
  * refreshed.
@@ -103,6 +103,12 @@ class NexusCache(
     // Guarded by [mutex]. Access order: iteration starts at the least recently used entry.
     private val memory = LinkedHashMap<String, MemoryEntry>(16, 0.75f, true)
     private var memoryBytes = 0
+
+    /**
+     * The blob of each 0.x file record of the owner's that was read since the process started, by the record's address. In memory only, and not
+     * emptied by [trimMemory]: a forgotten record could let a blob go that another post still shows.
+     */
+    private val blobs = HashMap<String, String>()
 
     /** Whether the record last stored first ([writeAll]) is newer than its file, or has none: it is stored again until it is saved. */
     private var firstIsUnsaved = false
@@ -278,6 +284,29 @@ class NexusCache(
     }
 
     /**
+     * Remembers which blob each of [files] names, of those that are [owner]'s: no other can share a blob that [owner] deletes. Nothing when the
+     * cache has moved on from [epoch], as for the three below.
+     */
+    suspend fun recordFiles(files: Collection<NexusFileDetails>, owner: String?, epoch: Long) {
+        val own = files.filter { owner != null && it.src.startsWith("pubky://$owner/") }
+        if (own.isEmpty()) return
+        locked { if (epoch == epochCounter.get()) own.associateTo(blobs) { it.uri to it.src } }
+    }
+
+    /** The blob the file record at [url] names, if it was recorded. */
+    suspend fun blobOf(url: String, epoch: Long): String? = locked { if (epoch == epochCounter.get()) blobs[url] else null }
+
+    /** Whether a recorded file that is not one of [outside] names [blob]; true also when that is no longer known. */
+    suspend fun isBlobUsed(blob: String, outside: Set<String>, epoch: Long): Boolean = locked {
+        epoch != epochCounter.get() || blobs.any { (url, used) -> used == blob && url !in outside }
+    }
+
+    /** The file record at [url] was deleted. */
+    suspend fun forgetFile(url: String, epoch: Long) = locked {
+        if (epoch == epochCounter.get()) blobs -= url
+    }
+
+    /**
      * Wipes every entry and the owner record (sign-out). The cache reads nothing and keeps nothing until the next
      * [activate], and writes from fetches that started before are dropped.
      */
@@ -360,6 +389,7 @@ class NexusCache(
     private fun wipe(): Boolean {
         epochCounter.incrementAndGet()
         clearMemory()
+        blobs.clear()
         firstIsUnsaved = false
         if (ownerFile.exists() && !ownerFile.delete()) return false
         directory.listFiles()?.forEach { it.deleteRecursively() }

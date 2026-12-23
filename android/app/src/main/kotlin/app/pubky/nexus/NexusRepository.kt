@@ -102,8 +102,8 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
 
 /**
  * Reads from Nexus with a local-first cache in front: the iPhone app's `NexusRepository`
- * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks,
- * file table or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
+ * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks
+ * or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
  * one after another, as on iOS. Errors are [NexusException]s; cancellation stays a `CancellationException`.
  *
  * Each `cached…` read answers from [cache] alone (fresh, stale or miss, with iOS's lifetimes in [NexusPolicy]); its
@@ -113,6 +113,8 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
  * that commit, not of their arrival: a fetch that fails, or is cancelled before its commit starts, writes nothing; one
  * whose commit has started writes everything, never a part; and one that finishes after the cache changed owner or was
  * wiped is dropped ([NexusCache.epoch]). Within one fetch, a user already decoded is not asked for again.
+ *
+ * Every read of posts, cached or fetched, also tells [cache] which blobs their 0.x files name ([NexusCache.recordFiles]), at once.
  *
  * There must be exactly one live instance per [cache] in the process: [moderatedUsers] holds the flags that could not be
  * saved yet, and activating the account again does not read the older ones on disk. A second instance would start without
@@ -212,7 +214,16 @@ class NexusRepository(
 
     /** The cached first page of [filter]'s stream as [viewer] sees it. */
     suspend fun cachedTimeline(filter: FeedFilter, viewer: String): LocalFirstRead<TimelinePage> =
-        cache.localFirst(Key.timeline(filter, viewer), TimelinePage.serializer(), NexusPolicy.POST_TTL)
+        cachedPosts(Key.timeline(filter, viewer), TimelinePage.serializer(), viewer) { it.posts }
+
+    /** The entry under [key], whose files are recorded. */
+    private suspend fun <T> cachedPosts(key: String, serializer: KSerializer<T>, viewer: String?, posts: (T) -> List<TimelinePost>): LocalFirstRead<T> {
+        val epoch = cache.epoch()
+        val read = cache.localFirst(key, serializer, NexusPolicy.POST_TTL)
+        val files = read.valueOrNull?.let(posts).orEmpty().flatMap { it.attachments + it.original?.attachments.orEmpty() }
+        cache.recordFiles(files, viewer, epoch)
+        return read
+    }
 
     /**
      * The first page of [filter]'s stream as [viewer] sees it; stored as the resumable unit. With [epoch] (the caller's
@@ -288,7 +299,7 @@ class NexusRepository(
     // Posts
 
     suspend fun cachedPost(compositeId: String, viewer: String?): LocalFirstRead<TimelinePost> =
-        cache.localFirst(Key.post(compositeId, viewer), TimelinePost.serializer(), NexusPolicy.POST_TTL)
+        cachedPosts(Key.post(compositeId, viewer), TimelinePost.serializer(), viewer, ::listOf)
 
     /** The post, stored under [epoch] as [fetchTimeline] stores. */
     suspend fun fetchPost(author: String, postId: String, viewer: String?, epoch: Long? = null): TimelinePost {
@@ -302,7 +313,7 @@ class NexusRepository(
     }
 
     suspend fun cachedReplies(compositeId: String, viewer: String?): LocalFirstRead<TimelinePage> =
-        cache.localFirst(Key.replies(compositeId, viewer), TimelinePage.serializer(), NexusPolicy.POST_TTL)
+        cachedPosts(Key.replies(compositeId, viewer), TimelinePage.serializer(), viewer) { it.posts }
 
     /**
      * A post's replies, oldest first, up to [NexusPolicy.STREAM_MAX_LIMIT]: the first page, stored as the resumable unit
@@ -618,6 +629,7 @@ class NexusRepository(
             ).distinctBy { it.uri }
             for (file in fetched) files[file.uri] = file
         }
+        cache.recordFiles(files.values, viewer, pending.epoch)
 
         return posts.map { TimelinePost(it, authors[it.details.author], attachmentsOf(it, files)) }
     }
