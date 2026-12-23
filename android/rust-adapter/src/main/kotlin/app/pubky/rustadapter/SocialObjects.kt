@@ -9,6 +9,7 @@ import app.pubky.rustadapter.ffi.postUri
 import app.pubky.rustadapter.ffi.userUri
 import app.pubky.rustadapter.ffi.v1CreateArticle
 import app.pubky.rustadapter.ffi.v1CreateFollow
+import app.pubky.rustadapter.ffi.v1CreateMute
 import app.pubky.rustadapter.ffi.v1CreatePost
 import app.pubky.rustadapter.ffi.v1CreateTag
 import app.pubky.rustadapter.ffi.v1CreateUser
@@ -56,6 +57,11 @@ data class TagObject(val url: String, val json: String) {
 /** A follow, ready to store: [json], which holds the time it was made, goes to [url], which only the followed pubky decides. */
 data class FollowObject(val url: String, val json: String) {
     override fun toString(): String = "FollowObject(<redacted>)"
+}
+
+/** A mute, ready to store: [json], which holds the time it was made, goes to [url], a private file only the muted pubky decides. */
+data class MuteObject(val url: String, val json: String) {
+    override fun toString(): String = "MuteObject(<redacted>)"
 }
 
 /** A link of a profile, as `profile.json` holds it. */
@@ -156,6 +162,12 @@ interface SocialObjects {
      */
     fun followDeletion(author: String, followee: String): List<String>
 
+    /** [author] mutes [mutee]. Throws [InvalidObjectException] when either is no pubky. */
+    fun createMute(author: String, mutee: String): MuteObject
+
+    /** As [followDeletion], for [author] to mute [mutee] no longer. */
+    fun muteDeletion(author: String, mutee: String): List<String>
+
     /**
      * [author]'s `profile.json` with [profile] in it. What [storedJson], the file it replaces, holds besides is kept: every member of
      * the profile itself that the crate does not know, but not those of a single link. The crate trims the name, bio, status and link titles.
@@ -231,6 +243,12 @@ object RustSocialObjects : SocialObjects {
 
     override fun followDeletion(author: String, followee: String): List<String> =
         built { v1DeletionPaths("follow", followee, listings = emptyList()) }.map { "pubky://$author$it" }
+
+    override fun createMute(author: String, mutee: String): MuteObject =
+        built { v1CreateMute(author, mutee).let { MuteObject(it.url, it.json) } }
+
+    override fun muteDeletion(author: String, mutee: String): List<String> =
+        built { v1DeletionPaths("mute", mutee, listings = emptyList()) }.map { "pubky://$author$it" }
 
     override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject = built {
         val links = profile.links?.map { SpecsUserLink(it.title, it.url) }

@@ -1,6 +1,7 @@
 package app.pubky.preferences
 
 import app.pubky.account.MainLikeDispatcher
+import app.pubky.compose.FakeSocialObjects
 import app.pubky.preferences.ViewerPreferencesState.Known
 import app.pubky.preferences.ViewerPreferencesState.NotKnown
 import app.pubky.preferences.ViewerPreferencesState.Unavailable
@@ -51,7 +52,7 @@ class ViewerPreferencesTest {
         val holder = SessionHolder()
         val store = ViewerPreferencesStore(directory, StandardTestDispatcher(test.testScheduler))
         var legacy: suspend () -> String = { throw PublicReadException.NotFound() }
-        val preferences = ViewerPreferences(scope, holder, ViewerPreferencesReader(holder) { legacy() }, store)
+        val preferences = ViewerPreferences(scope, holder, ViewerPreferencesReader(holder) { legacy() }, ViewerPreferencesWriter(holder, FakeSocialObjects()), store)
         val state get() = preferences.state.value
     }
 

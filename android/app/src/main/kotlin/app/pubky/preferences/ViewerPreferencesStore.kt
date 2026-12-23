@@ -9,6 +9,7 @@ import app.pubky.session.string
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,14 +21,23 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.File
 
 /** What is known of one account's preferences. A half is null until it has been read once. */
-data class SavedPreferences(val settings: ViewerSettings? = null, val mutes: Set<String>? = null)
+data class SavedPreferences(
+    /** As the viewer sees them, [unsent] included. */
+    val settings: ViewerSettings? = null,
+    val mutes: Set<String>? = null,
+    /** What the viewer changed in [settings] and no homeserver is known to have yet. */
+    val unsent: Map<ViewerSetting, Boolean> = emptyMap(),
+) {
+    override fun toString(): String = "SavedPreferences(<redacted>)"
+}
 
 /**
  * This device's copy of each account's [SavedPreferences], one file per account: iOS `UserDefaultsPreferencesStore`. It holds
  * no credential, so it is not encrypted. A copy that is damaged, cannot be read or names another account counts as none,
  * and a write that fails is dropped.
  *
- * One instance per process ([AccountFiles]). What a write dropped, the next read of the homeserver brings back.
+ * One instance per process ([AccountFiles]). What a write dropped, the next read of the homeserver brings back, but for a change that
+ * was not sent yet.
  */
 class ViewerPreferencesStore(directory: File, ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
     /** Under `noBackupFilesDir`, as the session is: left out of cloud backup and device transfer. */
@@ -56,7 +66,12 @@ internal object ViewerPreferencesCoding {
                 put("updatedAt", it.updatedAt)
                 put("version", it.version)
                 put("confirmsLinks", it.confirmsLinks)
+                putJsonArray("notificationsOff") { it.notificationsOff.forEach { off -> add(off.key) } }
+                put("rest", it.rest)
             }
+        }
+        if (preferences.unsent.isNotEmpty()) {
+            putJsonObject("unsent") { preferences.unsent.forEach { (setting, isOn) -> put(setting.key, isOn) } }
         }
         preferences.mutes?.let { mutes -> putJsonArray("mutes") { mutes.forEach { add(it) } } }
     }.toString().encodeToByteArray()
@@ -71,13 +86,20 @@ internal object ViewerPreferencesCoding {
         val settings = json["settings"]?.takeIf { it != JsonNull }?.let {
             settings(it as? JsonObject ?: return null) ?: return null
         }
-        val mutes = json["mutes"]?.takeIf { it != JsonNull }?.let { element ->
-            (element as? JsonArray ?: return null).mapTo(mutableSetOf()) {
-                (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null
-            }
+        val mutes = json["mutes"]?.takeIf { it != JsonNull }?.let { strings(it) ?: return null }
+        val unsent = json["unsent"]?.let { element ->
+            val changes = element as? JsonObject ?: return null
+            changes.keys.associate { key -> (settingOf(key) ?: return null) to (changes.boolean(key) ?: return null) }
         }
-        return SavedPreferences(settings, mutes)
+        return SavedPreferences(settings, mutes, unsent.orEmpty())
     }
+
+    private fun strings(element: JsonElement): Set<String>? = (element as? JsonArray ?: return null).mapTo(mutableSetOf()) {
+        (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null
+    }
+
+    /** Their names in the file are unique across its groups. */
+    private fun settingOf(key: String): ViewerSetting? = ViewerSetting.entries.firstOrNull { it.key == key }
 
     private fun settings(json: JsonObject): ViewerSettings? = ViewerSettings(
         blursModerated = json.boolean("blursModerated") ?: return null,
@@ -85,5 +107,9 @@ internal object ViewerPreferencesCoding {
         version = json.long("version") ?: return null,
         // Not in the copies of builds that did not read it yet: on, until the homeserver has answered.
         confirmsLinks = if ("confirmsLinks" in json) json.boolean("confirmsLinks") ?: return null else true,
+        // Nor the rest of the file: as if it had none, until then.
+        notificationsOff = json["notificationsOff"]
+            ?.let { off -> (strings(off) ?: return null).mapTo(mutableSetOf()) { settingOf(it) ?: return null } }.orEmpty(),
+        rest = json["rest"]?.let { it as? JsonObject ?: return null } ?: JsonObject(emptyMap()),
     )
 }

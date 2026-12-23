@@ -78,7 +78,8 @@ class ViewerPreferencesReaderTest {
             """{"privacy":[],"updatedAt":"7","version":{}}""",
             """{"privacy":{"blurCensored":"false","showConfirm":0,"later":1}}""",
         )
-        for (text in documents) assertEquals(text, defaults, ViewerSettings.parse(text))
+        // What is unknown is kept to be written back, and says nothing: `ViewerSettingsTest`.
+        for (text in documents) assertEquals(text, defaults, ViewerSettings.parse(text)?.copy(rest = defaults.rest))
         assertEquals(
             ViewerSettings(blursModerated = false, updatedAt = 1_790_000_000_000, version = 2),
             ViewerSettings.parse("""{"privacy":{"blurCensored":false},"updatedAt":1.79e12,"version":2.0}"""),

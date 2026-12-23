@@ -3,6 +3,7 @@ package app.pubky.compose
 import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.MuteObject
 import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.ProfileObject
@@ -120,6 +121,16 @@ internal class FakeSocialObjects : SocialObjects {
     override fun followDeletion(author: String, followee: String): List<String> {
         if (followee == NO_PUBKY) throw InvalidObjectException()
         return listOf("fake://$author/old/follow/$followee", "fake://$author/follow/$followee")
+    }
+
+    override fun createMute(author: String, mutee: String): MuteObject {
+        if (mutee == NO_PUBKY) throw InvalidObjectException()
+        return MuteObject("fake://$author/mute/$mutee", """{"made":${++built}}""")
+    }
+
+    override fun muteDeletion(author: String, mutee: String): List<String> {
+        if (mutee == NO_PUBKY) throw InvalidObjectException()
+        return listOf("fake://$author/old/mute/$mutee", "fake://$author/mute/$mutee")
     }
 
     /** As the crate does: the known members are written, and what else the stored file has stays. */

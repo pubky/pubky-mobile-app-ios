@@ -18,6 +18,7 @@ import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
 import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerPreferencesWriter
 import app.pubky.profile.DeviceAvatarTools
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantClient
@@ -25,6 +26,7 @@ import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.RustMediaFiles
+import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.search.RecentSearchStore
 import app.pubky.session.EncryptedPendingFlowStore
@@ -69,10 +71,14 @@ class AccountGraph(
     policy: SignInPolicy = SignInPolicy(),
     /** Where the [attachments] are deleted. */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Builds the viewer's mutes. */
+    objects: SocialObjects = RustSocialObjects,
 ) {
     private val holder = SessionHolder()
 
-    val preferences = ViewerPreferences(scope, holder, ViewerPreferencesReader(holder, getPublic), preferencesStore)
+    val preferences = ViewerPreferences(
+        scope, holder, ViewerPreferencesReader(holder, getPublic), ViewerPreferencesWriter(holder, objects), preferencesStore,
+    )
 
     /** For the signed-in account's feed, and only once [preferences] are known. */
     val viewerPolicy: ViewerPolicy = PreferencesPolicy(preferences.state, scope)
