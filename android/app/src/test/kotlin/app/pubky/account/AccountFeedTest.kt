@@ -28,6 +28,7 @@ import app.pubky.migration.MigrationRecordStore
 import app.pubky.moderation.ModerationRules
 import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.Fixtures
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -35,6 +36,7 @@ import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
+import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureStore
 import app.pubky.preferences.SavedPreferences
@@ -758,6 +760,46 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         override fun open() = bytes.inputStream()
 
         override fun cancel() = Unit
+    }
+
+    /** The profile is read, or already being stored, when the login ends; another status waits for its turn. */
+    @Test
+    fun aStatusThatIsOnItsWayWhenTheLoginEndsShowsAndWritesNothingAfterIt() = endings.forEach { (name, end) ->
+        for (isRead in listOf(false, true)) onProcess { process ->
+            val session = restore(process, session())
+            val answer = CompletableDeferred<Unit>()
+            val json = """{"name":"Viewer"}"""
+            val profileUrl = "fake://$PUBKY/profile"
+            session.text = { url ->
+                if (url == profileUrl && !isRead) answer.await()
+                if (url == profileUrl) json else null
+            }
+            session.beforeWrite = { answer.await() }
+            val before = process.composers.profile
+            val details = NexusClient.json.decodeFromString(NexusUser.serializer(), Fixtures.userJson(PUBKY, "Viewer")).details
+            before.status.set("away", details.indexedAt)
+            before.status.set("sick", details.indexedAt)
+            runCurrent()
+            assertEquals("sick", before.status.shown(details))
+            val sent = if (isRead) 1 else 0
+            assertEquals(name, sent, session.writes.size)
+
+            end(process, session)
+            val next = signIn(process, session())
+            next.text = { if (it == profileUrl) json else null }
+            answer.complete(Unit)
+            runCurrent()
+            before.status.set("working", details.indexedAt)
+            runCurrent()
+            assertEquals(name, details.status.orEmpty(), before.status.shown(details))
+            assertNull(name, before.lastError)
+            assertEquals(name, sent, session.writes.size)
+            assertEquals(name, emptyList<SentWrite>(), next.writes)
+
+            process.composers.profile.status.set("sick", details.indexedAt)
+            runCurrent()
+            assertEquals(name, 1, next.writes.size)
+        }
     }
 
     @Test

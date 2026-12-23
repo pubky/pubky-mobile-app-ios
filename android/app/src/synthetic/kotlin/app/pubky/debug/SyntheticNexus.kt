@@ -33,6 +33,7 @@ import java.io.IOException
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -170,6 +171,9 @@ class SyntheticNexus(
 
     private val people: Map<String, Author> = PEOPLE.associateBy { it.id }
 
+    /** What a profile has said since it was [indexProfile]d, by its id, and how often it was. */
+    private val newProfiles = ConcurrentHashMap<String, Pair<Author, Long>>()
+
     /** The composite ids of the whole feed as it stands, newest first: posts that arrived with refreshes, then the rest. */
     val compositeIds: List<String>
         get() = currentFeed().map { it.details.compositeId }
@@ -241,7 +245,7 @@ class SyntheticNexus(
     /** The picture at a path of the CDN: `static/avatar/…`, and `files/…` under the route of its format. */
     private fun pictureAt(path: String): SyntheticPicture? {
         val avatar = path.removePrefix("/static/avatar/")
-        if (avatar != path) return people[avatar]?.avatar
+        if (avatar != path) return (newProfiles[avatar]?.first ?: people[avatar])?.avatar
         return fileAt(path)?.picture
     }
 
@@ -408,6 +412,11 @@ class SyntheticNexus(
         compositeIdAt(post.relationships.replied)?.takeIf { find(it) != null }?.let { newReplies.merge(it, 1L, Long::plus) }
         compositeIdAt(post.relationships.reposted)?.takeIf { find(it) != null }?.let { newReposts.merge(it, 1L, Long::plus) }
         arrived = listOf(post) + arrived
+    }
+
+    /** Nexus has indexed [person]'s profile anew, as it is here: for tests and in the place of what the app or another client stored. */
+    fun indexProfile(person: Author) {
+        newProfiles.compute(person.id) { _, before -> person to (before?.second ?: 0) + 1 }
     }
 
     /** The post at an address of either layout: the app writes the v1 one. */
@@ -789,15 +798,16 @@ class SyntheticNexus(
 
     private fun user(person: Author): NexusUser {
         val tags = tagsOf(person)
+        val (profile, times) = newProfiles[person.id] ?: (person to 0L)
         return NexusUser(
             details = NexusUserDetails(
                 id = person.id,
-                name = person.name,
-                bio = person.bio,
-                links = person.links.map { (title, url) -> NexusUserLink(title, url) },
-                status = person.status,
-                image = person.avatar?.let { "pubky://${person.id}/pub/pubky.app/files/SYNTHETICAVA" },
-                indexedAt = base,
+                name = profile.name,
+                bio = profile.bio,
+                links = profile.links.map { (title, url) -> NexusUserLink(title, url) },
+                status = profile.status,
+                image = profile.avatar?.let { "pubky://${person.id}/pub/pubky.app/files/SYNTHETICAVA" },
+                indexedAt = base + times,
             ),
             counts = NexusUserCounts(
                 tagged = PEOPLE.sumOf { other -> tagsOf(other).count { person.id in it.taggers } }.toLong(),

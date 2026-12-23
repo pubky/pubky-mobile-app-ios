@@ -30,4 +30,11 @@ class ProfileTabTest {
         assertEquals("${base}author&$rest&kind=collection&limit=10", url(ProfileTab.COLLECTIONS))
         assertNull(url(ProfileTab.TAGGED))
     }
+
+    /** Friends and Tagged say the same to everyone, as on iOS. */
+    @Test
+    fun theViewersOwnEmptyTabsSpeakToThem() {
+        val same = ProfileTab.entries.filter { it.emptyDetailRes(isOwn = true) == it.emptyDetailRes(isOwn = false) }
+        assertEquals(listOf(ProfileTab.FRIENDS, ProfileTab.TAGGED), same)
+    }
 }

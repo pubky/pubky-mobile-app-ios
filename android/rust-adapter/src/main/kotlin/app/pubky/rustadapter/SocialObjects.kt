@@ -1,6 +1,7 @@
 package app.pubky.rustadapter
 
 import app.pubky.rustadapter.ffi.SpecsException
+import app.pubky.rustadapter.ffi.SpecsUserLink
 import app.pubky.rustadapter.ffi.V1Attachment
 import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
@@ -9,6 +10,7 @@ import app.pubky.rustadapter.ffi.userUri
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreatePost
 import app.pubky.rustadapter.ffi.v1CreateTag
+import app.pubky.rustadapter.ffi.v1CreateUser
 import app.pubky.rustadapter.ffi.v1DeletionPaths
 import app.pubky.rustadapter.ffi.v1EditPost
 import app.pubky.rustadapter.ffi.v1ParseUri
@@ -52,6 +54,27 @@ data class TagObject(val url: String, val json: String) {
 /** A follow, ready to store: [json], which holds the time it was made, goes to [url], which only the followed pubky decides. */
 data class FollowObject(val url: String, val json: String) {
     override fun toString(): String = "FollowObject(<redacted>)"
+}
+
+/** A link of a profile, as `profile.json` holds it. */
+data class ProfileLinkValue(val title: String, val url: String) {
+    override fun toString(): String = "ProfileLinkValue(<redacted>)"
+}
+
+/** What the app knows of a `profile.json`; null for what it does not have. */
+data class ProfileValue(
+    val name: String,
+    val bio: String?,
+    val image: String?,
+    val links: List<ProfileLinkValue>?,
+    val status: String?,
+) {
+    override fun toString(): String = "ProfileValue(<redacted>)"
+}
+
+/** A profile, ready to store: [json] replaces the whole file at [url]. */
+data class ProfileObject(val url: String, val json: String) {
+    override fun toString(): String = "ProfileObject(<redacted>)"
 }
 
 /**
@@ -114,6 +137,13 @@ interface SocialObjects {
      */
     fun followDeletion(author: String, followee: String): List<String>
 
+    /**
+     * [author]'s `profile.json` with [profile] in it. What [storedJson], the file it replaces, holds besides is kept: every member of
+     * the profile itself that the crate does not know, but not those of a single link. The crate trims the name, bio, status and link titles.
+     * Throws [InvalidObjectException].
+     */
+    fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject
+
     /** Which version of the post [id] the file at [url] is; null when it is none. */
     fun editId(url: String, id: String): String?
 
@@ -169,6 +199,11 @@ object RustSocialObjects : SocialObjects {
 
     override fun followDeletion(author: String, followee: String): List<String> =
         built { v1DeletionPaths("follow", followee, listings = emptyList()) }.map { "pubky://$author$it" }
+
+    override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject = built {
+        val links = profile.links?.map { SpecsUserLink(it.title, it.url) }
+        v1CreateUser(author, profile.name, profile.bio, profile.image, links, profile.status, storedJson).let { ProfileObject(it.url, it.json) }
+    }
 
     override fun editId(url: String, id: String): String? = orNull { v1ParseUri(url) }
         ?.takeIf { it.resource == "posts" && it.resourceId == id }

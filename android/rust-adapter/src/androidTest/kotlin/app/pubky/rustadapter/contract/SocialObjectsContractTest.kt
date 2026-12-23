@@ -4,6 +4,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.ProfileLinkValue
+import app.pubky.rustadapter.ProfileValue
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.rustadapter.contract.ContractFixtures.AUTHOR
 import app.pubky.rustadapter.contract.ContractFixtures.EMBED
@@ -184,6 +186,26 @@ class SocialObjectsContractTest {
         assertEquals(listOf("pubky://$AUTHOR/pub/pubky.app/follows/$OTHER", url), objects.followDeletion(AUTHOR, OTHER))
         assertInvalid("a follow of nobody") { objects.createFollow(AUTHOR, "not-a-pubky") }
         assertInvalid("the end of a follow of nobody") { objects.followDeletion(AUTHOR, "not-a-pubky") }
+    }
+
+    @Test
+    fun aProfileIsWrittenOverTheStoredOneAndKeepsWhatTheAppDoesNotKnow() {
+        val image = "pubky://$AUTHOR/pub/pubky.app/files/0035Q4D3H1SF0"
+        val stored = """{"name":"Before","bio":"Old","image":"$image","links":[],"status":"away","client_ext":{"a":[1]}}"""
+        val value = ProfileValue(" Olá ", bio = " Bio\n", image, listOf(ProfileLinkValue(" Web ", "https://example.com/")), status = "sick")
+        val profile = objects.editProfile(AUTHOR, stored, value)
+        assertEquals("pubky://$AUTHOR/pub/social/v1/profile.json", profile.url)
+        assertEquals(profile.url, objects.profileUrl(AUTHOR))
+        val json = """{"name":"Olá","bio":"Bio","image":"$image","links":[{"title":"Web","url":"https://example.com/"}],"status":"sick","client_ext":{"a":[1]}}"""
+        assertEquals(json, profile.json)
+        assertFalse("nothing of it is printed", "Olá" in "$profile$value${value.links}")
+
+        val emptied = objects.editProfile(AUTHOR, json, ProfileValue("Olá", bio = " ", image = null, links = null, status = null))
+        assertEquals("""{"name":"Olá","bio":null,"image":null,"links":null,"status":null,"client_ext":{"a":[1]}}""", emptied.json)
+        assertInvalid("a profile over none") { objects.editProfile(AUTHOR, "{", value) }
+        assertInvalid("a name too short") { objects.editProfile(AUTHOR, stored, value.copy(name = "ab")) }
+        assertInvalid("an empty address for the picture") { objects.editProfile(AUTHOR, stored, value.copy(image = "")) }
+        assertInvalid("a status too long") { objects.editProfile(AUTHOR, stored, value.copy(status = "a".repeat(51))) }
     }
 
     /** That the limits hold is [ValidationLimitsContractTest]'s. */

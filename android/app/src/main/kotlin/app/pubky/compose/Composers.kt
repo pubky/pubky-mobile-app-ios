@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import app.pubky.attachments.AttachmentTools
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
+import app.pubky.profile.OwnProfile
+import app.pubky.profile.ProfileWrites
 import app.pubky.session.SessionLogin
 import app.pubky.social.Follows
 import app.pubky.social.SocialWrites
@@ -17,8 +19,9 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows] and the [tagging]. iOS's `ComposePresenter`,
- * `PublishNoticeCenter`, `FollowModel`, `TagModel` and what starts `DeletedPostsModel.delete`. Part of the
+ * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows], the [tagging] and the changes to
+ * the viewer's own [profile]. iOS's `ComposePresenter`,
+ * `PublishNoticeCenter`, `FollowModel`, `TagModel`, `ProfileStatusModel` and what starts `DeletedPostsModel.delete`. Part of the
  * login's [app.pubky.Feed], and over with it ([end]).
  *
  * It lives in [scope], which outlives the activity: a rebuilt activity finds the composer as it was, also one that is publishing, so
@@ -32,6 +35,7 @@ class Composers(
     store: ComposerDraftStore,
     private val scope: CoroutineScope,
     social: SocialWrites,
+    profileWrites: ProfileWrites,
     /** Null attaches nothing. */
     private val tools: AttachmentTools? = null,
 ) {
@@ -45,6 +49,9 @@ class Composers(
 
     /** The viewer's tags on posts and profiles. */
     val tagging = Tagging(ownPosts.tags, reader, social, scope, writes::storedLabel)
+
+    /** What the viewer changes in their own profile. */
+    val profile = OwnProfile(profileWrites, reader, scope)
 
     private val drafts = ComposerDrafts(store, reader, scope)
 

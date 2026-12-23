@@ -908,7 +908,7 @@ and `PostCardSemanticsTest` (emulator).
 
 ### Profile
 
-`app.pubky.profile` is another user's profile, where only [following](#following) and [tagging](#tagging) them write: the iPhone app's `UserProfileView` with `UserProfileModel` and
+`app.pubky.profile` is a user's profile, where only [following](#following) and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status): the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
@@ -928,7 +928,8 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   failure.
 - Navigation (`ProfileRoute`): a profile opens on Home's back stack from a card's or an open post's author, a mention or
   profile link, a person in a list and a tagger, by the rule posts follow: the profile already on top is not opened again,
-  and an address that is not a pubky opens nothing.
+  and an address that is not a pubky opens nothing. The Profile destination's first screen is the viewer's own, and what is opened from it stays on that
+  destination's back stack.
   The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
   position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
   cache or Nexus; a position past the first page is not kept.
@@ -936,9 +937,9 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute, Edit profile, Sign out or status picker: they write. Tags have no search
+- No Mute or Edit profile yet: they write. Tags have no search
   button. The avatar does not enlarge yet.
-- The viewer's own profile is shown as anyone's, without "You", its own empty texts or Notifications.
+- The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
@@ -1200,11 +1201,12 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons and the tags write to a map in the process, through the app's own write path; only an
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
+  failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
   refuses the next file, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
-  published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
+  published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
+  The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`).
 
 Where Android departs from iOS, and why:
 
@@ -1673,7 +1675,9 @@ so stop the app first (`-S`).
   "Leave Pubky?" are closed.
 - **The filter All** sends no `kind`, as iOS does, and hides nothing Nexus answers with. The web app takes collections out of every list but
   Collections, which suggests that Nexus lists them under All; the cards can show them. Not checked against the real Nexus.
-- **`realSignOut`** stands in for Settings, which the shell does not have yet. It waits until the restore has ended, since the engine
+- **Signing out** is a button on the viewer's own profile, as on iOS: `AccountEngine.signOut`, at once and without a question. Only this account's shell has it
+  (`AccountShell`); over the synthetic feed nobody is signed in.
+- **`realSignOut`** signs out from a computer, also where there is no profile to open. It waits until the restore has ended, since the engine
   takes no sign-out before, then calls `AccountEngine.signOut` (or `signOutFromMigration` while an account is being
   migrated). Offline it therefore waits for the restore to fail, and
   as long as a restore that hangs does. Any app can start `MainActivity`, so there the name means nothing and shows the feed, as
@@ -1732,10 +1736,13 @@ where `force-stop` and `-S` do not.
 | Follow offline | `airplane-mode enable`, press Follow; `disable`, press again | "Follow" again with "Couldn't reach your homeserver…"; then "Following", and one follow on web | not run |
 | Tag | On a card "+", a new label, Done; on another tap somebody's tag; on a profile's overview "+" | The chips at once, bordered, the count one higher; the same on the post's own screen and after a refresh a minute later; on web with the viewer among the taggers | not run |
 | Untag | Tap the same chips again, one of them from the panel the tag pill opens | One less at once, and the new label gone; the same a minute later and on web. Also a tag made on web before the account moved to v1 | not run |
+| Status | Profile, choose "Away"; then one in your own words with an emoji, Done on the keyboard | Each at once under the pills; the same after a refresh a minute later and on web, where the name, bio, links and picture are as before | not run |
+| Status set elsewhere | Choose a status here, then another on web; refresh here a minute later | The one from web | not run |
+| Status offline | `airplane-mode enable`, choose a status; `disable`, choose it again | The status from before with "Could not update status. Try again."; then the chosen one | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
-| Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
+| Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
 ### The account against a testnet
 
@@ -1979,6 +1986,33 @@ iOS's `FollowButton`, with its words, half opacity while its write is on its way
 - As on iOS the counts of followers and following stay Nexus's; web changes them with the press.
 
 Tests: `FollowsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and `FollowJourneyTest` (CI's emulator).
+
+### Own profile and status
+
+The Profile destination, and a link to oneself, show the viewer's own profile as iOS does: titled "You", with its own empty texts, without Follow, with
+[Sign out](#real-account-debug) where an account is signed in (also when the profile cannot be loaded), and with the status as a button at the end of the
+header. Where nothing can be written, the status is a line as on any profile.
+
+- **Every change of the profile** goes through `ProfileWriteService.update`, iOS's `publishedProfile` and `profileObject` under
+  `LocalProfileModel.withWriteLock`. All of a profile is one file, so a change is made to the file as the homeserver has it: read right before, changed in the
+  fields the user changed, and stored once by the crate with the read file as `existingJson`. Every other field and every member of the profile that the app does
+  not know survives, whatever another client wrote before the read. A profile that is gone is not made again, and one that cannot be read as a profile is not written over.
+- **One at a time**, in the order they were made: a lock of the login's, held from the read to the answer. Both requests go through `SessionHolder.perform` as
+  that login, so nothing is stored after its end, also when it ends between the two or while a change waits for its turn.
+- **The status** (`ProfileStatusModel`, iOS's) shows at once and is taken back when it is refused, with iOS's words in the banner. Stored, it shows until Nexus
+  serves a newer profile than the one it was chosen over, by Nexus's own times, so a status set on another client since then wins. It is part of
+  the login's `Composers` (`OwnProfile`): it outlives the screen and a rotation, and not the login.
+- **The picker** is Material's bottom sheet with iOS's eight statuses and a field for one's own words, cut at the specs' 50 UTF-16 units between
+  characters. It opens at its full height, where iOS's starts at half, and a rotation keeps it with what was typed.
+
+Known limits, on iOS too and not on the web: a member the app does not know *inside a link* is lost, as the crate's binding takes a link as title and address only; and a stored
+profile the specs refuse (a `mailto:` link of 0.x, say) refuses a status too.
+
+Where it departs from iOS: a profile without links or bio keeps `null` in the file, where iOS writes an empty list. The status button is
+48 dp high, and iOS's 32. What is opened from the Profile destination stays there, and a link to oneself elsewhere opens on that screen's back stack, with a Back button.
+
+Tests: `ProfileWriteServiceTest`, `ProfileStatusModelTest`, `ProfileStatusTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and
+`OwnProfileJourneyTest` (CI's emulator).
 
 ### Tagging
 

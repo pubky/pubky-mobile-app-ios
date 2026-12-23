@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import app.pubky.R
+import app.pubky.profile.ProfileFailure
 import app.pubky.social.TagFailure
 import app.pubky.ui.LocalAnnouncer
 import app.pubky.ui.TestTags
@@ -40,6 +41,11 @@ internal fun TagErrorBanner(error: TagFailure, dismiss: () -> Unit, modifier: Mo
     is TagFailure.NotAllowed -> ErrorBanner(error, R.string.tag_not_allowed, dismiss, modifier)
     is TagFailure.Refused -> WriteErrorBanner(error.error, dismiss, modifier)
 }
+
+/** The same for a change of the viewer's own profile, which says itself what failed. */
+@Composable
+internal fun ProfileErrorBanner(error: ProfileFailure, dismiss: () -> Unit, modifier: Modifier = Modifier) =
+    ErrorBanner(error, error.message, dismiss, modifier)
 
 @Composable
 private fun ErrorBanner(error: Any, message: Int, dismiss: () -> Unit, modifier: Modifier) {

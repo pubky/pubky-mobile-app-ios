@@ -4,10 +4,13 @@ import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.ProfileObject
+import app.pubky.rustadapter.ProfileValue
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.rustadapter.TagObject
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -81,6 +84,21 @@ internal class FakeSocialObjects : SocialObjects {
     override fun followDeletion(author: String, followee: String): List<String> {
         if (followee == NO_PUBKY) throw InvalidObjectException()
         return listOf("fake://$author/old/follow/$followee", "fake://$author/follow/$followee")
+    }
+
+    /** As the crate does: the known members are written, and what else the stored file has stays. */
+    override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject {
+        if (ComposeRules.trimmed(profile.name).isEmpty()) throw InvalidObjectException()
+        val stored: Map<String, JsonElement> = Json.parseToJsonElement(storedJson).jsonObject
+        val known = buildJsonObject {
+            put("name", ComposeRules.trimmed(profile.name))
+            put("bio", profile.bio)
+            put("image", profile.image)
+            val links = profile.links
+            put("links", if (links == null) JsonNull else buildJsonArray { links.forEach { add(buildJsonObject { put("title", it.title); put("url", it.url) }) } })
+            put("status", profile.status)
+        }
+        return ProfileObject(profileUrl(author), JsonObject(stored + known).toString())
     }
 
     override fun editId(url: String, id: String): String? =

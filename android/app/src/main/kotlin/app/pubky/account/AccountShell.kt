@@ -8,6 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -23,7 +24,8 @@ import app.pubky.navigation.PubkyApp
 fun AccountShell(graph: AccountGraph, feed: AccountFeed) {
     // Not lifecycle-aware: a login that ends while the app is behind another leaves nothing to draw on the way back.
     val state by feed.state.collectAsState()
-    FeedShell(state) { shell -> AccountRoute(graph, shell) }
+    val signOut: () -> Unit = remember(graph) { { graph.engine.signOut() } }
+    FeedShell(state, signOut) { shell -> AccountRoute(graph, shell) }
 }
 
 /**
@@ -33,14 +35,14 @@ fun AccountShell(graph: AccountGraph, feed: AccountFeed) {
  * the positions and the drawer, but neither the picture nor the question.
  */
 @Composable
-internal fun FeedShell(state: AccountFeed.State, around: @Composable (shell: @Composable () -> Unit) -> Unit) {
+internal fun FeedShell(state: AccountFeed.State, signOut: (() -> Unit)? = null, around: @Composable (shell: @Composable () -> Unit) -> Unit) {
     val stores: FeedStores = viewModel { FeedStores() }
     val name = shellName(state)
     around {
         val feed = state.feed
         if (feed != null && name != null) {
             key(name) {
-                CompositionLocalProvider(LocalViewModelStoreOwner provides stores.of(name)) { PubkyApp(feed) }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides stores.of(name)) { PubkyApp(feed, signOut = signOut) }
             }
         }
     }

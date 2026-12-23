@@ -219,7 +219,7 @@
     <string name="media_a11y_forward">Skip %1$s forward 10 seconds</string>
     <string name="media_a11y_back">Skip %1$s back 10 seconds</string>
 
-    <!-- Another user's profile (iOS UserProfileView, ProfileTab). -->
+    <!-- A profile (iOS UserProfileView, ProfileTab). -->
     <string name="profile_title">Profile</string>
     <string name="profile_tab_posts">Posts</string>
     <string name="profile_tab_replies">Replies</string>
@@ -278,6 +278,22 @@
     <string name="profile_status_sick">Sick</string>
     <string name="profile_status_loading">Loading</string>
     <string name="profile_status_none">No Status</string>
+    <!-- The viewer's own profile: its title, what its empty tabs say, and signing out. -->
+    <string name="profile_own_title">You</string>
+    <string name="profile_own_posts_empty">Your posts will show up here.</string>
+    <string name="profile_own_replies_empty">Your replies will show up here.</string>
+    <string name="profile_own_collections_empty">Your collections will show up here.</string>
+    <string name="profile_own_followers_empty">People who follow you will show up here.</string>
+    <string name="profile_own_following_empty">People you follow will show up here.</string>
+    <string name="profile_sign_out">Sign out</string>
+    <!-- Choosing the viewer's status (iOS StatusPicker, ProfileStatusModel). The hint is what a double tap on it does ("Double tap to …"). -->
+    <string name="profile_status_hint">choose a status to display on your profile</string>
+    <string name="profile_status_title">Select Status</string>
+    <string name="profile_status_custom">Custom Status</string>
+    <string name="profile_status_custom_hint">Add status</string>
+    <string name="profile_status_failed">Could not update status. Try again.</string>
+    <string name="profile_status_failed_gone">Cannot update the status of a deleted profile</string>
+    <string name="profile_status_failed_session">Could not load profile. Try again.</string>
     <!-- Someone in a list of people: two figures (iOS UserCardView). -->
     <string name="user_card_tags">Tags</string>
     <string name="user_card_posts">Posts</string>
