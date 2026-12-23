@@ -209,7 +209,10 @@ class ComposerScreenTest {
         waitFor { exists(TestTags.COMPOSER_COVER) && !rig.model.attachments.isLoading }
         assertTakesTouches(node(TestTags.COMPOSER_COVER_REMOVE).performScrollTo().assertIsDisplayed())
         open("preview")
-        waitFor { exists(TestTags.articleBlock(0)) }
+        // The title alone fills the screen, and what is below it is composed once it is scrolled to.
+        waitFor { node(TestTags.COMPOSER_ARTICLE_PREVIEW).fetchSemanticsNode().config[SemanticsProperties.IndexForKey](0) >= 0 }
+        node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey(0)
+        node(TestTags.articleBlock(0)).assertIsDisplayed()
         node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags")
         node(TestTags.COMPOSER_TAG_FIELD).assertIsDisplayed()
         open("content")
