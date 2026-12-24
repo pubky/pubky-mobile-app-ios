@@ -1,5 +1,9 @@
 package app.pubky.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +29,8 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.openPost
 import app.pubky.navigation.openProfile
+import app.pubky.post.PostDetailHost
+import app.pubky.post.PostDetailViewModel
 import app.pubky.posttext.PostLink
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
@@ -36,7 +43,10 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
 
-/** What TalkBack says when a screen or a sheet comes: the title it shows. Hot's, Search's and the screens' before the app are in their own tests. */
+/**
+ * What TalkBack says when a screen or a sheet comes: the title it shows. In their own tests are those of Hot, Search, the licence notices, the sheets
+ * Delete Account and Welcome (`OnboardingJourneyTest`), sign-in and the session that cannot be used (`AccountRootTest`) and the migration.
+ */
 @RunWith(AndroidJUnit4::class)
 class PaneTitleJourneyTest {
     @get:Rule
@@ -129,6 +139,36 @@ class PaneTitleJourneyTest {
         waitFor { exists(TestTags.PROFILE_NAME) }
         node(TestTags.PROFILE_NAME).assertTextEquals(SyntheticNexus.BO.name)
         assertEquals(listOf(string(R.string.profile_title)), panes())
+    }
+
+    /** By itself, as Home may have it in its cache. */
+    @Test
+    fun aPageThatCouldNotBeLoadedIsAPostUntilItTurnsOutToBeACollection() {
+        val reader = checkNotNull(container.homeReader)
+        val ada = SyntheticNexus.ADA
+        fun holderOf(number: Int) = compose.runOnUiThread {
+            PostDetailViewModel(reader, PostLink.Post(ada.id, SyntheticNexus.compositeId(ada, number).substringAfter(':')), SavedStateHandle())
+        }
+        var holder by mutableStateOf(holderOf(SyntheticNexus.COLLECTIONS_FROM + 1))
+        nexus.script.postsToFail.set(1)
+        compose.setContent {
+            PubkyTheme { key(holder) { PostDetailHost(holder, reader.viewer, openPost = {}, openProfile = {}, back = {}) } }
+        }
+        val post = string(R.string.post_detail_title)
+        waitFor { exists(TestTags.POST_DETAIL_ERROR) }
+        assertEquals(listOf(post), panes())
+        compose.runOnUiThread { holder.refresh() }
+        waitFor { !exists(TestTags.POST_DETAIL_ERROR) && holder.state.value.post != null }
+        waitForPanes(string(R.string.collection_title))
+
+        val other = holderOf(1)
+        nexus.script.postsToFail.set(1)
+        compose.runOnUiThread { holder = other }
+        waitFor { exists(TestTags.POST_DETAIL_ERROR) }
+        assertEquals(listOf(post), panes())
+        compose.runOnUiThread { holder.refresh() }
+        waitFor { !exists(TestTags.POST_DETAIL_ERROR) && holder.state.value.post != null }
+        assertEquals(listOf(post), panes())
     }
 
     private fun show() {

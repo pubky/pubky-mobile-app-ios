@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -28,6 +30,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
+import app.pubky.R
 import app.pubky.debug.SyntheticHot
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
@@ -116,6 +119,7 @@ class SearchJourneyTest {
         val nexus = nexus()
         show(nexus)
         openSearch()
+        compose.onNodeWithTag(TestTags.SCREEN_SEARCH).assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, context.getString(R.string.destination_search)))
         val text = "synthetic post"
         val ids = nexus.foundIds(text).take(10)
         type(text)

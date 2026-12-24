@@ -168,8 +168,8 @@ internal fun PostDetailHost(
     }
 
     val title = stringResource(if (collection == null) R.string.post_detail_title else R.string.collection_title)
-    // Whether it is a collection is not known before the post is.
-    val pane = rememberPaneName(title, isSettled = loaded.post != null || loaded.postPhase is LoadPhase.Failed)
+    // Whether it is a collection is not known before the post is, also when it could not be loaded.
+    val pane = rememberPaneName(title, isSettled = loaded.post != null, standsIn = loaded.postPhase is LoadPhase.Failed)
     Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST).pane(pane)) {
         ScreenTopBar(title, back, TestTags.POST_DETAIL_BACK)
         RefreshableList(refresh = { holder.refresh().join() }, Modifier.weight(1f)) { refreshAction ->

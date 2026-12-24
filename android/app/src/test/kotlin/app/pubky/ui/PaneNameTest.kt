@@ -14,4 +14,16 @@ class PaneNameTest {
         assertEquals("a new name is no new screen", "Ada", pane.of("Ada Lovelace", isSettled = true))
         assertEquals("Ada", pane.of("Profile", isSettled = false))
     }
+
+    @Test
+    fun aPostThatCouldNotBeLoadedIsNamedAndNamedAnewOnlyWhenItTurnsOutToBeACollection() {
+        for (found in listOf("Collection", "Post")) {
+            val pane = PaneName()
+            assertNull("still loading", pane.of("Post", isSettled = false))
+            assertEquals("failed", "Post", pane.of("Post", isSettled = false, standsIn = true))
+            assertEquals("tried again, and not without a name meanwhile", "Post", pane.of("Post", isSettled = false))
+            assertEquals(found, pane.of(found, isSettled = true))
+            assertEquals("kept", found, pane.of("Another", isSettled = false, standsIn = true))
+        }
+    }
 }

@@ -36,17 +36,21 @@ internal fun Modifier.pane(title: String?): Modifier = semantics { if (title != 
 
 /**
  * The name of a screen whose title can arrive late or change, such as a profile's: the first [title] that [isSettled], for as long as the screen
- * is there. A pane that gets another title is said again, though nothing else came up.
+ * is there. A pane that gets another title is said again, though nothing else came up. Until then it is the last title that [standsIn], such as
+ * that of a post that could not be loaded, which can turn out to be another by the next try.
  */
 @Composable
-internal fun rememberPaneName(title: String, isSettled: Boolean = true): String? = remember { PaneName() }.of(title, isSettled)
+internal fun rememberPaneName(title: String, isSettled: Boolean = true, standsIn: Boolean = false): String? =
+    remember { PaneName() }.of(title, isSettled, standsIn)
 
 internal class PaneName {
-    private var first: String? = null
+    private var name: String? = null
+    private var isSettled = false
 
-    fun of(title: String, isSettled: Boolean): String? {
-        if (isSettled && first == null) first = title
-        return first
+    fun of(title: String, isSettled: Boolean, standsIn: Boolean = false): String? {
+        if (!this.isSettled && (isSettled || standsIn)) name = title
+        this.isSettled = this.isSettled || isSettled
+        return name
     }
 }
 

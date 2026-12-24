@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -88,6 +89,7 @@ class OnboardingJourneyTest {
         press(TestTags.ONBOARDING_FINISH)
 
         waitFor(TestTags.SCREEN_WELCOME)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, application.getString(R.string.welcome_title))).assertExists()
         compose.onNodeWithTag(TestTags.WELCOME_NAME).assertTextEquals(NAME)
         press(TestTags.WELCOME_EXPLORE)
         waitForNo(TestTags.SCREEN_WELCOME)
