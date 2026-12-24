@@ -14,4 +14,18 @@ object SupportTags {
     const val FEEDBACK_DISCARD = "feedback.discard"
     const val FEEDBACK_KEEP = "feedback.keep"
     const val FEEDBACK_DONE = "feedback.done"
+
+    /** In the "More" menu of a post. */
+    const val POST_MENU_REPORT = "post.menu.report"
+
+    const val REPORT = "screen.reportPost"
+    const val REPORT_CONTINUE = "report.continue"
+    const val REPORT_CANCEL = "report.cancel"
+    const val REPORT_REASON = "report.reason"
+    const val REPORT_COUNTER = "report.counter"
+    const val REPORT_SUBMIT = "report.submit"
+    const val REPORT_ERROR = "report.error"
+    const val REPORT_DONE = "report.done"
+
+    fun reportIssue(issue: ReportIssue): String = "report.issue.${issue.id}"
 }

@@ -45,6 +45,18 @@ class SupportService(private val http: HomegateTransport, private val webUrl: St
         },
     )
 
+    /** [postUrl] is what the "More" menu copies, the post's page on the web. */
+    suspend fun sendReport(pubky: String, postUrl: String, issue: ReportIssue, reason: String, name: String): SupportOutcome = post(
+        "report",
+        buildJsonObject {
+            put("pubky", pubky)
+            put("postUrl", postUrl)
+            put("issueType", issue.id)
+            put("reason", reason)
+            put("name", name)
+        },
+    )
+
     private suspend fun post(route: String, body: JsonObject): SupportOutcome {
         val answer = try {
             http.execute(HomegateRequest("POST", "$webUrl/api/$route", body.toString().encodeToByteArray()))

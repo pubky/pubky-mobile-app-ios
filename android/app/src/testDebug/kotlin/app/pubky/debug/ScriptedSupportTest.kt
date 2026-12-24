@@ -17,6 +17,7 @@ import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
 import app.pubky.session.SessionLogin
 import app.pubky.signup.InMemoryPendingInviteStore
+import app.pubky.support.ReportIssue
 import app.pubky.support.Support
 import app.pubky.support.SupportForm
 import app.pubky.support.SupportOutcome
@@ -117,6 +118,17 @@ class ScriptedSupportTest {
         assertEquals(listOf(message, message), writes.support.received)
         val printed = writes.support.received.toString()
         for (secret in listOf("Hello", SyntheticNexus.VIEWER.id, SyntheticNexus.VIEWER.name)) assertFalse("what was sent is not printed", secret in printed)
+
+        checkNotNull(support.feedback).cancel()
+        support.openReport("https://pubky.app/post/a/1")
+        val report = checkNotNull(support.report)
+        report.choose(ReportIssue.VIOLENCE)
+        report.goOn {}
+        report.form.text.field.setTextAndPlaceCursorAtEnd("Hello")
+        report.submit()
+        report.form.settle()
+        assertTrue(report.form.isSent)
+        assertEquals("https://synthetic-web.invalid/api/report", writes.support.received.last().url)
         assertEquals(0, proxy.requestCount)
     }
 

@@ -64,6 +64,31 @@ class SupportTest {
     }
 
     @Test
+    fun aReportIsOfThePostItWasOpenedForAndGoesWithTheLogin() = runTest {
+        val desk = Desk()
+        val (_, support) = login(desk, "Satoshi")
+        support.openReport("https://pubky.app/post/a/1")
+        val report = checkNotNull(support.report)
+        support.openReport("https://pubky.app/post/b/2")
+        support.openFeedback()
+        assertSame("one form at a time", report, support.report)
+        assertNull(support.feedback)
+        report.choose(ReportIssue.VIOLENCE)
+        report.goOn {}
+        report.form.text.field.setTextAndPlaceCursorAtEnd("Hello")
+        report.submit()
+        runCurrent()
+        assertEquals(
+            listOf("""{"pubky":"$VIEWER","postUrl":"https://pubky.app/post/a/1","issueType":"violence","reason":"Hello","name":"Satoshi"}"""),
+            desk.bodies,
+        )
+        support.end()
+        assertNull(support.report)
+        support.openReport("https://pubky.app/post/a/1")
+        assertNull("nor does it open again", support.report)
+    }
+
+    @Test
     fun aMessageOnItsWayWhenTheLoginEndsIsToldToNobody() = runTest {
         for (answer in listOf(HomegateResponse(200, byteArrayOf()), HomegateResponse(500, byteArrayOf()))) {
             val desk = Desk()

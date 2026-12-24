@@ -22,13 +22,24 @@ class Support(
     var feedback: FeedbackModel? by mutableStateOf(null)
         private set
 
+    var report: ReportModel? by mutableStateOf(null)
+        private set
+
     private var hasEnded = false
 
     /** "Send feedback". */
     fun openFeedback() {
-        if (hasEnded || feedback != null) return
+        if (!canOpen) return
         feedback = FeedbackModel(form { text, name -> service.sendFeedback(reader.viewer, text, name) }) { feedback = null }
     }
+
+    /** "Report post", of the post whose page on the web is [postUrl]. */
+    fun openReport(postUrl: String) {
+        if (!canOpen) return
+        report = ReportModel(::form, send = { issue, reason, name -> service.sendReport(reader.viewer, postUrl, issue, reason, name) }) { report = null }
+    }
+
+    private val canOpen get() = !hasEnded && feedback == null && report == null
 
     /** A new one each time, so what was thrown away or sent never comes back. */
     private fun form(send: suspend (text: String, name: String) -> SupportOutcome) = SupportForm(
@@ -42,6 +53,7 @@ class Support(
     fun end() {
         hasEnded = true
         feedback = null
+        report = null
     }
 }
 

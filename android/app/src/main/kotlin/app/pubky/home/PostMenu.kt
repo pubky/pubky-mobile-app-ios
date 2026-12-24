@@ -47,6 +47,7 @@ import app.pubky.R
 import app.pubky.compose.isComposerKind
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostTextCache
+import app.pubky.support.SupportTags
 import app.pubky.ui.LocalAnnouncer
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
@@ -55,7 +56,7 @@ import app.pubky.ui.theme.Spacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** What the "More" menu of a post offers: iOS's `PostMenuActions`, without "Report post", which has no form to open yet. */
+/** What the "More" menu of a post offers: iOS's `PostMenuActions`. */
 data class PostMenuEntries(
     val link: String,
     /** Null when there is none: an article's and a collection's content is an envelope, and a plain repost has no text. */
@@ -67,6 +68,8 @@ data class PostMenuEntries(
     val canEdit: Boolean,
     /** The viewer's own post, but no collection. */
     val canDelete: Boolean,
+    /** Somebody else's post, of any kind, that is not deleted. */
+    val canReport: Boolean = false,
 ) {
     /** iOS's `hint` of the button, after its name. As there, it says "text" also of a post that has none to copy. */
     @get:StringRes
@@ -74,6 +77,7 @@ data class PostMenuEntries(
         get() = when {
             canEdit && canDelete -> R.string.post_a11y_menu_edit_delete
             canDelete -> R.string.post_a11y_menu_delete
+            canReport -> R.string.post_a11y_menu_report
             else -> R.string.post_a11y_menu_copy
         }
 
@@ -99,6 +103,7 @@ data class PostMenuEntries(
                 text = details.content.takeUnless { isDeleted || isCollection || it.isBlank() || articleOf(details, cache) != null },
                 canEdit = isOwn && !isDeleted && !takesNoEdit && isComposerKind(details.kind) && details.lock == null && hasOriginal,
                 canDelete = isOwn && !isDeleted && !isCollection,
+                canReport = viewer != null && !isOwn && !isDeleted,
             )
         }
     }
@@ -196,6 +201,9 @@ private fun MenuPanel(menu: PostMenu, copy: (String, Int) -> Unit, askToDelete: 
         }
         if (entries.canEdit) {
             Entry(R.string.post_menu_edit, R.drawable.ic_square_pen, TestTags.POST_MENU_EDIT, closing { menu.actions.edit(menu.post) })
+        }
+        if (entries.canReport) {
+            Entry(R.string.post_menu_report, R.drawable.ic_flag, SupportTags.POST_MENU_REPORT, closing { menu.actions.report(menu.post) })
         }
         if (entries.canDelete) {
             HorizontalDivider(Modifier.padding(horizontal = Spacing.s4), color = PubkyColors.Border)

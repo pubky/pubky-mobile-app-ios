@@ -57,6 +57,18 @@ class SupportServiceTest {
     }
 
     @Test
+    fun aReportGoesToARouteOfItsOwnWithWebsFields() {
+        val desk = Desk { HomegateResponse(200, byteArrayOf()) }
+        assertEquals(SupportOutcome.Sent, runBlocking { SupportService(desk).sendReport("viewerpubky", POST_URL, ReportIssue.HATE_SPEECH, COMMENT, "Satoshi") })
+        val request = desk.requests.single()
+        assertEquals("POST" to "https://pubky.app/api/report", request.method to request.url)
+        assertEquals(
+            """{"pubky":"viewerpubky","postUrl":"$POST_URL","issueType":"hate-speech","reason":"\"Love\" it 👍\nü","name":"Satoshi"}""",
+            request.body?.decodeToString(),
+        )
+    }
+
+    @Test
     fun aMessageThatGoesWrongReachesTheServerOnce() {
         val troubles = mapOf(
             "503" to MockResponse.Builder().code(503).addHeader("Retry-After", "0"),
@@ -106,6 +118,7 @@ class SupportServiceTest {
     }
 
     private companion object {
+        const val POST_URL = "https://pubky.app/post/authorpubky/0035QM0D00001"
         const val COMMENT = "\"Love\" it 👍\nü"
     }
 }

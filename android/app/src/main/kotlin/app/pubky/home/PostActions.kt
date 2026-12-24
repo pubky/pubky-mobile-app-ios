@@ -66,6 +66,9 @@ interface PostActions {
     /** The user has confirmed it. */
     fun delete(post: TimelinePost)
 
+    /** Opens the form for it. */
+    fun report(post: TimelinePost)
+
     /** Null when Nexus has no profile of theirs, or cannot be reached. */
     suspend fun viewer(): NexusUserDetails?
 }
@@ -96,12 +99,17 @@ class ComposerActions(
         viewer = reader.viewer,
         isDeleted = ownPosts.deleted.isDeleted(post),
         takesNoEdit = ownPosts.deleted.takesNoEdit(post.id),
-    )
+    ).let { if (composers.support == null) it.copy(canReport = false) else it }
 
     override fun edit(post: TimelinePost) = composers.start(ComposeContext.Edit(ownPosts.edited.shown(post)))
 
     override fun delete(post: TimelinePost) {
         if (composers.delete(ownPosts.edited.shown(post))) leave(post.link)
+    }
+
+    override fun report(post: TimelinePost) {
+        val entries = menu(post)
+        if (entries.canReport) composers.support?.openReport(entries.link)
     }
 
     override suspend fun viewer(): NexusUserDetails? = reader.viewerDetails()
