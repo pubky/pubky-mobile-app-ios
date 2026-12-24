@@ -2604,8 +2604,9 @@ their words; and what the viewer does to their own: `LocalCollectionsModel`, `Co
   collection, whose page then opens; the banner says "Collection created". The sheet cannot be closed meanwhile. A failure keeps the form and the cover. A cover that was stored
   before its collection was refused stays on the homeserver, as on iOS: the next try finds it there. The form is the login's (`CollectionCuration.form`): a rotation keeps it, and
   the end of the process does not, as on iOS. Nor does it write a draft.
-- **Its cover** (`CoverPicker`) is one picture from the system's photo picker, taken in as an [attachment](#attachments): copied, drawn anew without metadata, and the copy deleted.
-  Only that sanitized file is shown in the form and uploaded. A newer pick, "Remove image" and closing beat one still being prepared, whose file goes. Once the collection is
+- **Its cover** (`CoverPicker`) is one picture from the system's photo picker, taken in as an [attachment](#attachments): copied, prepared, and the copy deleted.
+  A photo is drawn anew without metadata. A GIF goes up byte for byte, its comments included, as on iOS and as an attachment does, but unlike an attachment only when its first
+  picture can be decoded. Only the prepared file is shown in the form and uploaded. A newer pick, "Remove image" and closing beat one still being prepared, whose file goes. Once the collection is
   stored its card draws the cover from the device for as long as `OwnPosts` keeps it.
 - **A change of the members** (`CollectionWriteService.setMembership`) reads the newest version from the homeserver first, whatever Nexus or the app knows, and stores the next one
   with that member put in front or taken out. Everything else stays as it was read: what another client put in meanwhile, notes, a lock, and fields the app does not know. When
@@ -2621,13 +2622,13 @@ their words; and what the viewer does to their own: `LocalCollectionsModel`, `Co
   app's banner says so. Its cover stays on the homeserver, as on iOS.
 
 Where it departs from iOS: when a collection's refreshed post names other posts than the cached one did, they are asked for at once, where iOS shows the cached ones until
-they are stale. The cover is sanitized when it is picked, not when the form is saved, so the original never waits on the disk, and a GIF over 5 MB or a picture that cannot be made small
+they are stale. The cover is prepared when it is picked, not when the form is saved, so a photo's original never waits on the disk, and a GIF over 5 MB or a picture that cannot be made small
 enough is refused in iOS's words at once. It has to be a PNG, JPEG, GIF, WebP or HEIC, as an attachment. The form's buttons scroll with its fields, where iOS pins them over the keyboard. A failure of a section is read out by TalkBack. A write whose login has ended changes nothing, and what still waited for its turn is not sent.
 
 Where nothing can be written there is no Follow, no Delete and no New Collection, and Collections stays "Coming soon".
 
 Tests: `CollectionRulesTest`, `CollectionCurationTest`, `NewCollectionModelTest`, `CollectionPageTest`, `OwnCollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
-`SocialObjectsContractTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest` and `NewCollectionJourneyTest` (CI's emulator).
+`SocialObjectsContractTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest` and `CoverPickerTest` (CI's emulator).
 
 ### What Nexus does not know yet
 

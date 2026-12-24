@@ -39,7 +39,7 @@ class NewCollectionModel internal constructor(
     var layout by mutableStateOf(CollectionLayout.GRID)
         private set
 
-    /** Sanitized already. */
+    /** As it will be uploaded ([CoverPicker]). */
     var cover: PreparedAttachment? by mutableStateOf(null)
         private set
 
@@ -92,7 +92,7 @@ class NewCollectionModel internal constructor(
         if (!isSaving) this.layout = layout
     }
 
-    /** A picture was picked. It takes the place of the one before once it is sanitized, and that of one still being opened at once. */
+    /** A picture was picked. It takes the place of the one before once it is prepared, and that of one still being opened at once. */
     fun pick(content: PickedContent) {
         val covers = covers ?: return
         if (isSaving || isDiscarded) return

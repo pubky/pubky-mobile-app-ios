@@ -163,7 +163,10 @@ internal class CollectionsRig(directory: File, test: TestScope, val nexus: FakeN
     }
     private val publisher = AttachmentPublisher(posts, AttachmentUploadService(holder, login, files), ::sanitized)
     val service = CollectionWriteService(holder, login, objects, publisher::uploadAlone)
-    private val picker = UnconfinedTestDispatcher(test.testScheduler).let { CoverPicker(AttachmentIntake(scratch, it, it)::accept, ::sanitized, scratch) }
+
+    /** Stands in for the device's look at a GIF. */
+    var isBroken: (ByteArray) -> Boolean = { false }
+    private val picker = UnconfinedTestDispatcher(test.testScheduler).let { CoverPicker(AttachmentIntake(scratch, it, it)::accept, ::sanitized, scratch) { file -> isBroken(file.readBytes()) } }
     var createdNotices = 0
     val curation = CollectionCuration(service, posts::delete, own.reader, own.posts, bookmarks, scope, picker) { createdNotices += 1 }
 

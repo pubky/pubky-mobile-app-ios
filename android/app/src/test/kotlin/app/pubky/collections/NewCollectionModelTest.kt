@@ -165,6 +165,18 @@ class NewCollectionModelTest {
         assertTrue("nothing is said of one that did not load", form.canSave && form.cover == null && !form.isPreparingCover)
     }
 
+    /** What the device takes for a broken GIF is `CoverPickerTest`'s. */
+    @Test
+    fun aBrokenGifIsRefusedAsNoImageWhateverItsSize() = test { rig ->
+        val form = rig.filled()
+        rig.isBroken = { it.decodeToString().startsWith("GIF89a") }
+        rig.preparationFailure = Reason.GIF_TOO_LARGE
+        form.pick(Pick { ByteArrayInputStream("GIF89a rubbish".encodeToByteArray()) })
+        assertEquals(R.string.collection_cover_invalid, form.coverError)
+        assertTrue(form.cover == null && !form.canSave)
+        assertEquals(emptyList<String>(), rig.coverFiles)
+    }
+
     @Test
     fun theCoverGoesFirstThenTheCollectionWithAllThatWasFilledIn() = test { rig ->
         val form = rig.filled()
