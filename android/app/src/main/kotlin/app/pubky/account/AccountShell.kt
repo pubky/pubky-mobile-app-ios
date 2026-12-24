@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -18,18 +19,46 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.Feed
 import app.pubky.navigation.PubkyApp
+import app.pubky.onboarding.OnboardingScreen
+import app.pubky.onboarding.OnboardingSnapshot
 
 /** The account's screens over [graph], and once signed in the shell with its feed. */
 @Composable
 fun AccountShell(graph: AccountGraph, feed: AccountFeed) {
     // Not lifecycle-aware: a login that ends while the app is behind another leaves nothing to draw on the way back.
-    val state by feed.state.collectAsState()
+    val state = feed.shown()
     val signOut: () -> Unit = remember(graph) { { graph.engine.signOut() } }
     FeedShell(state, signOut) { shell -> AccountRoute(graph, shell) }
 }
 
+/** What there is to show, once an onboarding that the process before was at when it was killed is handed back to this one. */
+@Composable
+internal fun AccountFeed.shown(): AccountFeed.State {
+    val left = rememberSaveable(saver = leftOnboardingSaver(this)) { LeftOnboarding(null) }
+    val now by state.collectAsState()
+    var isHandedOver by remember { mutableStateOf(left.snapshot == null) }
+    // Not while composing, which must not see what this makes.
+    LaunchedEffect(Unit) {
+        left.snapshot?.let(::resume)
+        isHandedOver = true
+    }
+    SideEffect {
+        if (isHandedOver && (now.onboarding != null || now.feed != null || !now.isContinued)) left.snapshot = null
+    }
+    return if (isHandedOver) now else AccountFeed.State()
+}
+
+/** Kept until the account's saved session is restored, as the process may be killed again by then. */
+private class LeftOnboarding(var snapshot: OnboardingSnapshot?)
+
+/** Reads the onboarding when the system saves the activity's state, not before. */
+private fun leftOnboardingSaver(feed: AccountFeed) = Saver<LeftOnboarding, String>(
+    save = { (feed.interrupt() ?: it.snapshot)?.encoded() },
+    restore = { LeftOnboarding(OnboardingSnapshot.decoded(it)) },
+)
+
 /**
- * The shell over the feed of [state], in the place [around] gives it. All it keeps belongs to the feed: state holders, back stacks,
+ * The shell over the feed of [state], or the onboarding before it, in the place [around] gives it. All it keeps belongs to the feed: state holders, back stacks,
  * scroll positions, an open picture, drawer or question. They survive a rotation and are gone when the feed is, so the next login
  * starts at Home. After a process death, when the account's saved session goes on, what is in the saved state comes back: the stacks,
  * the positions and the drawer, but neither the picture nor the question.
@@ -39,6 +68,8 @@ internal fun FeedShell(state: AccountFeed.State, signOut: (() -> Unit)? = null, 
     val stores: FeedStores = viewModel { FeedStores() }
     val name = shellName(state)
     around {
+        val onboarding = state.onboarding
+        if (onboarding != null) key(onboarding) { OnboardingScreen(onboarding, state.behind) }
         val feed = state.feed
         if (feed != null && name != null) {
             key(name) {

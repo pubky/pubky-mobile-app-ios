@@ -68,6 +68,7 @@ import app.pubky.compose.COMPOSE_BUTTON
 import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
+import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
@@ -106,9 +107,11 @@ fun HomeTimelineRoute(
     modifier: Modifier = Modifier,
     /** Opens the composer for a new post; null, where nothing can be written, shows no "+". */
     compose: (() -> Unit)? = null,
+    /** What it opens with; null for the default. */
+    filter: FeedFilter? = null,
 ) {
     key(reader.viewer) {
-        HomeTimelineHost(homeTimelineHolder(reader), reader.viewer, openPost, openProfile, modifier, compose)
+        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose)
     }
 }
 
@@ -117,8 +120,9 @@ fun HomeTimelineRoute(
 internal fun homeTimelineHolder(
     reader: NexusReader,
     owner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
+    filter: FeedFilter? = null,
 ): HomeTimelineViewModel =
-    viewModel(viewModelStoreOwner = owner, key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader))
+    viewModel(viewModelStoreOwner = owner, key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader, filter ?: FeedFilter()))
 
 /** The screen over [holder]. Split from [HomeTimelineRoute] so a test can hand it a holder rebuilt from saved state. */
 @Composable

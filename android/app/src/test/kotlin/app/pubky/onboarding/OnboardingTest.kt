@@ -246,7 +246,7 @@ class OnboardingTest {
         before.profile.typeBio("Not saved")
         for (goOn in listOf<Onboarding.() -> Unit>({}, { backFromProfile() }, { continueFromInterests() })) {
             before.goOn()
-            val saved = checkNotNull(OnboardingSnapshot.decoded(before.snapshot().encoded()))
+            val saved = checkNotNull(OnboardingSnapshot.decoded(before.snapshot(process = "one").encoded()))
             val next = OnboardingRig(this, disk.newFolder())
             next.session.stored += rig.session.stored
             val after = next.onboarding(saved, hasProfile = true)
@@ -264,7 +264,7 @@ class OnboardingTest {
     fun aFirstProfileThatWasNotSavedYetIsStillToBeCreated() = onRig { _, before ->
         before.profile.typeName("Sato")
         val next = OnboardingRig(this, disk.newFolder())
-        val after = next.onboarding(before.snapshot(), hasProfile = false)
+        val after = next.onboarding(before.snapshot(process = "one"), hasProfile = false)
         assertEquals(Step.PROFILE to "Sato", after.step to after.profile.name)
         assertFalse(after.hasCreatedProfile)
         after.continueFromProfile()
@@ -277,7 +277,7 @@ class OnboardingTest {
     fun withoutItsProfileALaterStepIsNotGoneOnWith() = onRig { _, before ->
         before.create()
         val next = OnboardingRig(this, disk.newFolder())
-        val after = next.onboarding(before.snapshot(), hasProfile = true)
+        val after = next.onboarding(before.snapshot(process = "one"), hasProfile = true)
         assertEquals(Step.PROFILE, after.step)
         assertTrue(after.profile.isCreating)
         next.scope.cancel()
@@ -290,7 +290,7 @@ class OnboardingTest {
             before.profile.typeName("Mine")
             val second = OnboardingRig(this, disk.newFolder())
             second.session.text = { if (failsAtOnce) throw GrantException.Network() else awaitCancellation() }
-            val saved = second.onboarding(before.snapshot(), hasProfile = true).snapshot()
+            val saved = second.onboarding(before.snapshot(process = "one"), hasProfile = true).snapshot(process = "one")
             second.scope.cancel()
 
             val third = OnboardingRig(this, disk.newFolder())
@@ -311,7 +311,7 @@ class OnboardingTest {
         next.session.stored += rig.session.stored
         val late = CompletableDeferred<Unit>()
         next.session.text = { late.await().let { throw GrantException.Network() } }
-        val after = next.onboarding(before.snapshot(), hasProfile = true)
+        val after = next.onboarding(before.snapshot(process = "one"), hasProfile = true)
 
         fun assertHeld() {
             after.suggestions.load(emptyList())
@@ -320,7 +320,7 @@ class OnboardingTest {
             after.finish()
             assertEquals(Step.PROFILE, after.step)
             assertFalse(after.canLeaveProfile || after.isFinishing || next.arrival.showsWelcome)
-            assertEquals("a second death loses nothing", before.snapshot(), after.snapshot())
+            assertEquals("a second death loses nothing", before.snapshot(process = "one"), after.snapshot(process = "one"))
         }
         assertHeld()
         late.complete(Unit)
@@ -341,7 +341,7 @@ class OnboardingTest {
     fun aProfileFromElsewhereIsShownAlsoWhenALaterStepWasReached() = onRig { _, before ->
         before.openSuggestions()
         val next = OnboardingRig(this, disk.newFolder())
-        val after = next.onboarding(before.snapshot(), hasProfile = true)
+        val after = next.onboarding(before.snapshot(process = "one"), hasProfile = true)
         assertTrue(after.step == Step.PROFILE && after.profile.isCreating)
         next.session.stored[PROFILE_URL] = PUBLISHED.replace("Satoshi", "Hal")
         after.continueFromProfile()
@@ -352,14 +352,30 @@ class OnboardingTest {
         next.scope.cancel()
     }
 
+    /** Android ends an app whose saved state is too large. */
+    @Test
+    fun aSnapshotStaysSmallWhateverWasPasted() = onRig { _, onboarding ->
+        onboarding.interests.toggle("music")
+        val pastes = listOf<EditProfileModel.(String) -> Unit>({ typeName(it) }, { typeBio(it) }, { typeLink(links.first().id, it) })
+        for (paste in pastes) {
+            onboarding.profile.paste("x".repeat(9_000))
+            assertTrue("x".repeat(9_000) in onboarding.snapshot(process = "one").encoded())
+            onboarding.profile.paste("x".repeat(1_000_000))
+            val saved = onboarding.snapshot(process = "one")
+            assertTrue(saved.encoded().length < 1_000)
+            assertEquals("the rest is kept", listOf("music"), saved.interests)
+            onboarding.profile.paste("")
+        }
+    }
+
     @Test
     fun aSnapshotThatCannotBeReadIsNoneAndNonePrintsWhatItHolds() = onRig { _, onboarding ->
         assertNull(OnboardingSnapshot.decoded("{}"))
         assertNull(OnboardingSnapshot.decoded("nonsense"))
         onboarding.profile.typeName("SECRET")
-        assertNotNull(OnboardingSnapshot.decoded(onboarding.snapshot().encoded()))
-        assertFalse("SECRET" in onboarding.snapshot().toString())
-        assertEquals(EditProfileModel.Typed().toString(), onboarding.snapshot().typed.toString())
+        assertNotNull(OnboardingSnapshot.decoded(onboarding.snapshot(process = "one").encoded()))
+        assertFalse("SECRET" in onboarding.snapshot(process = "one").toString())
+        assertEquals(EditProfileModel.Typed().toString(), onboarding.snapshot(process = "one").typed.toString())
     }
 
     // The login's end.

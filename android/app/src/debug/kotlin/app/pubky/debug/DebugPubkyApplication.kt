@@ -6,18 +6,22 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import app.pubky.AppContainer
 import app.pubky.MainActivity
 import app.pubky.PubkyApplication
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountShell
+import app.pubky.account.FeedShell
+import app.pubky.account.shown
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
 import app.pubky.notifications.LastReadStore
 import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
+import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.search.RecentSearchStore
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +47,8 @@ import java.io.File
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
- * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
+ * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in. One without a profile
+ * has a feed of its own, which it can write from, after its onboarding.
  * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]). What is posted, edited or deleted there
  * is so on its homeserver.
  */
@@ -89,9 +94,29 @@ class DebugPubkyApplication : PubkyApplication() {
         val scripted = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
         when {
             real != null -> AccountShell(real, checkNotNull(real.feed))
+            scripted?.feed != null -> {
+                val feed = checkNotNull(scripted.feed)
+                FeedShell(feed.shown(), signOut = remember(scripted) { { scripted.engine.signOut() } }) { shell -> scripted.Route(shell) }
+            }
             scripted != null -> scripted.Route { PubkyApp(container.feed(LocalContext.current), composers = null) }
             else -> PubkyApp(container)
         }
+    }
+
+    private val scriptedNexus = lazy { ScriptedNexus(this, syntheticNexus) }
+
+    /** Also for a test that shows the account's feed itself. Main thread only. */
+    fun play(script: AccountScript, fresh: Boolean) {
+        val account = ScriptedAccount.on(this, script)
+        scriptedAccount = account
+        if (script.profile == ScriptedProfile.MISSING) {
+            account.feed = scriptedNexus.value.accountFeed(account.composers(RustSocialObjects, RustMediaFiles, AttachmentScratch.of(this)))
+            if (fresh) {
+                syntheticNexus.script.hotToFail.set(if (script.onboarding == ScriptedOnboarding.INTERESTS_FAIL) 1 else 0)
+                syntheticNexus.script.suggestionsToFail.set(if (script.onboarding == ScriptedOnboarding.SUGGESTIONS_FAIL) 1 else 0)
+            }
+        }
+        account.start(fresh)
     }
 
     // The real account
@@ -142,6 +167,7 @@ class DebugPubkyApplication : PubkyApplication() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (realNexus.isInitialized()) container.trimMemory(realNexus.value.repository.cache, level)
+        if (scriptedNexus.isInitialized()) container.trimMemory(scriptedNexus.value.repository.cache, level)
     }
 
     override fun onCreate() {
@@ -187,9 +213,7 @@ class DebugPubkyApplication : PubkyApplication() {
                     val isRepeat = !fresh || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
                     showRealAccount(signsOut = launch.signsOut && !isRepeat)
                 }
-                is AccountLaunch.Script -> if (scriptedAccount == null) {
-                    scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, launch.script).also { it.start(fresh) }
-                }
+                is AccountLaunch.Script -> if (scriptedAccount == null) play(launch.script, fresh)
                 is AccountLaunch.Feed -> if (launch.unknown != null) {
                     val names = listOf(AccountLaunches.REAL, AccountLaunches.FEED) +
                         AccountScript.entries.map { it.value }

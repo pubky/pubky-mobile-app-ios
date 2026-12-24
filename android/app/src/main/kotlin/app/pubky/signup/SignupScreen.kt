@@ -535,7 +535,7 @@ internal fun LinkedText(@StringRes copy: Int, links: List<Pair<String, () -> Uni
 
 /** Side by side, [trailing] taking the room that is left; where their labels do not fit, [trailing] above [leading]. */
 @Composable
-private fun ButtonPair(leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
+internal fun ButtonPair(leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
     Layout(contents = listOf(leading, trailing), modifier = Modifier.fillMaxWidth()) { (first, second), constraints ->
         val width = constraints.maxWidth
         val own = first.single().maxIntrinsicWidth(Constraints.Infinity)

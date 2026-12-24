@@ -19,6 +19,7 @@ import app.pubky.session.SessionLogin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 
 /**
  * The signed-in account's feed over the one [repository] (and the one cache and [pictures]) of the process.
@@ -49,9 +50,10 @@ class AccountFeed(
     /**
      * [feed] is null while no account may be shown. [isContinued] as long as every login so far was one this process found saved: its
      * screens go on where the process before left them. After a sign-in or a login's end they start anew. [onboarding] is there from the moment
-     * the account is known to have no profile until its feed is.
+     * the account is known to have no profile until its feed is, and [behind] with it: that feed, whose pictures, protections and follows
+     * the onboarding shows people with.
      */
-    data class State(val feed: Feed? = null, val isContinued: Boolean = true, val onboarding: Onboarding? = null)
+    data class State(val feed: Feed? = null, val isContinued: Boolean = true, val onboarding: Onboarding? = null, val behind: Feed? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -64,6 +66,9 @@ class AccountFeed(
 
     /** Left by the process before, for the first login of this one. */
     private var interrupted: OnboardingSnapshot? = null
+
+    /** Tells an onboarding of this feed, which goes on by itself, from one a process before was at. */
+    private val process = UUID.randomUUID().toString()
 
     /** Whether [login] is signed in: until then its account has no profile. */
     private var isSignedIn = false
@@ -114,7 +119,7 @@ class AccountFeed(
         interrupted = null
         if (isSignedIn && saved == null) return
         val onboarding = feed.composers?.onboarding(feed.arrival, saved, isSignedIn, ::onboarded) ?: return
-        _state.value = _state.value.copy(feed = null, onboarding = onboarding)
+        _state.value = _state.value.copy(feed = null, onboarding = onboarding, behind = feed)
     }
 
     private fun onboarded() {
@@ -124,7 +129,7 @@ class AccountFeed(
     private fun publish() {
         if (_state.value.feed != null) return
         _state.value.onboarding?.end()
-        _state.value = _state.value.copy(feed = current, onboarding = null)
+        _state.value = _state.value.copy(feed = current, onboarding = null, behind = null)
     }
 
     /**
@@ -133,13 +138,16 @@ class AccountFeed(
      */
     internal fun resume(from: OnboardingSnapshot) {
         val now = _state.value
-        if (from.isOfThisProcess || !now.isContinued) return
+        if (from.process == process || !now.isContinued) return
         interrupted = from
         if (login == null || now.onboarding?.isFinishing == true) return
         // The account was faster than the screen.
         now.onboarding?.end()
         onboard()
     }
+
+    /** What [resume] goes on from in the next process; null while no onboarding is under way. */
+    internal fun interrupt(): OnboardingSnapshot? = _state.value.onboarding?.snapshot(process)
 
     /** The feed's login has ended, or nobody follows it any more. */
     internal fun end() {

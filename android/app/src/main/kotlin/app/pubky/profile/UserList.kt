@@ -174,7 +174,7 @@ private fun UserTags(tags: List<NexusTag>) {
 
 /** A caption over its figure, said as one ("Posts, 12"). */
 @Composable
-private fun Stat(label: String, value: Long) {
+internal fun Stat(label: String, value: Long) {
     val spoken = stringResource(R.string.profile_tab_with_count, label, value)
     Column(Modifier.clearAndSetSemantics { text = AnnotatedString(spoken) }) {
         Text(label.uppercase(Locale.ROOT), style = LabelStyle, color = PubkyColors.MutedForeground)

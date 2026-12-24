@@ -19,6 +19,7 @@ import app.pubky.debug.AccountScript
 import app.pubky.debug.DebugPubkyApplication
 import app.pubky.debug.ScriptedAccount
 import app.pubky.ui.TestTags
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -106,8 +107,10 @@ class AccountJourneyTest {
     @Test
     fun aMissingProfileIsFoundWhenCheckedAgain() {
         launch(AccountScript.NO_PROFILE)
-        waitFor(TestTags.SCREEN_PROFILE_MISSING)
-        press(TestTags.statusButton(StatusAction.RETRY.name))
+        waitFor(TestTags.SCREEN_ONBOARDING_PROFILE)
+        // Another client creates it.
+        runBlocking { account.homeserver.write("pubky://${ScriptedAccount.NEW_PUBKY}/pub/social/v1/profile.json", "{}") }
+        compose.runOnIdle { account.engine.retryRestore() }
         waitFor(TestTags.SCREEN_HOME)
     }
 

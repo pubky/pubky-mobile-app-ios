@@ -17,7 +17,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.util.UUID
 
 /**
  * How Home opens for the account that has just finished the onboarding: with iOS's `SessionCarryOver`, less what the login's
@@ -57,6 +56,7 @@ class OnboardingNotice(val text: Text, val isError: Boolean) {
  */
 @Serializable
 internal data class OnboardingSnapshot(
+    /** Names the [app.pubky.account.AccountFeed] it was of, of which each process has its own. */
     val process: String,
     val pubky: String,
     val step: Onboarding.Step,
@@ -66,14 +66,16 @@ internal data class OnboardingSnapshot(
     val interestDraft: String,
     val followed: Set<String>,
 ) {
-    val isOfThisProcess: Boolean get() = process == PROCESS
-
     fun encoded(): String = Json.encodeToString(serializer(), this)
 
     override fun toString(): String = "OnboardingSnapshot(<redacted>)"
 
     companion object {
-        val PROCESS: String = UUID.randomUUID().toString()
+        /**
+         * Of what was typed, in UTF-16 units: several times what a profile can hold. The fields take more, but Android ends an app whose
+         * saved state is too large, so beyond this nothing of it is kept.
+         */
+        const val MAX_TYPED = 10_000
 
         fun decoded(text: String): OnboardingSnapshot? = try {
             Json.decodeFromString(serializer(), text)
@@ -230,13 +232,13 @@ class Onboarding internal constructor(
         if (notice === shown) notice = null
     }
 
-    internal fun snapshot() = OnboardingSnapshot(
-        OnboardingSnapshot.PROCESS,
+    internal fun snapshot(process: String) = OnboardingSnapshot(
+        process,
         viewer,
         // Killed again before the profile was read: all of it is as open as it was.
         if (profile.unresolved == null) step else reached,
         profile.unresolved?.wasCreated ?: hasCreatedProfile,
-        profile.typed,
+        profile.typed.takeIf { it.length <= OnboardingSnapshot.MAX_TYPED } ?: EditProfileModel.Typed(),
         interests.selected,
         interests.draft,
         follows.followed,

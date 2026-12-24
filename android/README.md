@@ -77,8 +77,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Only the debug build constructs it (see [Account engine](#account-engine)).
 - Signing up (`app.pubky.signup`): "New here?", the phone number, the SMS code and the invite code they earn, with which Ring or Bitkit
   makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
-- The onboarding of an account without a profile (`app.pubky.onboarding`): its rules, services and state, without a screen yet (see
-  [Onboarding](#onboarding)).
+- The onboarding of an account without a profile (`app.pubky.onboarding`): the profile, tags of interest, people to follow and the welcome at
+  Home. Only the debug build shows it (see [Onboarding](#onboarding)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
 - The viewer's notifications (`app.pubky.notifications`), in the debug build only: a tab on their own profile, a badge in the bottom bar and the
@@ -1775,7 +1775,7 @@ Code and the last step, one `Signup` state for all. `AccountRoot` shows them in 
 - What is typed is kept in the process and never saved with the activity: a rotation keeps it, a process death does not.
 - **The last step** offers both wallets, and its notices are the sign-in screen's. Bitkit has two texts of its own: that it does not
   come back by itself, beside its button and again while waiting, and, where it cannot take the request, that Ring can. A cancel says nothing, as on iOS: "No changes were made" could
-  be wrong by then. A new account has no profile, so it ends at `ProfileMissing` until onboarding exists.
+  be wrong by then. A new account has no profile, so it goes on to the [onboarding](#onboarding).
 
 Tests, all against scripted answers or a server in the test's own process. The screens: `SignupScreenTest` (`src/androidTest/`: every step and
 message, back, 320 dp at twice the text size) and `SignupJourneyTest` (`src/androidTestDebug/`: the whole way with each wallet, each refusal,
@@ -1787,8 +1787,7 @@ Homegate: it would text somebody.**
 ## Onboarding
 
 `app.pubky.onboarding` is iOS's (`PubkyApp/Onboarding/`; `../docs/architecture.md`, "Sign-up and onboarding"): an account without a
-`profile.json` creates one, picks up to five tags of interest, follows suggested people and lands on Home. It is state and rules without a
-screen so far: `AccountRoot` still shows such an account that it has no profile, and "Check again" still lets it in once it has one.
+`profile.json` creates one, picks up to five tags of interest, follows suggested people and lands on Home, where it is welcomed.
 
 - **`Onboarding`** is `OnboardingModel`: the three steps, all in one object, so Back and Continue find each as it was left. There is one per login,
   made by [`AccountFeed`](#real-account-debug) at `ProfileMissing` with that login's one `Feed`, whose reader, overlays and follows it uses. The feed is
@@ -1812,23 +1811,30 @@ screen so far: `AccountRoot` still shows such an account that it has no profile,
 - **The suggestions** (`SuggestionsModel`) are up to ten people: Nexus's starter pack for the interests in the order they were picked, or the most
   active people without any. The viewer, and whom they follow already, are left out. "Follow all" goes one by one and ends in one summary, and a refusal is only counted.
   Back and Finish wait for the load, for "Follow all" and for every single follow: what Home opens with goes by them.
-- **After a process death** `OnboardingSnapshot`, which the activity is to keep in its saved state, brings back the step, what was typed and picked, and whom
+- **The screens** (`OnboardingScreen`) are iOS's, each named for TalkBack, under the sign-up's logo and title. The profile's is Edit profile's form with
+  "Back" and "Continue" in the place of its own buttons. System back is the step's Back; where there is none, before there is a profile, it leaves the app, and while a step waits
+  it does nothing. `FeedShell` shows them in the place of the shell, which has the feed's pictures and [protections](#moderation-and-mutes) too: a flagged avatar is blurred.
+  Notices lie over the top, a failed follow before the others, for five seconds or, a confirmation, four, or as long as an accessibility service asks for.
+- **The welcome** (`WelcomeSheet`) is a sheet over Home with the profile as it was saved. Whatever closes it does so for good; it survives a rotation and not a process death.
+- **After a process death** `OnboardingSnapshot`, which `AccountShell` keeps in the activity's saved state, brings back the step, what was typed and picked, and whom
   the user followed. It counts for the same account, only while its saved session goes on, and an app
   that is opened anew has none: it goes where the profile check sends it, to the profile's step or Home. An account that got its profile in between goes on over that profile, read from the homeserver.
   What was typed is put over it only if it is known to be the onboarding's own; else it may be another client's and is shown as it is.
   Until that profile was read the onboarding waits at the profile's step, which loads or offers a retry, so Home does not open before. A second process death
   meanwhile changes nothing: the next snapshot says what the last one did.
+  When more than 10,000 characters were typed into the profile, none of them is kept: Android ends an app whose saved state is too large.
 - **Nexus** is asked to index the pubky again when the onboarding goes on after a process death and whenever the viewer's own profile is not found
   (`ProfileViewModel`), since the app may have been killed before the first request.
 
 Where it departs from iOS: iOS creates the profile without looking, so one that another client wrote since the check would be lost; hence also "This pubky already has a
 profile. Yours was not saved.", which iOS has no case for. A client that writes between the look and the PUT is still overwritten: the homeserver
 has no conditional PUT. iOS starts over after its process was killed, and asks for the index again at each session's start, where Android waits for a
-404. A picked avatar does not survive a process death, as no [attachment](#attachments) does. There is no sign-out in the onboarding, as on iOS and web.
+404. iOS draws flagged avatars unblurred here. After Finish the restoring screen shows until the account's preferences are known, which iOS does not wait for. A picked avatar does not survive a process death, as no [attachment](#attachments) does. There is no sign-out in the onboarding, as on iOS and web.
 
 Tests (`src/test/`): `CreateProfileTest` (the table above), `OnboardingTest` (steps, revisits, Finish, resuming), `InterestsModelTest`, `SuggestionsModelTest`, and
 `OnboardingAccountTest` (over the engine and `AccountFeed`: one profile also after relaunches, process death at each step, and a login that ends in the middle of each). They ask
-a fake Nexus and a fake homeserver.
+a fake Nexus and a fake homeserver. The screens, over the [scripted account](#scripted-account-debug) and CI's emulator: `OnboardingJourneyTest` (`src/androidTestDebug/`: the whole way, each failure
+and its retry, rotation and process death in every step) and `OnboardingScreenTest` (320 dp at twice the text size with the keyboard open).
 
 ## Account screens
 
@@ -1843,7 +1849,7 @@ and the actions, so a test needs no engine. One screen per state:
 | `RestoreFailed` | Why, Retry and Sign Out. For a sign-in that could not be picked up there is no session: it says so, and the second button reads "Start over" |
 | `UnusableSession` | Why, and Sign Out |
 | `Migrating` | [`MigrationScreen`](#migration-gate) |
-| `ProfileMissing` | No profile yet and none can be created here; Check again and Sign Out. Where a sign-up ends until onboarding is built |
+| `ProfileMissing` | The [onboarding](#onboarding), which waits for no preferences |
 | `SignedIn` | The app's shell, once the account's own [preferences](#viewer-preferences) are `Known`. Until then "Restoring your session…"; when they are `Unavailable`, a screen that says so, with Retry and Sign Out |
 
 - Every notice and failure has fixed copy, chosen by an exhaustive `when` (`SignInNoticeCopy.kt`, `StatusScreen.kt`) from
@@ -1876,7 +1882,8 @@ It is the real engine, records and Keystore encryption over `ScriptedAccount` (`
 relay, the homeserver, the wallets, Homegate and the profile read. It makes no request and opens no wallet or store. Its records are in
 `noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account-debug), and a
 fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. The
-shell has no sign-out yet. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
+shell has no sign-out yet. A script without a profile has a feed and a homeserver of its own instead (`ScriptedNexus`, `ScriptedHomeserver`): what its
+onboarding and then its shell write is there until the next fresh launch, and its Profile tab signs out. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
 use; an unknown name shows the feed too, with a warning in the log that lists the names.
 
 | Script | Plays |
@@ -1893,14 +1900,16 @@ use; an unknown name shows the feed too, with a warning in the log that lists th
 | `offline`, `notChecked`, `storeUnavailable`, `signInUnavailable` | A restore that fails once in that way |
 | `otherVersion`, `keyLost` | A saved session that can never be used |
 | `migration`, `migrationNotChecked` | An account to migrate, or one whose check fails once |
-| `noProfile`, `profileNotChecked`, `profileLate` | A profile missing once, unreadable once, or slower than the 12 s |
-| `signUp` | As `signIn`, for a sign-up: the account has no profile until it is checked again |
+| `noProfile` | A new pubky without a profile: the onboarding, then Home |
+| `noProfileWriteFails`, `noProfileInterestsFail`, `noProfileSuggestionsFail`, `noProfileFollowFails` | The same, where the first write of the profile, request for popular tags, request for people, or follow fails; the next works |
+| `profileNotChecked`, `profileLate` | A profile unreadable once, or slower than the 12 s |
+| `signUp` | As `signIn`, for a sign-up: the account has no profile and goes on to the onboarding |
 | `signUpGeoblocked`, `signUpUnavailable` | "New here?" where no code can be sent |
 | `signUpNumberRefused`, `signUpTooMany`, `signUpSendFails`, `signUpOffline` | The first "Send Code" fails in that way; the next works |
 
 "New here?" works in every script that starts signed out. It takes any valid number, texts nobody, and `123456` is the right code. Ring makes a new
-pubky (`NEW_PUBKY`), and so does Bitkit in `signUp`; in the other scripts Bitkit approves with the one it has (`EXISTING_PUBKY`), also after a process death. Every script but `signUp`
-has a profile for either.
+pubky (`NEW_PUBKY`), and so does Bitkit in `signUp`; in the other scripts Bitkit approves with the one it has (`EXISTING_PUBKY`), also after a process death. Of the scripts
+that start signed out every one but `signUp` has a profile for either.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 
@@ -1924,7 +1933,7 @@ forgets it and leaves its records alone, so `real` finds the session again. The 
 so stop the app first (`-S`).
 
 - **What it does.** The whole of the sign-in, the restore, the migration (which writes to the homeserver, and only once the user
-  has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check and the
+  has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check the [onboarding](#onboarding) of an account that has no profile, which writes one and the follows, and the
   preferences, which writes a settings file if the account has none. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
   mutes and settings. These reads are public and carry no session. Nothing is asked of Nexus before the preferences are known, and
   nothing here is shared with the synthetic feed: not its viewer, its policy, its directories, its drafts or its scripted writes.

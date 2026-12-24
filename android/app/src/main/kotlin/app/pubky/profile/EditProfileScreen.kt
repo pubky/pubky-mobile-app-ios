@@ -102,12 +102,6 @@ import java.util.Locale
 
 /** Keeps the form while its screen is on a back stack, and tells it when that is over. */
 private class EditProfileHolder(val model: EditProfileModel) : ViewModel() {
-    /**
-     * The picker was opened for this form. It is another app's screen, and this activity can be rebuilt while it is open; what is picked then
-     * arrives in the new one. After the process was killed the form is another, and drops it.
-     */
-    var awaitsPick = false
-
     override fun onCleared() = model.leave()
 }
 
@@ -117,10 +111,7 @@ private class EditProfileHolder(val model: EditProfileModel) : ViewModel() {
  */
 @Composable
 fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier: Modifier = Modifier) {
-    val holder = viewModel(key = "editProfile:$viewer") { EditProfileHolder(own.edit()) }
-    val model = holder.model
-    val choose = rememberAvatarPicker(holder)
-    LaunchedEffect(model) { model.load() }
+    val model = viewModel(key = "editProfile:$viewer") { EditProfileHolder(own.edit()) }.model
     val leave by rememberUpdatedState(back)
     // Also one that comes back with another destination's stack after it was saved.
     LaunchedEffect(model.isSaved) { if (model.isSaved) leave() }
@@ -135,12 +126,29 @@ fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier
                 .padding(horizontal = Spacing.s4, vertical = Spacing.s6),
         ) {
             FormHeader(viewer)
-            when (val phase = model.phase) {
-                LoadPhase.Loaded -> Form(model, choose.takeIf { model.canChangeAvatar }, back)
-                is LoadPhase.Failed -> NotLoaded(stringResource(messageFor(phase.error)), model::retry)
-                else -> SpinnerRow()
+            EditProfileForm(model, submit = { model.save() }) { share ->
+                PubkyButton(
+                    text = stringResource(R.string.edit_profile_cancel),
+                    onClick = back,
+                    variant = PubkyButtonVariant.Outline,
+                    size = PubkyButtonSize.Large,
+                    enabled = !model.isSaving,
+                    modifier = share.testTag(TestTags.EDIT_PROFILE_CANCEL),
+                )
             }
         }
+    }
+}
+
+/** The form itself, which it has filled in, for a column that scrolls: Edit profile's, and the onboarding's. [leave] is drawn beside the button that saves. */
+@Composable
+internal fun EditProfileForm(model: EditProfileModel, submit: () -> Unit, leave: @Composable (share: Modifier) -> Unit) {
+    val choose = rememberAvatarPicker(model)
+    LaunchedEffect(model) { model.load() }
+    when (val phase = model.phase) {
+        LoadPhase.Loaded -> Form(model, choose.takeIf { model.canChangeAvatar }, submit, leave)
+        is LoadPhase.Failed -> NotLoaded(stringResource(messageFor(phase.error)), model::retry)
+        else -> SpinnerRow()
     }
     model.pendingCrop?.let { source ->
         key(source) { AvatarCropScreen(source, done = model::crop, cancel = model::cancelCrop) }
@@ -149,19 +157,19 @@ fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier
 
 /** Opens the system's photo picker, which needs no permission, for one picture. */
 @Composable
-private fun rememberAvatarPicker(holder: EditProfileHolder): () -> Unit {
+private fun rememberAvatarPicker(model: EditProfileModel): () -> Unit {
     val context = LocalContext.current.applicationContext
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-        if (uri != null && holder.awaitsPick) holder.model.pick(UriContent(context, uri))
-        holder.awaitsPick = false
+        if (uri != null && model.awaitsPick) model.pick(UriContent(context, uri))
+        model.awaitsPick = false
     }
-    return remember(holder, picker) {
+    return remember(model, picker) {
         {
-            holder.awaitsPick = true
+            model.awaitsPick = true
             try {
                 picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
             } catch (_: ActivityNotFoundException) {
-                holder.awaitsPick = false
+                model.awaitsPick = false
             }
         }
     }
@@ -216,50 +224,22 @@ private fun NotLoaded(message: String, retry: () -> Unit) {
 }
 
 @Composable
-private fun Form(model: EditProfileModel, chooseAvatar: (() -> Unit)?, cancel: () -> Unit) {
+private fun Form(model: EditProfileModel, chooseAvatar: (() -> Unit)?, submit: () -> Unit, leave: @Composable (share: Modifier) -> Unit) {
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s6),
         modifier = Modifier.fillMaxWidth().background(PubkyColors.Card, RoundedCornerShape(8.dp)).padding(Spacing.s6),
     ) {
-        Section(R.string.edit_profile_section) {
-            val name = stringResource(R.string.edit_profile_name)
-            FormField(
-                value = model.name,
-                type = model::typeName,
-                label = name,
-                shownLabel = stringResource(R.string.edit_profile_name_required, name),
-                hint = stringResource(R.string.edit_profile_name_hint),
-                error = model.nameError,
-                tag = TestTags.EDIT_PROFILE_NAME,
-                keyboard = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-            )
-            FormField(
-                value = model.bio,
-                type = model::typeBio,
-                label = stringResource(R.string.edit_profile_bio),
-                hint = stringResource(R.string.edit_profile_bio_hint),
-                error = model.bioError,
-                tag = TestTags.EDIT_PROFILE_BIO,
-                keyboard = KeyboardOptions(KeyboardCapitalization.Sentences),
-                lines = 3..8,
-            )
-        }
+        // The fields keep their own text: with another profile in the form they start anew.
+        key(model.fillings) { NameAndBio(model) }
         LinksSection(model)
         AvatarSection(model, chooseAvatar)
     }
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Sharing(large, Spacing.s4) { share ->
-        PubkyButton(
-            text = stringResource(R.string.edit_profile_cancel),
-            onClick = cancel,
-            variant = PubkyButtonVariant.Outline,
-            size = PubkyButtonSize.Large,
-            enabled = !model.isSaving,
-            modifier = share.testTag(TestTags.EDIT_PROFILE_CANCEL),
-        )
+        leave(share)
         PubkyButton(
             text = stringResource(model.submitText.text),
-            onClick = { model.save() },
+            onClick = submit,
             variant = PubkyButtonVariant.Action,
             size = PubkyButtonSize.Large,
             enabled = model.canSubmit,
@@ -271,6 +251,31 @@ private fun Form(model: EditProfileModel, chooseAvatar: (() -> Unit)?, cancel: (
 }
 
 @Composable
+private fun NameAndBio(model: EditProfileModel) = Section(R.string.edit_profile_section) {
+    val name = stringResource(R.string.edit_profile_name)
+    FormField(
+        value = model.name,
+        type = model::typeName,
+        label = name,
+        shownLabel = stringResource(R.string.edit_profile_name_required, name),
+        hint = stringResource(R.string.edit_profile_name_hint),
+        error = model.nameError,
+        tag = TestTags.EDIT_PROFILE_NAME,
+        keyboard = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+    )
+    FormField(
+        value = model.bio,
+        type = model::typeBio,
+        label = stringResource(R.string.edit_profile_bio),
+        hint = stringResource(R.string.edit_profile_bio_hint),
+        error = model.bioError,
+        tag = TestTags.EDIT_PROFILE_BIO,
+        keyboard = KeyboardOptions(KeyboardCapitalization.Sentences),
+        lines = 3..8,
+    )
+}
+
+@Composable
 private fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s6)) {
         FormHeading(stringResource(title))
@@ -279,7 +284,7 @@ private fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun FormHeading(text: String) = Text(
+internal fun FormHeading(text: String) = Text(
     text = text,
     style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 32.sp),
     color = PubkyColors.Foreground,
@@ -530,7 +535,7 @@ private fun FieldButton(icon: Int, label: String, onClick: () -> Unit, modifier:
         Icon(painterResource(icon), contentDescription = label, tint = PubkyColors.MutedForeground, modifier = Modifier.padding(4.dp))
     }
 
-private fun Modifier.dashedBorder(color: Color) = drawBehind {
+internal fun Modifier.dashedBorder(color: Color) = drawBehind {
     val line = 1.dp.toPx()
     val dash = 4.dp.toPx()
     drawRoundRect(

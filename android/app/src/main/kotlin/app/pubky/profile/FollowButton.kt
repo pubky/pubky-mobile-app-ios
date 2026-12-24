@@ -74,8 +74,9 @@ internal fun FollowPill(user: NexusUser, modifier: Modifier = Modifier) {
 
 /** iOS `FollowButton`, the circle of a person's card: 32 dp to look at and 48 dp to touch. */
 @Composable
-internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier) {
+internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier, isLocked: Boolean = false) {
     val state = followState(user) ?: return
+    val isEnabled = state.isEnabled && !isLocked
     val label = label(state.isFollowing)
     val hint = hint(state.isFollowing)
     val interactions = remember { MutableInteractionSource() }
@@ -84,8 +85,8 @@ internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier) {
         modifier = modifier
             .testTag(TestTags.followButton(user.details.id))
             .size(48.dp)
-            .alpha(if (state.isEnabled) 1f else 0.5f)
-            .selectable(state.isFollowing, interactions, indication = null, enabled = state.isEnabled, role = Role.Button, onClick = state.toggle)
+            .alpha(if (isEnabled) 1f else 0.5f)
+            .selectable(state.isFollowing, interactions, indication = null, enabled = isEnabled, role = Role.Button, onClick = state.toggle)
             .semantics {
                 contentDescription = label
                 onClick(label = hint, action = null)

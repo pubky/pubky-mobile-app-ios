@@ -56,6 +56,7 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.notifications.LocalNotifications
 import app.pubky.notifications.NotificationsHost
 import app.pubky.notifications.newNotifications
+import app.pubky.onboarding.WelcomeSheet
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
@@ -143,6 +144,7 @@ fun PubkyApp(
             DeletionConfirmation(it)
         }
         feed?.notifications?.let { NotificationsHost(it) }
+        feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {
             Scaffold(
@@ -169,8 +171,8 @@ fun PubkyApp(
                                 when {
                                     // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
                                     destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
-                                    destination == TopLevelDestination.Home && reader != null ->
-                                        HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
+                                    destination == TopLevelDestination.Home && feed != null && reader != null ->
+                                        HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } }, filter = feed.arrival.homeFilter)
                                     destination == TopLevelDestination.Hot && reader != null ->
                                         HotRoute(reader, openPost, openProfile, openTag)
                                     destination == TopLevelDestination.Search && feed != null ->
@@ -191,7 +193,7 @@ fun PubkyApp(
                                     val post = PostRoute.post(entry.arguments) ?: return@composable
                                     // Home is always under every other screen; as on iOS, a post it has loaded shows at once.
                                     val home = remember(entry) { navController.getBackStackEntry(TopLevelDestination.Home.startRoute) }
-                                    val timeline = homeTimelineHolder(reader, home)
+                                    val timeline = homeTimelineHolder(reader, home, feed.arrival.homeFilter)
                                     PostDetailRoute(
                                         reader = reader,
                                         post = post,

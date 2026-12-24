@@ -4,13 +4,16 @@ package app.pubky.debug
 enum class ScriptedWallet { APPROVES, SILENT, CANCELS, DECLINES, MISSING, NO_BITKIT_KEY, BROKEN }
 
 /** What is on the device when the app starts. */
-enum class ScriptedRecord { NONE, SESSION, OTHER_VERSION, KEY_LOST, UNREADABLE_ONCE, UNREADABLE_SIGN_IN_ONCE }
+enum class ScriptedRecord { NONE, SESSION, NEW_SESSION, OTHER_VERSION, KEY_LOST, UNREADABLE_ONCE, UNREADABLE_SIGN_IN_ONCE }
 
 /** How a call of the scripted account ends. The ones that fail once work when retried. */
 enum class ScriptedAnswer { WORKS, NEVER, OFFLINE_ONCE, REFUSED_ONCE }
 
-/** What the homeserver says about the account's profile. */
-enum class ScriptedProfile { EXISTS, MISSING_ONCE, OFFLINE_ONCE, LATE }
+/** What the homeserver says about the account's profile. [MISSING] until the onboarding creates it. */
+enum class ScriptedProfile { EXISTS, MISSING, OFFLINE_ONCE, LATE }
+
+/** What fails of the onboarding, once: the write of the profile, the popular interests, the people to follow, or the write of one follow. */
+enum class ScriptedOnboarding { WORKS, PROFILE_FAILS, INTERESTS_FAIL, SUGGESTIONS_FAIL, FOLLOW_FAILS }
 
 /**
  * What [ScriptedAccount] plays, by the value of the launch extra `pubky.account`. Each reaches one of the account's screens
@@ -29,6 +32,7 @@ enum class AccountScript(
     val homegate: ScriptedHomegate = ScriptedHomegate.WORKS,
     /** Then it approves a sign-up with that one, as Bitkit does. Ring always makes a new one. */
     val bitkitHasPubky: Boolean = true,
+    val onboarding: ScriptedOnboarding = ScriptedOnboarding.WORKS,
 ) {
     SIGN_IN("signIn"),
     STARTING("starting", start = ScriptedAnswer.NEVER),
@@ -50,10 +54,14 @@ enum class AccountScript(
     KEY_LOST("keyLost", record = ScriptedRecord.KEY_LOST),
     MIGRATION("migration", record = ScriptedRecord.SESSION, needsMigration = true),
     MIGRATION_NOT_CHECKED("migrationNotChecked", record = ScriptedRecord.SESSION, flag = ScriptedAnswer.OFFLINE_ONCE),
-    NO_PROFILE("noProfile", profile = ScriptedProfile.MISSING_ONCE, record = ScriptedRecord.SESSION),
+    NO_PROFILE("noProfile", profile = ScriptedProfile.MISSING, record = ScriptedRecord.NEW_SESSION),
+    NO_PROFILE_WRITE_FAILS("noProfileWriteFails", ScriptedRecord.NEW_SESSION, profile = ScriptedProfile.MISSING, onboarding = ScriptedOnboarding.PROFILE_FAILS),
+    NO_PROFILE_INTERESTS_FAIL("noProfileInterestsFail", ScriptedRecord.NEW_SESSION, profile = ScriptedProfile.MISSING, onboarding = ScriptedOnboarding.INTERESTS_FAIL),
+    NO_PROFILE_SUGGESTIONS_FAIL("noProfileSuggestionsFail", ScriptedRecord.NEW_SESSION, profile = ScriptedProfile.MISSING, onboarding = ScriptedOnboarding.SUGGESTIONS_FAIL),
+    NO_PROFILE_FOLLOW_FAILS("noProfileFollowFails", ScriptedRecord.NEW_SESSION, profile = ScriptedProfile.MISSING, onboarding = ScriptedOnboarding.FOLLOW_FAILS),
     PROFILE_NOT_CHECKED("profileNotChecked", profile = ScriptedProfile.OFFLINE_ONCE, record = ScriptedRecord.SESSION),
     PROFILE_LATE("profileLate", profile = ScriptedProfile.LATE, record = ScriptedRecord.SESSION),
-    SIGN_UP("signUp", profile = ScriptedProfile.MISSING_ONCE, bitkitHasPubky = false),
+    SIGN_UP("signUp", profile = ScriptedProfile.MISSING, bitkitHasPubky = false),
     SIGN_UP_GEOBLOCKED("signUpGeoblocked", homegate = ScriptedHomegate.GEOBLOCKED),
     SIGN_UP_UNAVAILABLE("signUpUnavailable", homegate = ScriptedHomegate.UNAVAILABLE),
     SIGN_UP_NUMBER_REFUSED("signUpNumberRefused", homegate = ScriptedHomegate.BLOCKED_ONCE),

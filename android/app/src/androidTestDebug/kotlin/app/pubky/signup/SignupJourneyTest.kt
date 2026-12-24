@@ -60,8 +60,8 @@ class SignupJourneyTest {
         assertText(TestTags.SIGN_UP_MESSAGE, text(R.string.sign_up_invalid_code))
         enterTheRightCode()
         press(TestTags.JOIN_RING)
-        // The account has no profile yet, and onboarding is not built.
-        waitFor(TestTags.SCREEN_PROFILE_MISSING)
+        // The account has no profile yet.
+        waitFor(TestTags.SCREEN_ONBOARDING_PROFILE)
         compose.runOnIdle { assertEquals(ScriptedAccount.NEW_PUBKY, (account.engine.state.value as? AccountState.ProfileMissing)?.login?.owner) }
         assertCalls("info", "send_code", "validate_code", "validate_code")
         compose.runOnIdle { assertEquals(listOf(AuthSigner.RING.packages.first()), account.opened) }
@@ -75,7 +75,7 @@ class SignupJourneyTest {
         press(TestTags.JOIN_BITKIT)
         waitFor(TestTags.SCREEN_WAITING)
         assertText(TestTags.STATUS_BODY, text(R.string.waiting_body_sign_up_bitkit, text(R.string.wallet_bitkit)))
-        waitFor(TestTags.SCREEN_PROFILE_MISSING)
+        waitFor(TestTags.SCREEN_ONBOARDING_PROFILE)
         compose.runOnIdle { assertEquals(listOf(AuthSigner.BITKIT.packages.first()), account.opened) }
     }
 

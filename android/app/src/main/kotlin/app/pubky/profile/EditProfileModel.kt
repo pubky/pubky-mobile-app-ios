@@ -83,6 +83,10 @@ class EditProfileModel internal constructor(
         val links: List<Pair<String, String>>? = null,
         val removesAvatar: Boolean = false,
     ) {
+        /** In UTF-16 units. */
+        internal val length: Int
+            get() = (name?.length ?: 0) + (bio?.length ?: 0) + links.orEmpty().sumOf { (title, url) -> title.length + url.length }
+
         override fun toString(): String = "Typed(<redacted>)"
     }
 
@@ -173,6 +177,12 @@ class EditProfileModel internal constructor(
     private var crops = 0
     private var rowIds = 0
     private var hasLeft = false
+
+    /**
+     * The picker was opened for this form. It is another app's screen, and the activity can be rebuilt while it is open; what is picked then
+     * arrives in the new one. After the process was killed the form is another, and drops it.
+     */
+    internal var awaitsPick = false
 
     private val isOnboarding = start != Start.Edit
     private val idleText = if (isOnboarding) SubmitText.CONTINUE else SubmitText.SAVE

@@ -85,11 +85,6 @@
     <string name="unusable_unsupported">A saved session from another version of this app was found and this version can’t read it. Sign out to remove it, then sign in again.</string>
     <string name="unusable_unreadable">The saved session on this device can no longer be read. Sign out to remove it, then sign in again.</string>
 
-    <string name="profile_missing_title">No profile yet</string>
-    <string name="profile_missing_body">This pubky has no profile yet, and creating one isn’t possible in the Android app yet.</string>
-    <string name="profile_missing_note">Once it has a profile, check again. To use another pubky, sign out.</string>
-    <string name="profile_missing_retry">Check again</string>
-
     <!-- Signed in, but the viewer's own settings are not known, so nothing of other people's may be shown. -->
     <string name="preferences_unavailable_title">Couldn’t load your settings</string>
     <string name="preferences_unavailable_body">Your blur setting and the people you muted couldn’t be read from your homeserver.</string>

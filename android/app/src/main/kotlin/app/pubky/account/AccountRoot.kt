@@ -85,7 +85,7 @@ fun AccountRoute(
 }
 
 /**
- * One screen for every [state]. Signed in, [shell] waits for the account's [preferences]. Signed out, the sign-up is shown in place of
+ * One screen for every [state]. Signed in, [shell] waits for the account's [preferences]; without a profile it is the onboarding. Signed out, the sign-up is shown in place of
  * the sign-in screen while [signingUp] is not null.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -120,8 +120,10 @@ fun AccountRoot(
             is AccountState.Migrating -> migration()
             // Another account never finds what this one's shell had open.
             is AccountState.SignedIn -> if (status == null) key(state.login.owner) { shell() }
+            // Its onboarding, which needs no preferences.
+            is AccountState.ProfileMissing -> key(state.login.owner) { shell() }
             AccountState.Launching, AccountState.Restoring, is AccountState.WaitingForWallet,
-            is AccountState.RestoreFailed, is AccountState.UnusableSession, is AccountState.ProfileMissing,
+            is AccountState.RestoreFailed, is AccountState.UnusableSession,
             -> Unit
         }
     }
@@ -136,13 +138,12 @@ internal fun statusOf(state: AccountState, preferences: ViewerPreferencesState):
     is AccountState.WaitingForWallet -> copyOf(state)
     is AccountState.RestoreFailed -> copyOf(state.reason)
     is AccountState.UnusableSession -> copyOf(state.reason)
-    is AccountState.ProfileMissing -> profileMissingCopy
     is AccountState.SignedIn -> when (preferences) {
         is ViewerPreferencesState.Known -> if (preferences.pubky == state.login.owner) null else restoringCopy
         ViewerPreferencesState.NotKnown -> restoringCopy
         ViewerPreferencesState.Unavailable -> preferencesUnavailableCopy
     }
-    is AccountState.SignedOut, AccountState.Starting, is AccountState.Migrating -> null
+    is AccountState.SignedOut, AccountState.Starting, is AccountState.Migrating, is AccountState.ProfileMissing -> null
 }
 
 /**
