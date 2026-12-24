@@ -124,7 +124,7 @@ Not yet: signing and a launcher icon.
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/` and `app/src/synthetic/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
-| `app/src/androidTestDebug/` | Compose UI tests of what the minified and release builds do not have, such as Home's feed and threads; the minified test APK leaves them out. |
+| `app/src/androidTestDebug/` | Tests on the device, most of them Compose UI tests, of what the minified and release builds do not show or use, such as Home's feed and threads; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
@@ -153,7 +153,7 @@ synthetic feed (`src/synthetic/`, which the benchmark build shares) and the scri
 [Scripted account](#scripted-account-debug)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
-manifest for strings the minified and release builds must not hold (the feed's `.invalid` host, its cache directory name, a fixture author's
+manifest for strings the minified and release builds must not hold (among them the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
 secret, the address of the relay the account engine signs in through, and the directory of the real account's pictures). Finding no relay address shows only that the
 string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
@@ -1781,9 +1781,10 @@ What is left: a flood that began before Ring's callback, while the launch is und
 costs navigation only, as above.
 
 `singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
-launcher or by a callback. A post's web link (`PostText.kt`, only in a build with a feed) opens the browser without
-`FLAG_ACTIVITY_NEW_TASK`, so a browser that stays in this app's task is closed that way; one with a task of its own is
-not. A later in-task picker or browser tab has to allow for it too.
+launcher or by a callback. A post's web link (`ExternalLinks.kt`, only in a build with a feed) opens the browser with
+`FLAG_ACTIVITY_NEW_TASK`, in a task of its own, so starting Pubky again does not close it. The system's pickers, for pictures and
+files, and the share sheet are opened without that flag, so one that stays in this app's task is closed that way. A later browser
+tab in this task has to allow for it too.
 
 Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the parser with the debug scheme
 (`src/testDebug/`); the merged manifest, the package manager and delivery to the activity on an emulator
