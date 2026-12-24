@@ -51,6 +51,10 @@ IMAGE_PAGE_SIZE="16384"
 AVD_NAME="pubky-ci"
 RUNNER="androidx.test.runner.AndroidJUnitRunner"
 BOOT_TIMEOUT_SECONDS=600
+# The guest's memory in MB, half the runner's 16 GB. With 4096, Android's low-memory killer sometimes stopped up to
+# dozens of processes in the first minutes after boot, now and then the app under test ("Process crashed" before any
+# test ran).
+RAM_MB=8192
 
 sdk="${PUBKY_EMULATOR_SDK:-$HOME/android-emulator-sdk}"
 out="${PUBKY_EMULATOR_OUT:-$PWD/emulator-output}"
@@ -106,7 +110,7 @@ avd.ini.encoding=UTF-8
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
-hw.ramSize=4096
+hw.ramSize=$RAM_MB
 disk.dataPartition.size=6G
 hw.lcd.width=1080
 hw.lcd.height=2400
@@ -137,11 +141,13 @@ EOF
     "$adb" shell settings put global "$setting" 0
   done
   "$adb" shell input keyevent 82 || true
-  local api abi page
+  local api abi page memory
   api="$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
   abi="$("$adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
   page="$("$adb" shell getconf PAGE_SIZE | tr -d '\r')"
-  log "booted in ${waited}s: API $api, ABI $abi, page size $page, image $IMAGE_DIR r8, emulator $EMULATOR_REVISION"
+  memory="$("$adb" shell cat /proc/meminfo | tr -d '\r' | awk '/^MemTotal:/ { print $2 }')"
+  log "booted in ${waited}s: API $api, ABI $abi, page size $page, memory $memory kB, image $IMAGE_DIR r8, \
+emulator $EMULATOR_REVISION"
   [[ "$abi" == x86_64 ]] || die "the emulator's ABI is $abi, not x86_64"
   [[ "$page" == "$IMAGE_PAGE_SIZE" ]] || die "the emulator's page size is $page, not $IMAGE_PAGE_SIZE"
   printf 'api=%s\nabi=%s\npage_size=%s\nimage=%s r8\nemulator=%s\n' "$api" "$abi" "$page" "$IMAGE_DIR" \

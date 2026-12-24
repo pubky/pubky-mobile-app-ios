@@ -265,7 +265,7 @@ echo no | ~/Android/Sdk/cmdline-tools/22.0/bin/avdmanager create avd -n pubky-ar
 ```
 
 avdmanager prints "Could not load devices from .../devices.xml" for this image and still creates a complete AVD. To
-match CI's AVD, set `hw.ramSize=4096`, `disk.dataPartition.size=6G` and `hw.keyboard=yes` in
+match CI's AVD, set `hw.ramSize=8192`, `disk.dataPartition.size=6G` and `hw.keyboard=yes` in
 `~/.android/avd/pubky-arm64.avd/config.ini`. Boot it headless with CI's flags (hardware accelerated through macOS's
 Hypervisor framework; it booted in 25 s), wait for `sys.boot_completed`, then turn animations off as CI does:
 
