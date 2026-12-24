@@ -89,7 +89,10 @@ class FeedbackJourneyTest {
         node(SupportTags.FEEDBACK_TEXT).performTextInput("Love it 👍")
         node(SupportTags.FEEDBACK_COUNTER).performScrollTo().assertTextEquals("9/1000")
         assertLabelsAreWhole()
-        for (tag in listOf(SupportTags.FEEDBACK_CANCEL, SupportTags.FEEDBACK_SEND)) assertTouchable(tag)
+        assertTouchable(SupportTags.FEEDBACK_CANCEL)
+        // Under the field, so out of sight until it is scrolled to; Cancel is in the bar, which does not scroll.
+        node(SupportTags.FEEDBACK_SEND).performScrollTo()
+        assertTouchable(SupportTags.FEEDBACK_SEND)
 
         node(SupportTags.FEEDBACK_SEND).performScrollTo().performClick()
         waitFor { exists(SupportTags.FEEDBACK_ERROR) }
