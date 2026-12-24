@@ -333,7 +333,7 @@ class ArticleJourneyTest {
 
     private fun photo(bytes: ByteArray = TestPictures.jpeg(TestPictures.marked(40, 30))): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "photo.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "photo-${UUID.randomUUID()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered += it }

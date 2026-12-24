@@ -202,7 +202,7 @@ class NewCollectionJourneyTest {
     /** A picture of the MediaStore, a provider in another process. */
     private fun offer(bytes: ByteArray): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "cover")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "cover-${UUID.randomUUID()}")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered = it }

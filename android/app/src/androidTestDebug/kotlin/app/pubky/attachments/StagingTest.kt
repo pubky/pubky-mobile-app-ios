@@ -33,6 +33,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -201,7 +202,7 @@ class StagingTest {
     fun aPictureOfTheMediaStoreIsStaged() {
         val png = TestPictures.png(TestPictures.marked(40, 30))
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "pubky-synthetic.png")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "pubky-synthetic-${UUID.randomUUID()}.png")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
         }
         val address = app.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!

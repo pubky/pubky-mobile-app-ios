@@ -410,7 +410,7 @@ class AttachmentsJourneyTest {
 
     private fun insert(collection: Uri, name: String, type: String, bytes: ByteArray): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${name.substringBeforeLast('.')}-${UUID.randomUUID()}.${name.substringAfterLast('.')}")
             put(MediaStore.MediaColumns.MIME_TYPE, type)
         }
         val address = checkNotNull(context.contentResolver.insert(collection, values)).also { offered += it }
