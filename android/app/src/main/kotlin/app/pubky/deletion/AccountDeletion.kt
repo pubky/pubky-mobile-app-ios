@@ -18,7 +18,7 @@ class AccountDeletion(
     private val deleteAll: suspend (progress: (Int) -> Unit) -> Unit,
     /**
      * Runs its argument while nothing else writes a file the deletion could then have missed: a write under way ends first, and one asked
-     * for meanwhile waits until the login has ended or the deletion has failed.
+     * for meanwhile waits until the login has ended or the deletion has failed. Throws [AccountDeletionException] when one does not end in time.
      */
     private val withoutOtherWrites: suspend (suspend () -> Unit) -> Unit,
     /** The ordinary sign-out. Returns once the login has ended. */

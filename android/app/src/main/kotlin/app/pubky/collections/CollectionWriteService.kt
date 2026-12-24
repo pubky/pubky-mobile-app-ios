@@ -84,14 +84,11 @@ class CollectionWriteService(
     override val limits = CollectionLimits.from(objects.validationLimitsJson())
     private val rules = CollectionRules(limits)
 
-    /** Fair: whoever asks first is first. */
-    private val oneAtATime = Mutex()
-
     /**
-     * Runs [block] in turn with the writes: one under way ends first, a new collection with its cover, and those asked for meanwhile wait. They go on
-     * behind a sheet that was closed, so the account's deletion needs this; on iOS it does not wait for them.
+     * The turn every write takes, a new collection with its cover. They go on behind a sheet that was closed, so the account's deletion takes it
+     * too, to keep them out; on iOS it does not wait for them. Fair: whoever asks first is first.
      */
-    suspend fun exclusively(block: suspend () -> Unit) = oneAtATime.withLock { block() }
+    internal val oneAtATime = Mutex()
 
     /**
      * What the form says is checked first, so that nothing is uploaded for a collection that is refused. A cover that was uploaded stays when the

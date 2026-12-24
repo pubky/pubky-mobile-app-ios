@@ -184,13 +184,10 @@ class ViewerPreferences(
     }
 
     /**
-     * Runs [block] while the settings file of [login] is not written: a write under way ends first, and what is to be sent meanwhile, which can be all
-     * of it when the file is found gone, waits.
+     * What is held while the settings file of [login] is written. The account's deletion takes it, so that nothing is sent meanwhile, which can be
+     * all of the settings when the file is found gone. Null when they are not [login]'s: then nothing sends them.
      */
-    suspend fun withoutSettingsWrites(login: SessionLogin, block: suspend () -> Unit) {
-        val of = account?.takeIf { it.login == login }
-        if (of == null) block() else of.saving.withLock { block() }
-    }
+    internal fun settingsTurn(login: SessionLogin): Mutex? = account?.takeIf { it.login == login }?.saving
 
     /** The login has ended, or another begins: nothing is known in memory any more, and nothing more is sent. The saved copies stay. */
     fun forget() {

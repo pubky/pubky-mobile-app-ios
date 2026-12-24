@@ -8,7 +8,10 @@ import app.pubky.session.SentWrite
 import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -242,5 +245,41 @@ class AccountDeletionServiceTest {
         assertEquals(Reason.NOT_SIGNED_IN, stopped)
         assertEquals(emptyList<SentWrite>(), session.writes)
         assertEquals(listOf(legacy), session.reads)
+    }
+
+    /** The last turn is granted in the very moment the time is up, a tick before or after the timer's own: whatever comes of it, nothing stays held. */
+    @Test
+    fun aTurnThatIsGrantedAsTheTimeRunsOutDoesNotStayHeld() = runTest {
+        val limit = AccountDeletionService.WAIT_LIMIT
+        for (isFreedFirst in listOf(true, false)) {
+            val first = Mutex()
+            val last = Mutex(locked = true)
+            var runs = 0
+            val freeing: suspend () -> Unit = {
+                delay(limit)
+                last.unlock()
+            }
+            if (isFreedFirst) launch { freeing() }
+            runCurrent()
+            val waiting = async { runCatching { service.withoutOtherWrites(listOf(first, last)) { runs += 1 } } }
+            runCurrent()
+            if (!isFreedFirst) launch { freeing() }
+            val ended = waiting.await()
+            runCurrent()
+            assertEquals("run, or refused", if (ended.isSuccess) 1 else 0, runs)
+            ended.exceptionOrNull()?.let { assertEquals(Reason.BUSY, (it as AccountDeletionException).reason) }
+            assertFalse(first.isLocked || last.isLocked)
+        }
+    }
+
+    @Test
+    fun aLoginThatEndedDuringTheWaitIsToldAsThat() = runTest {
+        val never = Mutex(locked = true)
+        launch {
+            delay(1_000)
+            holder.drop()
+        }
+        val ended = runCatching { service.withoutOtherWrites(listOf(never)) { error("not without the turn") } }
+        assertEquals(Reason.NOT_SIGNED_IN, (ended.exceptionOrNull() as AccountDeletionException).reason)
     }
 }

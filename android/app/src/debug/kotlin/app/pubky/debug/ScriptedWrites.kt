@@ -111,6 +111,7 @@ class ScriptedWrites(
         val posts = SyntheticPosts(PostWriteService(holder, login, objects))
         val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
         val profile = ProfileWriteService(holder, login, objects)
+        val deletion = AccountDeletionService(holder, login)
         val collections = CollectionWriteService(holder, login, objects, tools?.let { it.publisher::uploadAlone })
         Composers(
             posts, reader, ownPosts, drafts, scope,
@@ -119,11 +120,11 @@ class ScriptedWrites(
             bookmarkStore = BookmarkService(holder, login, objects),
             collectionWrites = collections,
             support = support.service,
-            // Nobody is signed in to sign out: the sheet just closes over a feed that goes on.
+            // No account signs out: the sheet closes over the feed. But the login ends as a real one, so that nothing which waited is stored after it.
             accountDeletion = AccountDeletion(
-                AccountDeletionService(holder, login)::deleteAll,
-                withoutOtherWrites = { delete -> profile.exclusively { collections.exclusively(delete) } },
-                signOut = {},
+                deletion::deleteAll,
+                withoutOtherWrites = { delete -> deletion.withoutOtherWrites(listOf(profile.oneAtATime, collections.oneAtATime), delete) },
+                signOut = { holder.drop() },
                 scope,
             ),
         )

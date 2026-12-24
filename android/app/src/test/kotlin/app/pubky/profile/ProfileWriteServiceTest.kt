@@ -10,6 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -136,14 +137,14 @@ class ProfileWriteServiceTest {
 
     /** What the account's deletion goes by: whatever is asked for meanwhile is sent after it, or never when the login ended in it. */
     @Test
-    fun everyKindOfWriteWaitsWhileSomethingRunsExclusively() = runTest {
+    fun everyKindOfWriteWaitsWhileSomethingElseHasTheTurn() = runTest {
         for (endsLogin in listOf(false, true)) {
             val rig = ProfileRig(this, disk.newFolder())
             val form = rig.form().apply { typeName("Hal") }
             val done = CompletableDeferred<Unit>()
             val unconfined = UnconfinedTestDispatcher(testScheduler)
             val exclusive = async(unconfined) {
-                rig.service.exclusively {
+                rig.service.oneAtATime.withLock {
                     done.await()
                     if (endsLogin) rig.holder.drop()
                 }

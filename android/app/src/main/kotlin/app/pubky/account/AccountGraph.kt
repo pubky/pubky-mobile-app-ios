@@ -188,6 +188,7 @@ class AccountGraph(
         val posts = PostWriteService(holder, login, objects)
         val tools = AttachmentTools.of(holder, login, posts, files, attachments)
         val profile = ProfileWriteService(holder, login, objects)
+        val deletion = AccountDeletionService(holder, login)
         val collections = CollectionWriteService(holder, login, objects, tools.publisher::uploadAlone)
         Composers(
             posts, reader, ownPosts, drafts, scope,
@@ -195,8 +196,10 @@ class AccountGraph(
             DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
             BookmarkService(holder, login, objects), collections, support,
             AccountDeletion(
-                AccountDeletionService(holder, login)::deleteAll,
-                withoutOtherWrites = { delete -> profile.exclusively { collections.exclusively { preferences.withoutSettingsWrites(login, delete) } } },
+                deletion::deleteAll,
+                withoutOtherWrites = { delete ->
+                    deletion.withoutOtherWrites(listOfNotNull(profile.oneAtATime, collections.oneAtATime, preferences.settingsTurn(login)), delete)
+                },
                 signOut = { signOut(login) },
                 scope,
             ),

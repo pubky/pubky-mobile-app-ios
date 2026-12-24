@@ -20,6 +20,7 @@ import app.pubky.session.FakeSession
 import app.pubky.session.SentWrite
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
@@ -42,7 +43,7 @@ class CollectionCurationTest {
 
     /** As the account's deletion runs. */
     @Test
-    fun whatRunsExclusivelyWaitsForANewCollectionAndItsCover() = collectionsTest(disk.root) { rig ->
+    fun whoeverWantsTheTurnWaitsForANewCollectionAndItsCover() = collectionsTest(disk.root) { rig ->
         val cover = disk.newFile("cover.jpg").apply { writeText("cover") }
         val gate = CompletableDeferred<Unit>()
         rig.session.beforeWrite = { gate.await() }
@@ -51,7 +52,7 @@ class CollectionCurationTest {
         }
         runCurrent()
         var stored: Set<String>? = null
-        backgroundScope.launch { rig.service.exclusively { stored = rig.session.stored.keys.toSet() } }
+        backgroundScope.launch { rig.service.oneAtATime.withLock { stored = rig.session.stored.keys.toSet() } }
         runCurrent()
         assertEquals("the cover is on its way", 1, rig.session.writes.size)
         assertNull(stored)

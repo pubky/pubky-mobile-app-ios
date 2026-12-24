@@ -296,6 +296,74 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
         assertEquals(emptyMap<String, String>(), rig.session.stored)
     }
 
+    /** The homeserver takes the write and never answers. Of the three turns the settings' is taken last. */
+    @Test
+    fun aWriteThatIsNeverAnsweredEndsTheWaitAndLeavesNothingHeld() {
+        val writes = listOf<TestScope.(Rig) -> Unit>(
+            { it.composers.profile.status.set("away", indexedAt = 1) },
+            { it.put("one") },
+            { it.graph.preferences.set(ViewerSetting.BLURS_MODERATED, false) },
+        )
+        for ((n, write) in writes.withIndex()) onRig { rig ->
+            rig.storeCollection()
+            val gate = CompletableDeferred<Unit>()
+            var isHung = false
+            rig.session.beforeWrite = {
+                if (!isHung) {
+                    isHung = true
+                    gate.await()
+                }
+            }
+            write(rig)
+            advanceTimeBy(601)
+            assertEquals("on its way", 1, rig.session.writes.size)
+            rig.session.reads.clear()
+            rig.confirm()
+            advanceTimeBy(AccountDeletionService.WAIT_LIMIT.inWholeMilliseconds - 1)
+            assertEquals("still waiting", 0 to null, rig.deletion.progress to rig.deletion.failure)
+            advanceTimeBy(2)
+            assertNotNull(rig.deletion.failure)
+            assertTrue("back at the question", rig.deletion.isOpen && !rig.deletion.isRunning)
+            assertTrue(rig.state is AccountState.SignedIn)
+            assertEquals("nothing was listed or deleted", emptyList<String>() to 1, rig.session.reads to rig.session.writes.size)
+            if (n == 2) {
+                rig.composers.profile.status.set("free", indexedAt = 1)
+                rig.put("two")
+                assertEquals("what it had is free again", 3, rig.session.writes.size)
+            }
+
+            gate.complete(Unit)
+            runCurrent()
+            rig.session.writes.clear()
+            rig.deletion.delete()
+            advanceTimeBy(5_000)
+            assertEquals(AccountState.SignedOut(), rig.state)
+            assertTrue(rig.session.writes.all { it.text == null })
+            assertEquals(emptyMap<String, String>(), rig.session.stored)
+        }
+    }
+
+    @Test
+    fun onceTheOtherWriteHasEndedTheDeletionTakesAsLongAsItTakes() = onRig { rig ->
+        val write = CompletableDeferred<Unit>()
+        val deletes = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { if (it.text != null) write.await() else deletes.await() }
+        rig.composers.profile.status.set("away", indexedAt = 1)
+        runCurrent()
+        rig.confirm()
+        advanceTimeBy(AccountDeletionService.WAIT_LIMIT.inWholeMilliseconds - 1_000)
+        write.complete(Unit)
+        advanceTimeBy(10 * AccountDeletionService.WAIT_LIMIT.inWholeMilliseconds)
+        assertEquals("it has begun, and goes on", listOf(PROFILE, POST), rig.session.writes.map { it.url })
+        assertTrue(rig.deletion.isRunning)
+        assertNull(rig.deletion.failure)
+
+        deletes.complete(Unit)
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), rig.state)
+        assertEquals(emptyMap<String, String>(), rig.session.stored)
+    }
+
     @Test
     fun afterAFailureTheWritesThatWaitedGoOnAndARetryFindsThem() = onRig { rig ->
         rig.session.beforeWrite = { if (it.url == POST) throw GrantException.Network() }

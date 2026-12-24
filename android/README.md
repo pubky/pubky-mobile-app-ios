@@ -3078,7 +3078,7 @@ Tests: `ReportModelTest`, `PostMenuTest`, `PostActionsTest` and the four above (
 "Delete your account" at the end of Settings' Account tab opens a sheet that asks and, once confirmed, deletes everything the app keeps on the
 viewer's homeserver, then signs out. It is iOS's `DeleteAccountModel` and `AccountDeletionService`, in iOS's words (`app.pubky.deletion`,
 `strings_account_deletion.xml`). The account at the homeserver and the key stay: the key signs in again, to an account without a profile. Only the debug build has it,
-wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) it empties the map in the process and closes, as nobody is signed in to sign out.
+wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) it empties the map in the process and closes. There is no account to sign out, but the made-up login ends as a real one: until the app is started again nothing more can be written.
 
 - **What goes** (`AccountDeletionService`): every file under `/pub/pubky.app/`, `/pub/social/v1/`, `/priv/social/v1/` and `/priv/app.pubky/v1/`, and nothing else. All four are listed
   whole, and every address is checked, before the first DELETE: one that is not under the directory it was listed for, or could lead out of it (`..`), stops the deletion with nothing deleted. So does a
@@ -3089,11 +3089,13 @@ wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) 
 - **The login**: every request goes through `SessionHolder.perform` as the login that confirmed. Once that has ended, by a sign-out or a refused grant, no DELETE is sent and no listing begun,
   and nothing goes out as the next login, of the same account or another. A listing of several pages that is already running can still ask for its next pages through its own, old session, as on iOS; nothing is
   deleted after it. The app then shows the sign-in screen, and no failure.
-- **Other writes wait.** `ProfileWriteService.exclusively` holds the lock every status, saved profile and first profile takes, `CollectionWriteService.exclusively` the one of every new collection, its cover and every post put into or taken out of one,
-  and `ViewerPreferences.withoutSettingsWrites` the one of the settings file. A write under way
+- **Other writes wait.** The deletion holds the lock of `ProfileWriteService` that every status, saved profile and first profile takes, the one of `CollectionWriteService` for every new collection, its cover and every post put into or taken out of one,
+  and the one of `ViewerPreferences` for the settings file. A write under way
   ends first and is then listed. One asked for meanwhile waits until the login *has ended*, not only until the last DELETE, and then finds no login to write as, so nothing brings `profile.json` or `settings.json` back. The settings are held because a
   return to the front reads them and would send this device's when the homeserver has none. The collections are held because "Save post" can be closed while they are still being written, one after the other. After a failure those that waited go on, and the next try finds what they wrote.
   A saved feed needs no lock: its form is a window over Home that nothing closes while it writes, so nobody reaches Settings meanwhile.
+- **That wait ends after 30 seconds**, for all three locks together (`AccountDeletionService.WAIT_LIMIT`), because a homeserver can take a write and never answer it, and nothing else ends one. Then nothing was listed or
+  deleted, no lock is kept, and the sheet is back at its question with the usual failure. The limit is for the wait alone: once the deletion has begun nothing ends it by time, and a listing or DELETE of its own that is never answered holds it up, as on iOS.
 - **It lives as long as the login's `Composers`**, not the screen: leaving the app or a rotation stops nothing. There is no foreground service, so Android may end the process in the background. Then the deletion has stopped, nothing says so at the
   next start, and the user starts it again; it goes on with what is left.
 - **The sheet** is the shell's, over everything. While it runs, back, a tap beside it, a drag and TalkBack's dismiss do not close it, and both buttons are off. The confirming button counts "Deleting… N%"; a live region says the start and each
@@ -3105,7 +3107,7 @@ Where it departs from iOS:
 - The cache is not wiped first. That would end the login's reader for good, so that after a failure the app would be signed in and show nothing. The sign-out at the end wipes it.
 - A listing whose cursor comes back, or whose later page is a 404, is a failure ([`listAll`](#grant-client-and-session-holder)); iOS takes what it has for the whole.
 - An address is also refused for a `.` or `..` segment, encoded or not, or a control character. iOS checks the directory's prefix and that something follows it.
-- Settings and collections wait too. On iOS a settings sync, or a post still being put into a collection, can land after its file was deleted.
+- Settings and collections wait too, and the wait for other writes has a limit. On iOS a settings sync, or a post still being put into a collection, can land after its file was deleted.
 - iOS asks for background time and reports a failure when that runs out; see above.
 - The failure stands above the question instead of over it, so that it covers nothing in large text.
 

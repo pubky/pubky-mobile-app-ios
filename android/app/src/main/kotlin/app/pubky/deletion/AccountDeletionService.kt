@@ -5,13 +5,19 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.session.NotSignedInException
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
 
 /** Why a deletion stopped. Its message names no file and no account. */
 class AccountDeletionException(val reason: Reason) : Exception(reason.name) {
     enum class Reason {
         /** The login ended, by a sign-out or a refused grant. */
         NOT_SIGNED_IN,
+
+        /** Another write did not end in time. Nothing was listed or deleted. */
+        BUSY,
 
         /** A directory could not be listed whole. Nothing was deleted. */
         LISTING,
@@ -58,6 +64,32 @@ class AccountDeletionService(private val holder: SessionHolder, private val logi
         }
     }
 
+    /**
+     * Runs [block] while it holds all [turns], which the app's other writes take: one under way ends first, and those asked for meanwhile wait.
+     *
+     * A homeserver can take a request and never answer it, and nothing ends such a write. So the wait for all of them together ends after
+     * [WAIT_LIMIT], with [AccountDeletionException] and none of them held. Once [block] runs no time counts any more.
+     */
+    suspend fun withoutOtherWrites(turns: List<Mutex>, block: suspend () -> Unit) {
+        // Noted as each is taken, outside the timeout: that can run out just as the last one is granted.
+        val held = mutableListOf<Mutex>()
+        try {
+            val hasAll = withTimeoutOrNull(WAIT_LIMIT) {
+                for (turn in turns) {
+                    turn.lock()
+                    held += turn
+                }
+                true
+            }
+            if (hasAll == null) {
+                throw AccountDeletionException(if (holder.isCurrent(login)) AccountDeletionException.Reason.BUSY else AccountDeletionException.Reason.NOT_SIGNED_IN)
+            }
+            block()
+        } finally {
+            held.asReversed().forEach { it.unlock() }
+        }
+    }
+
     private suspend fun listAll(): Set<String> = trees.flatMapTo(mutableSetOf()) { tree ->
         val entries = try {
             holder.perform(login) { it.listAll(tree) }
@@ -73,6 +105,12 @@ class AccountDeletionService(private val holder: SessionHolder, private val logi
     }
 
     companion object {
+        /**
+         * More than the 12 seconds the app gives its reads, as one write can be several requests, and not long before a sheet that cannot be closed.
+         * A cover that takes longer to upload is a failure too, and the next try finds it stored.
+         */
+        val WAIT_LIMIT = 30.seconds
+
         /**
          * Web's `sort()` and `reverse()`, by UTF-16 units: a tag goes before its post and a reply before its parent, so that Nexus keeps none
          * of them as a placeholder.
