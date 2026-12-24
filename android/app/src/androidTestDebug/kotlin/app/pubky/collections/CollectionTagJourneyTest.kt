@@ -1,5 +1,6 @@
 package app.pubky.collections
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -55,7 +58,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
 
-/** Tagging a collection from its card, in a list, on its own page and in a repost, over the synthetic Nexus and [ScriptedWrites]. */
+/** Tagging a collection from its card, in a list, on its own page and in a repost, and what else a tap on that card does, over the synthetic Nexus and [ScriptedWrites]. */
 @RunWith(AndroidJUnit4::class)
 class CollectionTagJourneyTest {
     @get:Rule
@@ -76,7 +79,10 @@ class CollectionTagJourneyTest {
     /** Ada's, tagged "gathered" by the viewer and somebody else. */
     private val collection = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.COLLECTIONS_FROM + 1)
 
-    /** Bo's repost of it. */
+    /** Hers too, with one post, no description and no tags. */
+    private val untagged = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.COLLECTIONS_FROM + 2)
+
+    /** Bo's repost of [collection]. */
     private val repost = SyntheticNexus.compositeId(SyntheticNexus.BO, 40)
 
     @After
@@ -229,6 +235,50 @@ class CollectionTagJourneyTest {
         }
     }
 
+    @Test
+    fun theMiddleOfACardOpensTheCollection() = middleOpens(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 720.dp)))
+
+    @Test
+    fun theMiddleOfACardOpensTheCollectionAtTheLargestTextOnTheNarrowestScreen() = middleOpens(NARROW_AND_LARGE)
+
+    @Test
+    fun theMiddleOfACardOpensTheCollectionInLandscape() = middleOpens(DeviceConfigurationOverride.ForcedSize(DpSize(800.dp, 480.dp)))
+
+    /** Of one with a description and tags, and of one with neither, whose owner's picture is near its middle. */
+    private fun middleOpens(size: DeviceConfigurationOverride) {
+        show(size)
+        for (id in listOf(collection, untagged)) {
+            openCollections(id)
+            card(id).performClick()
+            waitFor { exists(TestTags.POST_DETAIL_LIST) || exists(TestTags.SCREEN_USER_PROFILE) }
+            assertFalse("the owner of $id opened", exists(TestTags.SCREEN_USER_PROFILE))
+            goBack()
+        }
+    }
+
+    /** 48 dp high, and as wide as the picture with the 8 dp on either side of it. */
+    @Test
+    fun onlyATapOnTheOwnersPictureOrRightBesideItOpensTheOwner() {
+        show()
+        openCollections()
+        val beside = listOf(Offset(18f, 0f) to true, Offset(-18f, 0f) to true, Offset(0f, 22f) to true, Offset(0f, -22f) to true)
+        // Within the 48 dp that Compose gives a control by itself.
+        val past = listOf(Offset(22f, 0f) to false, Offset(-22f, 0f) to false)
+        for ((offset, opensOwner) in beside + past) {
+            // In dp, from the middle of the picture.
+            within(collection, TestTags.COLLECTION_OWNER).performTouchInput { click(center + offset * density) }
+            waitFor { exists(TestTags.POST_DETAIL_LIST) || exists(TestTags.SCREEN_USER_PROFILE) }
+            assertEquals("$offset", opensOwner, exists(TestTags.SCREEN_USER_PROFILE))
+            goBack()
+        }
+    }
+
+    private fun goBack() {
+        compose.runOnUiThread { navigation.popBackStack() }
+        waitFor { exists(TestTags.COLLECTIONS_LIST) && !exists(TestTags.POST_DETAIL_LIST) && !exists(TestTags.SCREEN_USER_PROFILE) }
+        compose.waitForIdle()
+    }
+
     private fun show(size: DeviceConfigurationOverride = DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 720.dp))) {
         compose.setContent {
             navigation = rememberNavController()
@@ -237,9 +287,10 @@ class CollectionTagJourneyTest {
         waitFor { exists(TestTags.HOME_LIST) }
     }
 
-    private fun openCollections() {
-        val row = "${TestTags.COLLECTIONS_DISCOVER}:$collection"
-        node(TestTags.TAB_COLLECTIONS).performClick()
+    /** The destination with the card of [id] in view. */
+    private fun openCollections(id: String = collection) {
+        val row = "${TestTags.COLLECTIONS_DISCOVER}:$id"
+        if (!exists(TestTags.COLLECTIONS_LIST)) node(TestTags.TAB_COLLECTIONS).performClick()
         waitFor { exists(TestTags.COLLECTIONS_LIST) }
         waitFor { node(TestTags.COLLECTIONS_LIST).fetchSemanticsNode().config[SemanticsProperties.IndexForKey](row) >= 0 }
         node(TestTags.COLLECTIONS_LIST).performScrollToKey(row)

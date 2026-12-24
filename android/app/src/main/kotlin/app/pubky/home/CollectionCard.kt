@@ -2,6 +2,9 @@ package app.pubky.home
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,11 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,11 +28,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.pubky.R
 import app.pubky.nexus.TimelinePost
@@ -43,7 +53,7 @@ import app.pubky.ui.theme.Spacing
 /**
  * A collection (iOS `CollectionCardView`, Figma "Pubky / Post / Collection"): its icon and name, how many posts it has, its
  * owner's picture, its age, its description and its tags, over its cover when it has one that may be shown ([PostCovers]).
- * A tap on the owner's picture runs [openOwner]; like every control inside a card it has no semantics, and the card offers it as
+ * A tap on the owner's picture runs [openOwner] ([OwnerPicture]); like every control inside a card it has no semantics, and the card offers it as
  * an action. What a tap anywhere else does is for whatever holds this to say.
  *
  * With [tagging] the tags are the chips or the panel of any card ([PostTags]), else labels. [isHero] is the collection on its own page, where
@@ -83,10 +93,7 @@ internal fun CollectionCard(
             val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
                 PostCount(count)
-                Box(Modifier.testTag(TestTags.COLLECTION_OWNER)) {
-                    if (openOwner != null) BehindTap(openOwner)
-                    Avatar(name = displayName(post), size = 24.dp, user = post.author)
-                }
+                OwnerPicture(post, openOwner)
                 if (!reflows) {
                     Spacer(Modifier.weight(1f))
                     Age(post.details.indexedAt, now, iconSize = 16)
@@ -100,6 +107,37 @@ internal fun CollectionCard(
         }
     }
 }
+
+/**
+ * The owner's picture, 24 dp to look at. What takes its taps is 48 dp high, up to the rows above and below, but only as wide as the picture and the
+ * gap on either side of it: it stands near the middle of a narrow card, where a tap is meant for the collection. Compose would widen a control
+ * of that width to 48 dp by itself, hence the [ViewConfiguration].
+ */
+@Composable
+private fun OwnerPicture(post: TimelinePost, open: (() -> Unit)?) {
+    val usual = LocalViewConfiguration.current
+    val exact = remember(usual) {
+        object : ViewConfiguration by usual {
+            override val minimumTouchTargetSize = DpSize.Zero
+        }
+    }
+    val interactions = remember { MutableInteractionSource() }
+    CompositionLocalProvider(LocalViewConfiguration provides exact) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.testTag(TestTags.COLLECTION_OWNER).size(OWNER_SIZE)) {
+            if (open != null) {
+                Box(
+                    Modifier
+                        .requiredSize(width = OWNER_SIZE + Spacing.s2 * 2, height = 48.dp)
+                        .clearAndSetSemantics {}
+                        .clickable(interactions, indication = null, onClick = open),
+                )
+            }
+            Avatar(name = displayName(post), size = OWNER_SIZE, user = post.author, modifier = Modifier.clip(CircleShape).indication(interactions, ripple()))
+        }
+    }
+}
+
+private val OWNER_SIZE = 24.dp
 
 /** "3 POSTS" with the note icon, in a capsule. */
 @Composable

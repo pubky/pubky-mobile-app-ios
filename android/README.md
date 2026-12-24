@@ -1345,6 +1345,7 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
 - A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
   cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts and no pills, as on iOS. Where the
   viewer can write, its tags are chips with a "+" (see [Tagging](#tagging)), also in a repost; on its own page they are one row that scrolls sideways.
+  What takes the taps on the owner's picture is 48 dp high but only 40 dp wide, the picture and the gap on either side, as it is near the middle of a narrow card.
 - Covers and pictures come only from where every picture does (`PictureUrls.allows`).
 - TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt, the
   profile of a collection's owner and its tags are actions. On an article's own screen the title, the cover and each block are items of
