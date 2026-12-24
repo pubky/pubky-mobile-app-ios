@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import io
 import re
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "ci-android-emulator.sh"
@@ -301,6 +303,18 @@ case "$*" in
       printf "instrumentation:%s/$runner (target=%s)\\r\\n" {DEBUG_APP}.test {DEBUG_APP} {SHRUNK_APP} {SHRUNK_APP}
     done ;;
   *"dumpsys connectivity") printf 'Active default network: %s\\r\\n' "$FAKE_NETWORK" ;;
+  *" install "*)
+    name="$(basename "${{*: -1}}" .apk)"
+    version="$(unzip -p "${{*: -1}}" version 2> /dev/null)"  # in the APKs of UpgradeTests
+    [[ "$name" != "$FAKE_NOT_INSTALLED" ]] || {{ echo "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]" >&2; exit 1; }}
+    if [[ -n "$version" ]]; then
+      if (( version < $(cat "$FAKE_LOG.version" 2> /dev/null || echo 0) )) && [[ -z "$FAKE_DOWNGRADES" ]]; then
+        echo "adb: failed to install $name.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]" >&2; exit 1
+      fi
+      echo "$version" > "$FAKE_LOG.version"
+    fi ;;
+  *" uninstall "*) rm -f "$FAKE_LOG.version" ;;
+  *"dumpsys package"*) printf '    versionCode=%s minSdk=28 targetSdk=37\\r\\n    versionName=0.1.0\\r\\n' "$(cat "$FAKE_LOG.version")" ;;
   *"pm clear"*) echo Success ;;
   *"pidof"*) echo gone ;;
   *"reverse --remove-all") [[ -z "$FAKE_HANGS" ]] || exec sleep 300 ;;
@@ -332,6 +346,9 @@ class TestnetTests(unittest.TestCase):
         hangs: str = "",
         args: tuple[str, ...] = ("testnet", "app.apk", "test.apk"),
         result: str = "OK (100 tests)",
+        files: dict[str, bytes] = {},
+        not_installed: str = "",
+        downgrades: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -344,6 +361,8 @@ class TestnetTests(unittest.TestCase):
                 path.chmod(0o755)
             (root / "out").mkdir()
             (root / "out" / "testnet-binary.txt").write_text(f"{root}/service\n")
+            for name, content in files.items():
+                (root / name).write_bytes(content)
             log = root / "calls.log"
             env = {
                 "PATH": "/usr/bin:/bin",
@@ -359,12 +378,14 @@ class TestnetTests(unittest.TestCase):
                 "FAKE_EXITS": exits,
                 "FAKE_HANGS": hangs,
                 "FAKE_RESULT": result,
+                "FAKE_NOT_INSTALLED": not_installed,
+                "FAKE_DOWNGRADES": downgrades,
             }
             completed = subprocess.run(
-                ["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60
+                ["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60, cwd=root
             )
             self.outputs = sorted(path.name for path in (root / "out").glob("*testnet-[0-9]*"))
-            return completed, log.read_text().splitlines()
+            return completed, log.read_text().splitlines() if log.exists() else []
 
     @staticmethod
     def steps(completed: subprocess.CompletedProcess[str]) -> list[str]:
@@ -461,6 +482,91 @@ class TestnetTests(unittest.TestCase):
                 completed, _ = self.run_testnet(args=("features", "app-shrunk.apk"), result=result, fails=fails)
                 self.assertEqual(completed.returncode, 1)
                 self.assertEqual(len(self.steps(completed)), 38)
+
+
+def upgrade_steps() -> list[str]:
+    """The script's UPGRADE_STEPS."""
+    return re.search(r"^UPGRADE_STEPS=\((.*?)^\)", SCRIPT.read_text(), re.S | re.M).group(1).split()
+
+
+def upgrade_builds(versions: str = "123", names: str = "xyx") -> dict[str, bytes]:
+    """Versions a, b and c as `upgrade-build` leaves them: their numbers, and what R8 called the one class of the app in each."""
+    files = {}
+    for apk, version, name in zip("abc", versions, names):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr("classes.dex", f'~~R8{{"pg-map-id":"id-{apk}"}}')
+            archive.writestr("version", version)
+        files[f"{apk}.apk"] = content.getvalue()
+        files[f"{apk}-mapping.txt"] = f"# pg_map_id: id-{apk}\napp.pubky.Draft -> {name}:\n".encode()
+    return files
+
+
+class UpgradeTests(unittest.TestCase):
+    def upgrade(self, **settings: object) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        settings.setdefault("files", upgrade_builds())
+        return TestnetTests().run_testnet(args=("upgrade", "."), **settings)
+
+    @staticmethod
+    def installed(calls: list[str]) -> list[str]:
+        return [call.rsplit("/", 1)[1] for call in calls if " install " in call]
+
+    def test_each_version_is_installed_over_the_one_before_whose_data_it_keeps(self) -> None:
+        completed, calls = self.upgrade()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        expected = []
+        for step in upgrade_steps():
+            what, _, version = step.partition(":")
+            if version:
+                options = "-t" if what == "new" else "-r -t"
+                expected += ["uninstall"] * (what == "new") + [f"install {options} ./{version}.apk"]
+            else:
+                expected += ["clear"] * (not step.startswith("+")) + [step.lstrip("+")]
+        found = []
+        for call in calls:
+            if match := re.search(r" (install .*)", call):
+                found.append(match[1])
+            elif " uninstall " in call:
+                found.append("uninstall")
+            elif "pm clear" in call:
+                found.append("clear")
+            elif "am instrument" in call:
+                found.append(call.split("Test#")[1].split()[0])
+        self.assertEqual(found, expected)
+        self.assertEqual({call.split()[-1] for call in calls if "am instrument" in call}, {f"{SHRUNK_APP}/{TESTNET_RUNNER}"})
+        self.assertIn("REFUSED  a over version 2, as an older one", completed.stdout)
+        self.assertIn("OVER     c, version 3 over version 2", completed.stdout)
+
+    def test_a_session_that_is_lost_fails_it(self) -> None:
+        after_an_update = next(step for step, before in zip(upgrade_steps()[1:], upgrade_steps()) if step[0] == "+" and ":" in before)
+        completed, _ = self.upgrade(fails=after_an_update[1:])
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn(f"FAIL     {after_an_update[1:]}", completed.stdout)
+
+    def test_a_version_that_is_not_installed_or_should_not_have_been_ends_it(self) -> None:
+        for what, settings, error in (
+            ("the first", {"not_installed": "a"}, "version a was not installed"),
+            ("the update", {"not_installed": "b"}, "version b was not installed over version 1"),
+            ("the recovery build", {"not_installed": "c"}, "version c was not installed over version 2"),
+            ("a downgrade", {"downgrades": "yes"}, "the system took the older a over version 2"),
+            ("an update of the same number", {"files": upgrade_builds(versions="113")}, "b is version '1', which is not above '1'"),
+        ):
+            with self.subTest(what):
+                completed, calls = self.upgrade(**settings)
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn(error, completed.stderr)
+                self.assertIn("ended", calls)
+
+    def test_builds_that_could_not_show_a_name_that_changed_are_not_even_installed(self) -> None:
+        for what, files in {
+            "b has a's names": upgrade_builds(names="xxx"),
+            "c is not a": upgrade_builds(names="xyz"),
+            "one is missing": {name: content for name, content in upgrade_builds().items() if name != "c.apk"},
+        }.items():
+            with self.subTest(what):
+                completed, calls = self.upgrade(files=files)
+                self.assertEqual((completed.returncode, calls), (1, []))
+                self.assertIn("are not what the run needs", completed.stderr)
 
 
 if __name__ == "__main__":

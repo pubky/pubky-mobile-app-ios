@@ -656,7 +656,28 @@ What it does not prove:
 - what `FEATURE_TESTS` leaves out, among it Hot, bookmarks, tagging and following on their screens, link previews and most layouts;
 - arm64-v8a.
 
-## Performance measurements
+### An update and a recovery build
+
+`ci-android-emulator.sh upgrade` installs versions of the `shrunk` build over each other, without clearing data, and runs steps of
+[the account against a testnet](#the-account-against-a-testnet) in between. CI runs it after the features. By hand, on the script's own emulator, with
+`testnet-build` and PostgreSQL's programs as there:
+
+```sh
+scripts/ci-android-emulator.sh upgrade-build android/build/upgrade   # three builds; the same rules as any Gradle build
+scripts/ci-android-emulator.sh upgrade android/build/upgrade
+```
+
+| Version | Built from | Number | R8's names |
+|---------|------------|--------|------------|
+| A | this source | 1 | R8's own |
+| B, the update | this source | 2 (`-Ppubky.shrunkVersionCode=2`) | from a list of our own (`-Ppubky.shrunkNames=other`) |
+| C, the recovery build | A's source | 3 | A's |
+
+Android takes no lower version over a higher one, which the run checks with A over B. So the way back from a bad release is its predecessor's code
+under a higher number, and that code then meets data the bad release wrote: C. Only the `shrunk` build reads the two properties.
+
+Data stored under a name R8 picked is lost when the next build picks another. Before it installs anything the run therefore compares the mappings
+(`android_rust.py check-upgrade`): every class and field of the app that A renamed must have another name in B, and C must have exactly A's names.
 
 `:macrobenchmark` (`ReadingBenchmark`) installs the `benchmark` build and measures it from outside, as Macrobenchmark
 does: the release build, minified and not debuggable, over the [synthetic feed](#synthetic-feed-debug). Its posts and

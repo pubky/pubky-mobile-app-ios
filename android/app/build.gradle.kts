@@ -337,7 +337,42 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+/** R8 rules that have it take its names from a list of its own, none of which it would give by itself: no name of R8's has a "_". */
+abstract class OtherNames : DefaultTask() {
+    @get:OutputFile
+    abstract val rules: RegularFileProperty
+
+    /** Beside [rules], which name it without a path. */
+    @get:OutputFile
+    abstract val names: RegularFileProperty
+
+    @TaskAction
+    fun write() {
+        // More than there are classes, which need the most: once a list is used up, R8 goes on with its own names.
+        names.get().asFile.writeText((0 until 30_000).joinToString("\n", postfix = "\n") { "n_${it.toString(36)}" })
+        rules.get().asFile.writeText(
+            listOf("obfuscationdictionary", "classobfuscationdictionary", "packageobfuscationdictionary")
+                .joinToString("\n", postfix = "\n") { "-$it ${names.get().asFile.name}" },
+        )
+    }
+}
+
+val otherNames = tasks.register<OtherNames>("writeOtherNames") {
+    rules.set(layout.buildDirectory.file("other-names/rules.pro"))
+    names.set(layout.buildDirectory.file("other-names/names.txt"))
+}
+
 androidComponents {
+    // Only for the shrunk build, which the upgrade run installs over itself (README.md, "An update and a recovery build"): another version
+    // number, and other names from R8. No other build reads either.
+    onVariants(selector().withBuildType(SHRUNK)) { variant ->
+        providers.gradleProperty("pubky.shrunkVersionCode").orNull?.let { code -> variant.outputs.forEach { it.versionCode.set(code.toInt()) } }
+        when (val names = providers.gradleProperty("pubky.shrunkNames").orNull) {
+            null -> Unit
+            "other" -> variant.proguardFiles.add(otherNames.flatMap { it.rules })
+            else -> throw GradleException("pubky.shrunkNames is \"other\" or not given, not \"$names\"")
+        }
+    }
     onVariants { variant ->
         val name = variant.name.replaceFirstChar { it.uppercase() }
         val check = tasks.register<SyntheticFeedCheck>("check${name}SyntheticFeed") {
