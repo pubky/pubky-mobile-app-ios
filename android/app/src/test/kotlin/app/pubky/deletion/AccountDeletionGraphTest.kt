@@ -13,10 +13,13 @@ import app.pubky.attachments.FakeMediaFiles
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.collections.CollectionObjects
+import app.pubky.collections.collectionContent
+import app.pubky.collections.member
+import app.pubky.collections.viewersCollection
 import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
-import app.pubky.compose.FakeSocialObjects
 import app.pubky.compose.OwnPostsRig
 import app.pubky.compose.VIEWER
 import app.pubky.migration.MigrationRecordStore
@@ -47,6 +50,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,9 +67,10 @@ private const val OTHER = "synthetic-other"
 private const val PROFILE = "pubky://$VIEWER/pub/social/v1/profile.json"
 private const val SETTINGS = "pubky://$VIEWER/priv/app.pubky/v1/settings.json"
 private const val POST = "pubky://$VIEWER/pub/social/v1/posts/P/1.json"
+private const val COLLECTION = "pubky://$VIEWER/pub/social/v1/posts/C/1.json"
 
 /** With the profile where the crate has it, which decides when it is deleted. */
-private class Objects(private val fake: FakeSocialObjects = FakeSocialObjects()) : SocialObjects by fake {
+private class Objects(private val fake: SocialObjects = CollectionObjects()) : SocialObjects by fake {
     override fun profileUrl(pubky: String) = "pubky://$pubky/pub/social/v1/profile.json"
 
     override fun createProfile(author: String, profile: ProfileValue) = ProfileObject(profileUrl(author), fake.createProfile(author, profile).json)
@@ -131,6 +137,19 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
             composers = graph.composers(Objects(), FakeMediaFiles(), FakeLegacyFileAddresses)
                 .composers(own.reader, own.posts, (state as AccountState.SignedIn).login)
             assertEquals(emptyList<SentWrite>(), session.writes)
+        }
+
+        fun storeCollection() {
+            session.stored[COLLECTION] = buildJsonObject {
+                put("content", collectionContent())
+                put("kind", "collection")
+            }.toString()
+        }
+
+        /** Puts the posts with these [ids] into that collection, one after the other. */
+        fun put(vararg ids: String) {
+            for (id in ids) checkNotNull(composers.collections).toggle(member(id), viewersCollection("C"))
+            test.runCurrent()
         }
 
         /** Holds the first DELETE until it is completed. */
@@ -238,6 +257,42 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
         advanceTimeBy(5_000)
         assertEquals(AccountState.SignedOut(), rig.state)
         assertEquals(inOrder, rig.session.writes)
+        assertEquals(emptyMap<String, String>(), rig.session.stored)
+    }
+
+    /** The sheet these are asked for in can be closed at once, and then Settings opened. */
+    @Test
+    fun aCollectionOnItsWayIsStoredBeforeTheFilesAreListedAndTheOneAfterItIsNeverSent() = onRig { rig ->
+        rig.storeCollection()
+        val gate = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { if (it.text != null) gate.await() }
+        rig.put("one", "two")
+        assertTrue(COLLECTION in rig.session.reads)
+        rig.session.reads.clear()
+        rig.confirm()
+        assertEquals("nothing is listed yet", emptyList<String>(), rig.session.reads)
+        val sent = rig.session.writes.single()
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), rig.state)
+        assertTrue("what was on its way goes too", SentWrite(sent.url, null) in rig.session.writes)
+        assertEquals("nothing is stored after it", listOf(sent), rig.session.writes.filter { it.text != null })
+        assertEquals(emptyMap<String, String>(), rig.session.stored)
+    }
+
+    @Test
+    fun aCollectionAskedForMeanwhileIsNeverSent() = onRig { rig ->
+        rig.storeCollection()
+        val gate = rig.holdDeletes()
+        rig.confirm()
+        rig.put("one")
+        assertEquals("not begun", 1, rig.session.writes.size)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), rig.state)
+        assertTrue(rig.session.writes.all { it.text == null })
         assertEquals(emptyMap<String, String>(), rig.session.stored)
     }
 

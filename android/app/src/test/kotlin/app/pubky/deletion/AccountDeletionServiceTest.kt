@@ -52,17 +52,17 @@ class AccountDeletionServiceTest {
     @Test
     fun theFilesOfAllFourTreesGoInWebsOrderWithBothProfilesLast() = runTest {
         store(
-            "${legacy}blobs/B", "${legacy}posts/OLD", "${legacy}profile.json", "${legacy}tags/T",
-            "${v1}follows/f.json", "${v1}posts/P1/1.json", "${v1}posts/P2/2.json", "${v1}profile.json", "${v1}tags/t.json",
-            "${private}bookmarks/b.json", "${private}mutes/m.json", "${own}last_read.json", "${own}settings.json",
+            "${legacy}blobs/B", "${legacy}feeds/F", "${legacy}posts/OLD", "${legacy}profile.json", "${legacy}tags/T",
+            "${v1}feeds/F.json", "${v1}files/cover.jpg", "${v1}follows/f.json", "${v1}posts/P1/1.json", "${v1}posts/P2/2.json", "${v1}profile.json", "${v1}tags/t.json",
+            "${private}bookmarks/b.json", "${private}feeds/F.json", "${private}mutes/m.json", "${own}last_read.json", "${own}settings.json",
         )
         assertNull(delete())
         assertEquals(listOf(legacy, v1, private, own), session.reads)
         assertEquals(
             listOf(
-                "${v1}tags/t.json", "${v1}posts/P2/2.json", "${v1}posts/P1/1.json", "${v1}follows/f.json",
-                "${legacy}tags/T", "${legacy}posts/OLD", "${legacy}blobs/B",
-                "${private}mutes/m.json", "${private}bookmarks/b.json", "${own}settings.json", "${own}last_read.json",
+                "${v1}tags/t.json", "${v1}posts/P2/2.json", "${v1}posts/P1/1.json", "${v1}follows/f.json", "${v1}files/cover.jpg", "${v1}feeds/F.json",
+                "${legacy}tags/T", "${legacy}posts/OLD", "${legacy}feeds/F", "${legacy}blobs/B",
+                "${private}mutes/m.json", "${private}feeds/F.json", "${private}bookmarks/b.json", "${own}settings.json", "${own}last_read.json",
                 "${legacy}profile.json", "${v1}profile.json",
             ),
             deletes,

@@ -531,8 +531,9 @@ class TestnetAccountTest {
         wire.putPastTheApp("${legacy}posts/0035Q4D3H1SA0", "{}")
         wire.putPastTheApp("${legacy}profile.json", """{"name":"Old"}""")
         wire.putPastTheApp("${own}last_read.json", """{"timestamp":1}""")
+        wire.putPastTheApp("${private}feeds/synthetic.json", "{}")
         val stored = wire.listPastTheApp(directories(me))
-        for (part in listOf("${v1}posts/", "${v1}tags/", "${v1}files/", "${v1}profile.json", "${private}bookmarks/", "${private}mutes/", "${own}settings.json")) {
+        for (part in listOf("${v1}posts/", "${v1}tags/", "${v1}files/", "${v1}profile.json", "${private}bookmarks/", "${private}feeds/", "${private}mutes/", "${own}settings.json")) {
             assertTrue(part.removePrefix("pubky://$me"), stored.any { it.startsWith(part) })
         }
 

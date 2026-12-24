@@ -3089,9 +3089,11 @@ wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) 
 - **The login**: every request goes through `SessionHolder.perform` as the login that confirmed. Once that has ended, by a sign-out or a refused grant, no DELETE is sent and no listing begun,
   and nothing goes out as the next login, of the same account or another. A listing of several pages that is already running can still ask for its next pages through its own, old session, as on iOS; nothing is
   deleted after it. The app then shows the sign-in screen, and no failure.
-- **Other writes wait.** `ProfileWriteService.exclusively` holds the lock every status, saved profile and first profile takes, and `ViewerPreferences.withoutSettingsWrites` the one of the settings file. A write under way
+- **Other writes wait.** `ProfileWriteService.exclusively` holds the lock every status, saved profile and first profile takes, `CollectionWriteService.exclusively` the one of every new collection, its cover and every post put into or taken out of one,
+  and `ViewerPreferences.withoutSettingsWrites` the one of the settings file. A write under way
   ends first and is then listed. One asked for meanwhile waits until the login *has ended*, not only until the last DELETE, and then finds no login to write as, so nothing brings `profile.json` or `settings.json` back. The settings are held because a
-  return to the front reads them and would send this device's when the homeserver has none. After a failure those that waited go on, and the next try finds what they wrote.
+  return to the front reads them and would send this device's when the homeserver has none. The collections are held because "Save post" can be closed while they are still being written, one after the other. After a failure those that waited go on, and the next try finds what they wrote.
+  A saved feed needs no lock: its form is a window over Home that nothing closes while it writes, so nobody reaches Settings meanwhile.
 - **It lives as long as the login's `Composers`**, not the screen: leaving the app or a rotation stops nothing. There is no foreground service, so Android may end the process in the background. Then the deletion has stopped, nothing says so at the
   next start, and the user starts it again; it goes on with what is left.
 - **The sheet** is the shell's, over everything. While it runs, back, a tap beside it, a drag and TalkBack's dismiss do not close it, and both buttons are off. The confirming button counts "Deleting… N%"; a live region says the start and each
@@ -3103,14 +3105,14 @@ Where it departs from iOS:
 - The cache is not wiped first. That would end the login's reader for good, so that after a failure the app would be signed in and show nothing. The sign-out at the end wipes it.
 - A listing whose cursor comes back, or whose later page is a 404, is a failure ([`listAll`](#grant-client-and-session-holder)); iOS takes what it has for the whole.
 - An address is also refused for a `.` or `..` segment, encoded or not, or a control character. iOS checks the directory's prefix and that something follows it.
-- Settings writes wait too. On iOS a settings sync can land after its file was deleted.
+- Settings and collections wait too. On iOS a settings sync, or a post still being put into a collection, can land after its file was deleted.
 - iOS asks for background time and reports a failure when that runs out; see above.
 - The failure stands above the question instead of over it, so that it covers nothing in large text.
 
-As on iOS and web, a write outside those two locks that was already on its way when the deletion began (a mute, a bookmark, a follow, the read mark of the notifications, the picture of a profile being saved) can land after its directory was listed and stay. So can any request whose answer
+As on iOS and web, a write outside those locks that was already on its way when the deletion began (a mute, a bookmark, a follow, a tag, the read mark of the notifications, the picture of a profile being saved) can land after its directory was listed and stay. So can any request whose answer
 was lost and which the homeserver carries out late. Nexus keeps a deleted post that others answered or tagged as a placeholder.
 
-Tests: `AccountDeletionServiceTest` (addresses, order, attempts, progress, a login that ends), `AccountDeletionTest` (the sheet's states), `AccountDeletionGraphTest` (over the account's own engine, preferences and profile: the sign-out, a retry, writes that race it, another account), `ProfileWriteServiceTest`,
+Tests: `AccountDeletionServiceTest` (addresses, order, attempts, progress, a login that ends), `AccountDeletionTest` (the sheet's states), `AccountDeletionGraphTest` (over the account's own engine, preferences and profile: the sign-out, a retry, writes that race it, another account), `ProfileWriteServiceTest`, `CollectionCurationTest` (a cover on its way),
 `DeleteAccountJourneyTest` (CI's emulator) and `deleteAccount` in [the testnet run](#the-account-against-a-testnet).
 
 ## Never committed
