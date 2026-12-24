@@ -15,6 +15,7 @@ import app.pubky.migration.MigrationGate
 import app.pubky.migration.MigrationGateResult
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.migration.MigrationStage
+import app.pubky.notifications.LastReadStore
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
@@ -53,7 +54,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Data the app keeps for accounts beside the session, [MigrationRecordStore] and [ProfileMarkStore]: iOS `AccountScopedStore`.
+ * Data the app keeps for accounts beside the session, [MigrationRecordStore], [ProfileMarkStore] and [LastReadStore]: iOS `AccountScopedStore`.
  * [AccountGraph] joins the preferences and the drafts.
  */
 interface AccountData {
@@ -100,7 +101,10 @@ class AccountEngine(
     private val clock: AttemptClock = SystemAttemptClock,
     /** The cached feed's, beside [accountData]; null without one. */
     private val feedData: () -> AccountData? = { null },
+    /** Until when each account has read its notifications: only a sign-out removes it, everybody's. Null keeps none. */
+    private val lastReads: LastReadStore? = null,
 ) {
+    /** [isSignUp] is saved with the pending sign-in, so it holds in a process that only finds that one. */
     private class Attempt(val id: UUID, val isSignUp: Boolean, val flow: GrantFlow, val deadline: Long) {
         var timer: Job? = null
 
@@ -457,7 +461,7 @@ class AccountEngine(
             revoke(session)
             return
         }
-        passGate(session, secret, MigrationEntry.SIGN_IN)
+        passGate(session, secret, if (attempt.isSignUp) MigrationEntry.SIGN_UP else MigrationEntry.SIGN_IN)
     }
 
     // The migration gate
@@ -627,6 +631,7 @@ class AccountEngine(
             beforeWaiting = {
                 removing { migrationRecords.removeAll() }
                 removing { profileMarks.removeAll() }
+                removing { lastReads?.removeAll() }
             },
         ) {
             inbox.setPending(null)
@@ -655,7 +660,8 @@ class AccountEngine(
 
     /**
      * The holder has dropped [login], whose grant was refused, signed in or while its profile is checked, could not be
-     * checked or is missing: iOS `sessionRejected`. The account's data and the profile's mark stay.
+     * checked or is missing: iOS `sessionRejected`. The account's data and the marks of its profile and its
+     * notifications stay.
      */
     private fun rejected(login: SessionLogin) {
         if (account?.login != login) return

@@ -1523,8 +1523,9 @@ over the synthetic feed and for the [real account](#real-account-debug); elsewhe
   0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
   whatever order answers come in. Showing the list writes the newest notification's time, one write after the other, each only after the
   homeserver's mark was read and is older. When that read or the write fails, this device keeps its mark and the next one carries it.
-- **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. The end of a session, by
-  a sign-out or a refused grant, and a launch without one remove every account's.
+- **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. As on iOS only an
+  explicit sign-out removes them, every account's, and so does the deletion of an account, which ends in one. A refused grant and a launch without a
+  session leave them, so what was read here stays read after the next sign-in. A login that has ended writes no mark any more.
 - **When.** The shell (`NotificationsHost`) loads them once it shows, for the badge. A pull loads them again. Both, and each return to the front, ask for
   the homeserver's mark.
 - **The tab** (`NotificationsTab`) is the first on the viewer's own profile: the title with how many are loaded, the type filter, and a card with a row for
@@ -1541,7 +1542,7 @@ It differs from iOS in these points:
 
 | Android | iOS | Why |
 |---------|-----|-----|
-| An older page is asked for with `start` = the oldest time. | `end` = the oldest time - 1. | Nexus answers `end` with the first page again (checked by hand on 23 December 2026), so iOS shows no notification older than its first page. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
+| When as many entries share one time as a page holds, the next page starts a millisecond earlier. | It stops there. | Both ask for an older page with `start` = the oldest time and leave out what they have, so the same page would come again and again. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
 | Right before a write the latest mark the homeserver ever answered with in this login counts. | The answer of the read before that write. | An older answer that comes late would let a later mark be written over. |
 | A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
 | Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |
@@ -1752,7 +1753,7 @@ to. The engine must be given a scope on the main thread, one per process.
   Wallet callbacks change nothing meanwhile. Once it has passed, a secret that changed is saved again *before* the
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
-- **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
+- **Sign-out.** The holder and the state first, then the migration's records, the profile marks and the notifications' read marks, both other records and
   the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, the [drafts](#drafts), the files [picked](#attachments) for them, and the real feed's cache and pictures),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
@@ -2888,6 +2889,11 @@ An account whose data is still in the 0.x layout is migrated to social v1 before
 `app.pubky.migration` is iOS's `PubkyApp/Migration/`: the copying is the crate's (`run_social_v1_migration`), the
 decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build
 does yet.
+
+A sign-up skips steps 1 to 4, as on iOS: the account is only marked, without a screen, by the run of step 3 that stops at old data. Only if that run
+finds some is the user asked. The run reads the flag itself, so a flag or old data that cannot be read is a run to retry (step 5), never a question. If an
+update of this account was agreed to on this device before, the run goes on with it. The engine knows a sign-up from the attempt, which the saved
+sign-in names too, so it still does after the app was killed while the wallet was open. Killed in the gate, the next launch is a restore as any other.
 
 1. A record on this device that says "migrated" passes without a request.
 2. The account's flag is read. A current one passes and is recorded. A refused grant ends the session. Any other

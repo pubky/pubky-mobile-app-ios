@@ -23,6 +23,7 @@ import app.pubky.compose.Composers
 import app.pubky.compose.OwnPostsRig
 import app.pubky.compose.VIEWER
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.notifications.LastReadStore
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.preferences.ViewerSetting
@@ -92,6 +93,7 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
         val sessions = InMemorySessionStore()
         val client = FakeGrantClient()
         val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
+        val lastReads = LastReadStore(disk.root.resolve("notifications-last-seen"), io)
         val session = session(VIEWER)
         private val own = OwnPostsRig(disk.root.resolve("nexus"), io)
         private val copies = disk.root.resolve("viewer-preferences")
@@ -110,6 +112,7 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
             preferencesStore = ViewerPreferencesStore(copies, io),
             drafts = drafts,
             attachments = AttachmentScratch(disk.root.resolve("attachments")),
+            lastReads = lastReads,
             getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
             clock = FakeClock { test.currentTime },
             ioDispatcher = io,
@@ -177,6 +180,7 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
     @Test
     fun itEndsInTheOrdinarySignOutWithEverythingThatRemoves() = onRig { rig ->
         rig.drafts.write(VIEWER, ComposerDraft(ComposerDraft.Target.Post, "a draft"))
+        rig.lastReads.of(VIEWER).write(1)
         assertTrue(rig.copiesOnDisk.isNotEmpty())
         rig.confirm()
         assertEquals(AccountState.SignedOut(), rig.state)
@@ -187,6 +191,7 @@ class AccountDeletionGraphTest(private val isImmediate: Boolean) {
         assertEquals(SessionRead.Absent, rig.sessions.read())
         assertEquals(emptyList<String>(), rig.copiesOnDisk)
         assertNull(rig.drafts.read(VIEWER))
+        assertNull(rig.lastReads.of(VIEWER).read())
     }
 
     @Test

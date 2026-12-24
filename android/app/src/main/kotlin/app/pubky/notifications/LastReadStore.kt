@@ -14,8 +14,9 @@ import kotlinx.serialization.json.put
 import java.io.File
 
 /**
- * This device's read mark of each account: iOS's `notifications.lastSeen.<pubky>` in `UserDefaults`. As there, the end of a session removes every
- * account's, a sign-out or a refused grant ([app.pubky.account.AccountGraph]). A file that is damaged, cannot be read or names another
+ * This device's read mark of each account: iOS's `notifications.lastSeen.<pubky>` in `UserDefaults`. As there, only an explicit sign-out removes
+ * them, and then every account's ([app.pubky.account.AccountEngine]). A login that ends any other way, such as by a refused grant, and a start
+ * without a session leave them. A file that is damaged, cannot be read or names another
  * account counts as none, and a write that fails is dropped. One instance per process.
  */
 class LastReadStore(directory: File, ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
@@ -33,8 +34,11 @@ class LastReadStore(directory: File, ioDispatcher: CoroutineDispatcher = Dispatc
     private val lock = Mutex()
     private var removals = 0
 
-    /** [pubky]'s, for a login that starts now: once they have all been removed, what is left of it writes nothing more. */
-    fun of(pubky: String): Saved {
+    /**
+     * [pubky]'s, for a login that starts now. Once that has ended, by [isCurrent], or the marks have all been removed, what is left of it writes
+     * nothing more: the mark may be the next login's by then.
+     */
+    fun of(pubky: String, isCurrent: () -> Boolean = { true }): Saved {
         val login = removals
         return object : Saved {
             override suspend fun read(): Long? = files.read(pubky) { bytes ->
@@ -42,13 +46,14 @@ class LastReadStore(directory: File, ioDispatcher: CoroutineDispatcher = Dispatc
             }
 
             override suspend fun write(mark: Long) = lock.withLock {
-                if (login == removals) {
+                if (login == removals && isCurrent()) {
                     files.write(pubky) { buildJsonObject { put("pubky", pubky); put("lastSeen", mark) }.toString().encodeToByteArray() }
                 }
             }
         }
     }
 
+    /** For an explicit sign-out and nothing else. */
     suspend fun removeAll() {
         removals += 1
         lock.withLock { files.removeAll() }

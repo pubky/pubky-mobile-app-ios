@@ -124,6 +124,7 @@ class AccountGraph(
         profiles = ProfileReader(getPublic),
         profileMarks = profileMarks,
         accountData = PreferencesAndDrafts(),
+        lastReads = lastReads,
         policy = policy,
         clock = clock,
     )
@@ -215,7 +216,9 @@ class AccountGraph(
 
     /** The notifications of the feeds of [feed], each of its feed's login as [composers] are. */
     fun notifications(): Notifications.Factory? = lastReads?.let { store ->
-        Notifications.Factory { reader, login -> Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner), scope) }
+        Notifications.Factory { reader, login ->
+            Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner) { holder.isCurrent(login) }, scope)
+        }
     }
 
     /** The saved feeds of the feeds of [feed], likewise. */
@@ -236,8 +239,6 @@ class AccountGraph(
     private fun followAccount(state: AccountState) {
         if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
         followWithFeed()
-        // iOS's rule for them: gone with the session, whether it was signed out of, refused or not there at the start. The homeserver has the mark.
-        if (state is AccountState.SignedOut) scope.launch(start = CoroutineStart.UNDISPATCHED) { lastReads?.removeAll() }
     }
 
     private fun followWithFeed() {

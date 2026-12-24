@@ -1,6 +1,7 @@
 package app.pubky.account
 
 import app.pubky.auth.AuthCallback
+import app.pubky.auth.AuthSigner
 import app.pubky.migration.MigrationBlock
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationStage
@@ -19,6 +20,10 @@ import app.pubky.session.SECRET
 import app.pubky.session.SessionStore
 import app.pubky.session.StoredSession
 import app.pubky.session.report
+import app.pubky.signup.HOMESERVER
+import app.pubky.signup.INVITE
+import app.pubky.signup.PendingInvite
+import app.pubky.signup.SIGNUP_CODE
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -112,6 +117,72 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
         assertTrue(second.state is AccountState.SignedIn)
         assertTrue("its record is trusted", session.migrationCalls.isEmpty())
         assertTrue((first.seen + second.seen).none { it is AccountState.Migrating })
+        second.kill()
+    }
+
+    // A sign-up
+
+    /** A new account on a poor connection: neither its flag nor whether it has old data can be read. */
+    private fun unreadable() = unmigrated().apply {
+        flag = { throw GrantException.Network() }
+        legacyData = { throw GrantException.Network() }
+    }
+
+    private fun TestScope.signUp(p: Process) {
+        launch(p)
+        invites.saved = PendingInvite(HOMESERVER, SIGNUP_CODE, p.clock.wallMillis())
+        p.engine.signUp(AuthSigner.RING, INVITE, unsaved = null)
+        runCurrent()
+        assertTrue((p.state as AccountState.WaitingForWallet).isSignUp)
+    }
+
+    @Test
+    fun aSignUpIsNeverAskedAboutOldDataAlsoWhenTheAppWasKilledWhileTheWalletWasOpen() = runTest {
+        for (killed in listOf(false, true)) {
+            var p = Process(this)
+            signUp(p)
+            if (killed) {
+                p.kill()
+                runCurrent()
+                p = Process(this).also { launch(it) }
+            }
+            val session = approve(p, unreadable())
+            assertTrue("killed $killed: ${p.state}", p.state is AccountState.SignedIn)
+            assertTrue(p.seen.none { it is AccountState.Migrating })
+            assertEquals(listOf("run if empty"), session.migrationCalls)
+            act(p.engine::signOut)
+            p.kill()
+        }
+    }
+
+    @Test
+    fun aSignInAfterACancelledSignUpIsAskedAsEverySignIn() = onProcess { p ->
+        signUp(p)
+        act(p.engine::cancelSignIn)
+        signIn(p)
+        approve(p, unreadable())
+        assertEquals(AccountState.Migrating(PUBKY, MigrationStage.Confirm), p.state)
+    }
+
+    @Test
+    fun aSignUpKilledInItsGateIsARestoreAtTheNextLaunch() = runTest {
+        val first = Process(this)
+        signUp(first)
+        approve(first, unreadable().apply { migrate = { awaitCancellation() } })
+        assertEquals(AccountState.Restoring, first.state)
+        first.kill()
+        runCurrent()
+        val offline = unreadable()
+        val second = relaunch(offline)
+        assertEquals(AccountState.RestoreFailed(RestoreFailure.MIGRATION_NOT_CHECKED), second.state)
+        assertEquals(listOf("flag"), offline.migrationCalls)
+        assertNotNull(saved())
+        val empty = unmigrated().apply { legacyData = { false } }
+        second.client.restored = { empty }
+        act(second.engine::retryRestore)
+        assertTrue(second.state is AccountState.SignedIn)
+        assertEquals(listOf("flag", "legacy", "run if empty"), empty.migrationCalls)
+        assertTrue(second.seen.none { it is AccountState.Migrating })
         second.kill()
     }
 

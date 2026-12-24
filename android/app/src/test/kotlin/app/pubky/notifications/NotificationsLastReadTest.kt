@@ -3,8 +3,10 @@ package app.pubky.notifications
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.PublicReadException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -356,6 +358,21 @@ class NotificationsLastReadTest {
         rig.markSeen()
         assertEquals("over for good", NotificationsState(), rig.state)
         assertEquals(1, rig.session.writes.size)
+    }
+
+    @Test
+    fun aWriteOfALoginThatHasEndedMeanwhileIsNotSaved() = onRig { rig ->
+        var isCurrent = true
+        val ended = rig.store.of("ada") { isCurrent }
+        rig.scope.launch(start = CoroutineStart.UNDISPATCHED) { ended.write(1) }
+        // Waits for the one before it.
+        rig.scope.launch(start = CoroutineStart.UNDISPATCHED) { ended.write(2) }
+        isCurrent = false
+        runCurrent()
+        assertEquals(1L, rig.store.of("ada").read())
+        rig.store.of("ada").write(3)
+        ended.write(4)
+        assertEquals("the next login's", 3L, rig.store.of("ada").read())
     }
 
     @Test

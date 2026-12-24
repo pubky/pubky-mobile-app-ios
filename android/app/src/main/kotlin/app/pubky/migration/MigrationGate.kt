@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** How the account reached the gate. A sign-up's own way through comes with sign-up. */
-enum class MigrationEntry { RESTORE, SIGN_IN }
+/** How the account reached the gate. A [SIGN_UP] made it just now, so it is only marked, unless old data turns up after all. */
+enum class MigrationEntry { RESTORE, SIGN_IN, SIGN_UP }
 
 sealed interface MigrationGateResult {
     /** The account is on social v1. */
@@ -61,6 +61,12 @@ class MigrationGate(
     fun acknowledgeSummary() = answer { it is MigrationStage.Summary }
 
     suspend fun run(): MigrationGateResult {
+        if (entry == MigrationEntry.SIGN_UP) {
+            // The run reads the flag itself, and stops at old data. What cannot be read is its to retry, and no reason to ask.
+            val record = records.read(pubky)
+            resumed = record.isResumable
+            return migrate(startsInline = true, startsAgreed = record.confirmedRun)
+        }
         if (records.read(pubky).isTrusted(currentRevision)) return MigrationGateResult.Passed
 
         val flagWasRead = try {
@@ -72,10 +78,7 @@ class MigrationGate(
             true
         } catch (_: GrantException.AuthRejected) {
             return MigrationGateResult.Refused(
-                when (entry) {
-                    MigrationEntry.RESTORE -> SignInNotice.PermissionsUpgradeRequired
-                    MigrationEntry.SIGN_IN -> SignInNotice.InsufficientPermissions
-                },
+                if (entry == MigrationEntry.RESTORE) SignInNotice.PermissionsUpgradeRequired else SignInNotice.InsufficientPermissions,
             )
         } catch (_: GrantException) {
             if (entry == MigrationEntry.RESTORE) return MigrationGateResult.NotChecked
@@ -91,7 +94,7 @@ class MigrationGate(
             show(MigrationStage.Checking)
             if (!record.confirmedRun) confirm()
         }
-        return migrate(inline)
+        return migrate(startsInline = inline, startsAgreed = !inline)
     }
 
     private suspend fun mayHaveLegacyData(): Boolean = try {
@@ -100,20 +103,22 @@ class MigrationGate(
         true
     }
 
-    private suspend fun migrate(startsInline: Boolean): MigrationGateResult {
+    /** Inline is without a screen until one is needed. Only an agreed run copies old data. */
+    private suspend fun migrate(startsInline: Boolean, startsAgreed: Boolean): MigrationGateResult {
         var inline = startsInline
+        var agreed = startsAgreed
         var retries = 0
         while (true) {
-            // Not inline is agreed to.
-            val report = runOnce(stopOnLegacyData = inline)
+            val report = runOnce(stopOnLegacyData = !agreed)
             if (report?.outcome == MigrationOutcome.LegacyDataFound) {
                 // Another app wrote it after the look for it. Ask before copying anything.
                 inline = false
                 confirm()
+                agreed = true
                 retries = 0
                 continue
             }
-            if (report != null) records.update(pubky) { it.afterRun(report, confirmed = !inline) }
+            if (report != null) records.update(pubky) { it.afterRun(report, confirmed = agreed) }
             when (val outcome = report?.outcome) {
                 MigrationOutcome.Migrated -> return finish(report, inline)
                 MigrationOutcome.SessionExpired -> return MigrationGateResult.Refused(SignInNotice.Expired)
