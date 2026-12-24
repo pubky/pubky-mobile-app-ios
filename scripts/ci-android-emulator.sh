@@ -341,6 +341,7 @@ ended_tests() {
 cmd_journeys() {
   [[ $# -eq 1 ]] || die "journeys needs SHRUNK_APK"
   local selected ended names output="$out/instrument-$SHRUNK_APP.txt"
+  mkdir -p "$out"
   selected="$(selected_tests | LC_ALL=C sort)"
   names="$(printf ',app.pubky.%s' "${FEATURE_TESTS[@]}")"
   "$adb" install -r -t "$1" > /dev/null
@@ -349,7 +350,7 @@ cmd_journeys() {
   ended="$(ended_tests "$output" | LC_ALL=C sort)"
   # "<" was selected and did not pass, ">" is what ended otherwise.
   diff <(echo "$selected") <(echo "$ended") >&2 || die "not exactly the selected tests ran and passed (see $output)"
-  if grep -q "Process crashed\|INSTRUMENTATION_FAILED\|INSTRUMENTATION_ABORTED" "$output" \
+  if grep -q "Process crashed\|INSTRUMENTATION_FAILED\|INSTRUMENTATION_ABORTED\|FAILURES!!!" "$output" \
       || ! grep -qx "INSTRUMENTATION_CODE: -1" "$output"; then
     die "the run did not end well (see $output)"
   fi

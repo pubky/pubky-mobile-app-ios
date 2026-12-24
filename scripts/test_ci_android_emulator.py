@@ -75,7 +75,7 @@ ADAPTER_TESTS = "app.pubky.rustadapter.test"
 
 class InstrumentTests(unittest.TestCase):
     def run_script(
-        self, args: list[str], instrumentation: str, result: str
+        self, args: list[str], instrumentation: str, result: str, has_out: bool = True
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -92,7 +92,8 @@ class InstrumentTests(unittest.TestCase):
                 "FAKE_INSTRUMENTATION": instrumentation,
                 "FAKE_RESULT": result,
             }
-            (root / "out").mkdir()
+            if has_out:
+                (root / "out").mkdir()
             completed = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
             return completed, log.read_text().splitlines() if log.exists() else []
 
@@ -175,8 +176,8 @@ def raw_run(tests: list[tuple[str, str]], codes: dict[int, int] = {}, end: str =
 
 
 class JourneysTests(unittest.TestCase):
-    def journeys(self, result: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        return InstrumentTests().run_script(["journeys", "app-shrunk.apk"], "", result)
+    def journeys(self, result: str, has_out: bool = True) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        return InstrumentTests().run_script(["journeys", "app-shrunk.apk"], "", result, has_out)
 
     def test_the_selected_tests_run_in_the_shrunk_build(self) -> None:
         tests = feature_tests()
@@ -185,6 +186,10 @@ class JourneysTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(calls[0], "install -r -t app-shrunk.apk")
         self.assertTrue(calls[1].startswith(FEATURES_RUN) and calls[1].endswith(f" {SHRUNK_APP}/{RUNNER}"), calls[1])
+
+    def test_by_hand_it_makes_its_own_directory(self) -> None:
+        completed, _ = self.journeys(raw_run(feature_tests()), has_out=False)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_only_exactly_the_selected_tests_passing_is_a_pass(self) -> None:
         tests = feature_tests()
@@ -198,6 +203,9 @@ class JourneysTests(unittest.TestCase):
             "gave up on an assumption": raw_run(tests, {len(tests) - 1: -4}),
             "crashed after them": raw_run(tests, end="INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0"),
             "never ended": raw_run(tests, end=""),
+            "a failure that is no test's": raw_run(tests).replace(
+                f"OK ({len(tests)} tests)", f"FAILURES!!!\nTests run: {len(tests)},  Failures: 1"
+            ),
             "nothing ran": raw_run([]),
             "no output": "",
         }.items():
