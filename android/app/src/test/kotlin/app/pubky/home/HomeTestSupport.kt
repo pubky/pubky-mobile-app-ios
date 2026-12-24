@@ -31,6 +31,21 @@ internal fun NexusHttpRequest.isFirstPage(): Boolean = path == "/v1/stream/posts
 internal fun NexusHttpRequest.queryValue(name: String): String? =
     query.orEmpty().split('&').firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 
+/** A post at [place] in Nexus's list, which an edit leaves as it is, and the later time it [reports] since. */
+internal class PlacedPost(val id: String, val place: Long, val reports: Long = place)
+
+/** Answers as Nexus does for a list of [posts], newest first: ordered and cut by their places, whatever they report. */
+internal fun listOfPlaced(posts: List<PlacedPost>): FakeNexus {
+    fun answer(request: NexusHttpRequest): List<PlacedPost> {
+        val start = request.queryValue("start")?.toLong() ?: Long.MAX_VALUE
+        return posts.filter { it.place <= start }.sortedByDescending { it.place }.take(10)
+    }
+    return FakeNexus().apply {
+        stream = { request -> Answer.Body(answer(request).joinToString(",", "[", "]") { Fixtures.postJson(AUTHOR, it.id, it.reports, it.id) }) }
+        lastScore = { request -> answer(request).lastOrNull()?.place }
+    }
+}
+
 /** What the fake answers a stream request with: a body, or a failure as a dropped connection gives. */
 internal sealed interface Answer {
     class Body(val json: String) : Answer
@@ -50,6 +65,8 @@ internal class FakeNexus(
 ) : NexusTransport {
     /** Asked first, once the request is let go: the answer for this stream request, or null for [firstPage] or [olderPage]. */
     var stream: (NexusHttpRequest) -> Answer? = { null }
+    /** The `last_post_score` of the page a `posts/keys` request names; null as for a page without posts, by default. */
+    var lastScore: (NexusHttpRequest) -> Long? = { null }
     /** The answer for posts asked for by these ids; null answers nothing is there. */
     var postsById: ((List<String>) -> Answer)? = null
     /** Answers 0.x files asked for by their addresses: it has none of them. */
@@ -63,6 +80,8 @@ internal class FakeNexus(
     val heldCount: Int get() = held.count { !it.isCompleted }
 
     val olderPageRequests: List<NexusHttpRequest> get() = requests.filter { it.isOlderPage() }
+
+    val keysRequests: List<NexusHttpRequest> get() = requests.filter { it.path == "/v1/stream/posts/keys" }
 
     val firstPageRequests: List<NexusHttpRequest> get() = requests.filter { it.isFirstPage() }
 
@@ -91,6 +110,7 @@ internal class FakeNexus(
                     Answer.Failure -> throw IOException("no route to host")
                 }
             }
+            "/v1/stream/posts/keys" -> ok("{\"post_keys\":[],\"last_post_score\":${lastScore(request)}}")
             "/v1/stream/posts/by_ids" -> when (val answer = postsById?.invoke(request.bodyStrings("post_ids"))) {
                 is Answer.Body -> ok(answer.json)
                 Answer.Failure -> throw IOException("no route to host")

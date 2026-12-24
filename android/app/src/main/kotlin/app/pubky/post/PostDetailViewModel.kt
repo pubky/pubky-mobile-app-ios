@@ -94,8 +94,11 @@ class PostDetailViewModel(
     /** Something cancelled a request of the last load that was not this holder: a part of the thread may not be there. */
     private var isIncomplete = false
 
-    /** When the last reply Nexus returned was indexed: the next page starts there. */
-    private var cursor: Long? = null
+    /** The `indexed_at` the last reply Nexus returned reports: its place in the thread, or later once it was edited. */
+    private var lastReported: Long? = null
+
+    /** Where the last page of replies started; null for the first one. */
+    private var lastPageStart: Long? = null
 
     /** As Home's `restoredAnchor`: where a screen rebuilt after process death returns to ([canReturnTo]). */
     var restoredAnchor: ScrollAnchor? = readAnchor()
@@ -112,10 +115,10 @@ class PostDetailViewModel(
     /** Asks for the replies after the last one, or returns null when there is nothing to ask (see Home's `loadMore`). */
     fun loadMore(): Job? {
         val current = state.value
-        val after = cursor
-        if (current.isLoadingMore || current.reachedEnd || current.repliesPhase != LoadPhase.Loaded || after == null) return null
+        val reported = lastReported
+        if (current.isLoadingMore || current.reachedEnd || current.repliesPhase != LoadPhase.Loaded || reported == null) return null
         mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
-        return viewModelScope.launch { loadNextPage(current.generation, after) }
+        return viewModelScope.launch { loadNextPage(current.generation, reported) }
     }
 
     /** Records the row at the top of the screen; ignored until a restored position has been returned to. */
@@ -359,7 +362,8 @@ class PostDetailViewModel(
     }
 
     private fun apply(page: TimelinePage) {
-        cursor = page.posts.lastOrNull()?.details?.indexedAt
+        lastReported = page.posts.lastOrNull()?.details?.indexedAt
+        lastPageStart = null
         mutableState.update {
             it.copy(
                 replies = page.posts,
@@ -373,13 +377,21 @@ class PostDetailViewModel(
         }
     }
 
-    private suspend fun loadNextPage(requested: Int, after: Long) {
+    /**
+     * The page from the last reply's place on, which Nexus is asked for first. A reply [reported] at an earlier time than that is the last
+     * one no more, as others were deleted since: then the page starts at its time.
+     */
+    private suspend fun loadNextPage(requested: Int, reported: Long) {
         try {
+            val place = reader.read { repository, _ -> repository.lastPlaceInReplies(link.author, link.id, reader.viewer, lastPageStart) }
+            if (requested != state.value.generation) return
+            val after = minOf(place ?: reported, reported)
             val later = reader.read { repository, epoch ->
                 repository.fetchMoreReplies(link.author, link.id, reader.viewer, after, epoch)
             }
             if (requested != state.value.generation) return
-            later.posts.lastOrNull()?.let { cursor = it.details.indexedAt }
+            later.posts.lastOrNull()?.let { lastReported = it.details.indexedAt }
+            lastPageStart = after
             mutableState.update { current ->
                 val known = current.replies.mapTo(HashSet()) { it.id }
                 val new = later.posts.filter { it.id !in known }

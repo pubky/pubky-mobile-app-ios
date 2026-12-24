@@ -244,6 +244,18 @@ class NexusRepositoryTest {
     }
 
     @Test
+    fun thePlaceOfAPagesLastPostIsAskedForWithThatPagesQuery() {
+        val (repository, transport) = repository { ok("{\"post_keys\":[\"a:b\"],\"last_post_score\":7}") }
+
+        assertEquals(7L, run { repository.lastPlaceInTimeline(FeedFilter(reach = FeedReach.FOLLOWING), VIEWER, before = 1000) })
+        assertEquals(7L, run { repository.lastPlaceInReplies(AUTHOR_A, Fixtures.id(1), viewer = null, after = 1000) })
+
+        assertEquals(listOf("/v1/stream/posts/keys", "/v1/stream/posts/keys"), transport.requests.map { it.path })
+        assertEquals("source=following&observer_id=$VIEWER&viewer_id=$VIEWER&sorting=timeline&limit=10&start=999", transport.requests[0].query)
+        assertEquals("source=post_replies&author_id=$AUTHOR_A&post_id=${Fixtures.id(1)}&sorting=timeline&order=ascending&limit=50&end=1000", transport.requests[1].query)
+    }
+
+    @Test
     fun aPostViewIsHydrated() {
         val (repository, transport) = repository { request ->
             if (request.path.startsWith("/v1/post/")) ok(Fixtures.bytes("post-view.json")) else FixtureNexus()(request)

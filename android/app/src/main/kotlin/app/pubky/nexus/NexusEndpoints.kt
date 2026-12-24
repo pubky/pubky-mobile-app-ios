@@ -104,6 +104,9 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 
     fun postStream(query: PostStreamQuery): String = nexus("v1/stream/posts", query.queryItems)
 
+    /** The ids of the page [postStream] answers with, and where Nexus has the last of them ([NexusPostKeys]). */
+    fun postKeys(query: PostStreamQuery): String = nexus("v1/stream/posts/keys", query.queryItems)
+
     val postsByIds: String get() = nexus("v1/stream/posts/by_ids")
 
     val usersByIds: String get() = nexus("v1/stream/users/by_ids")

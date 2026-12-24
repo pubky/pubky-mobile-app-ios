@@ -93,6 +93,8 @@ class PostDetailViewModelTest {
         var parent: String? = null,
         var firstReplies: String = replies("R", 1_000, 3),
         var laterReplies: (NexusHttpRequest) -> String = { "[]" },
+        /** The `last_post_score` of the page a `posts/keys` request names. */
+        var lastScore: (NexusHttpRequest) -> Long? = { null },
     ) : NexusTransport {
         var otherParent: String? = post(OTHER_PARENT, "the other parent")
         val requests = mutableListOf<NexusHttpRequest>()
@@ -124,6 +126,7 @@ class PostDetailViewModelTest {
                 Kind.PARENT -> if (request.path.endsWith("/$OTHER_PARENT")) otherParent else parent
                 Kind.REPLIES -> firstReplies
                 Kind.LATER -> laterReplies(request)
+                Kind.KEYS -> "{\"post_keys\":[],\"last_post_score\":${lastScore(request)}}"
                 Kind.USERS -> request.bodyStrings("user_ids").joinToString(",", "[", "]") { Fixtures.userJson(it, "Author") }
             }
             if (kind in dropping) throw NexusException.Cancelled()
@@ -134,13 +137,14 @@ class PostDetailViewModelTest {
 
         private fun kindOf(request: NexusHttpRequest): Kind = when {
             request.path == "/v1/stream/posts" -> if (request.queryValue("end") == null) Kind.REPLIES else Kind.LATER
+            request.path == "/v1/stream/posts/keys" -> Kind.KEYS
             request.path == "/v1/stream/users/by_ids" -> Kind.USERS
             request.path.endsWith("/$POST") -> Kind.POST
             else -> Kind.PARENT
         }
     }
 
-    private enum class Kind { POST, PARENT, REPLIES, LATER, USERS }
+    private enum class Kind { POST, PARENT, REPLIES, LATER, KEYS, USERS }
 
     private fun TestScope.cache() = NexusCache(directory, now = { now }, ioDispatcher = StandardTestDispatcher(testScheduler))
 
@@ -665,6 +669,36 @@ class PostDetailViewModelTest {
         assertTrue(holder.now.reachedEnd)
     }
 
+    /** R49 and R98, the last replies of their pages, were edited after the whole thread was written: from their new time on there is nothing. */
+    @Test
+    fun anEditedLastReplySkipsNoneOfTheRepliesAfterIt() = test {
+        val nexus = paged((0 until 120).map { reply("R$it", if (it == 49 || it == 98) 9_000 else 1_000L + it) to 1_000L + it })
+        val holder = opened(nexus)
+        repeat(4) {
+            holder.loadMore()
+            advanceUntilIdle()
+        }
+        assertEquals((0 until 120).map { "R$it" }, holder.replyIds)
+        assertTrue(holder.now.reachedEnd)
+        assertEquals("from the last reply's place on", listOf("1049", "1098"), nexus.requests.filter { it.path == "/v1/stream/posts" }.mapNotNull { it.queryValue("end") })
+    }
+
+    @Test
+    fun whenNexusCannotSayWhereTheRepliesEndThePageFailedAndCanBeAskedAgain() = test {
+        val nexus = paged((0 until 60).map { reply("R$it", 1_000L + it) to 1_000L + it })
+        nexus.failing += Kind.KEYS
+        val holder = opened(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.now.pagingError is NexusException.Network)
+        assertFalse(holder.now.isLoadingMore || holder.now.reachedEnd)
+
+        nexus.failing.clear()
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(60, holder.replyIds.size)
+    }
+
     /** More replies in one millisecond than a page holds: there is no cursor past them, so asking again would never stop. */
     @Test
     fun aFullPageThatBringsNothingNewIsTheEnd() = test {
@@ -851,10 +885,15 @@ class PostDetailViewModelTest {
         fun reply(id: String, indexedAt: Long): String =
             Fixtures.postJson(AUTHOR, id, indexedAt, replied = "pubky://$AUTHOR/pub/pubky.app/posts/$POST")
 
-        /** Serves [entries] (JSON and time, oldest first) as Nexus does: 50 at most, from `end` on, that time included. */
+        /** Serves [entries] (JSON and place in the thread, oldest first) as Nexus does: 50 at most, from `end` on, that time included. */
         fun paged(entries: List<Pair<String, Long>>): FakeThread {
-            fun page(end: Long) = entries.filter { it.second >= end }.take(50).joinToString(",", "[", "]") { it.first }
-            return FakeThread(firstReplies = page(0), laterReplies = { page(checkNotNull(it.queryValue("end")).toLong()) })
+            fun entriesFrom(end: Long) = entries.filter { it.second >= end }.take(50)
+            fun page(end: Long) = entriesFrom(end).joinToString(",", "[", "]") { it.first }
+            return FakeThread(
+                firstReplies = page(0),
+                laterReplies = { page(checkNotNull(it.queryValue("end")).toLong()) },
+                lastScore = { entriesFrom(it.queryValue("end")?.toLong() ?: 0).lastOrNull()?.second },
+            )
         }
     }
 }

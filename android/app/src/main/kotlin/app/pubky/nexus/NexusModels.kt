@@ -154,6 +154,14 @@ data class NexusUser(
     @SerialName("social_graph_status") val socialGraphStatus: String? = null,
 )
 
+/**
+ * What `v1/stream/posts/keys` says about a page of posts. A list paged by time is ordered and cut by the `indexed_at` a post had when it
+ * was first indexed. An edit raises the one the post reports and leaves it in its place, which only [lastPostScore] tells: the last
+ * post's, null for a page without posts.
+ */
+@Serializable
+data class NexusPostKeys(@SerialName("last_post_score") val lastPostScore: Long? = null)
+
 // Files
 
 /**
