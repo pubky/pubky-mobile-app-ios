@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.compose.Composers
+import app.pubky.feeds.SavedFeeds
 import app.pubky.home.HomeUiState
 import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
@@ -56,6 +57,8 @@ class HomeFeedSource(
     val preferences: ViewerPreferences? = null,
     /** Null shows no notifications. */
     val notifications: Notifications.Factory? = null,
+    /** Null shows no saved feeds. */
+    val savedFeeds: SavedFeeds.Factory? = null,
 )
 
 /**
@@ -126,6 +129,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
             source.recentSearches,
             source.preferences,
             source.notifications,
+            source.savedFeeds,
         ).also { builtFeed = it }
     }
 

@@ -14,6 +14,8 @@ import app.pubky.bookmarks.BookmarkService
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
 import app.pubky.compose.PostWriteService
+import app.pubky.feeds.SavedFeeds
+import app.pubky.feeds.SavedFeedsService
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.notifications.LastReadService
@@ -189,6 +191,9 @@ class AccountGraph(
     fun notifications(): Notifications.Factory? = lastReads?.let { store ->
         Notifications.Factory { reader, login -> Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner), scope) }
     }
+
+    /** The saved feeds of the feeds of [feed], likewise. */
+    fun savedFeeds() = SavedFeeds.Factory { reader, login -> SavedFeeds(SavedFeedsService(holder, login), reader, scope) }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
     fun onReturn() {

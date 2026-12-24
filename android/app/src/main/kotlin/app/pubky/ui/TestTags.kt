@@ -35,6 +35,13 @@ object TestTags {
     // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
     const val HOME_FILTERS_BUTTON = "home.filters"
     const val HOME_COMPOSE = "home.compose"
+
+    // Home's tabs: the strip, the drawer's own tab, and a saved feed's by its id.
+    const val HOME_FEEDS = "home.feeds"
+    const val HOME_DRAWER_TAB = "home.feedTab.drawer"
+
+    fun homeFeedTab(id: String): String = "home.feedTab.feed.$id"
+
     const val FILTER_DRAWER = "filter.drawer"
     const val FILTER_SCRIM = "filter.scrim"
 

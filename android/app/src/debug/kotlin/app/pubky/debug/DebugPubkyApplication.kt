@@ -80,6 +80,7 @@ class DebugPubkyApplication : PubkyApplication() {
                 recentSearches = recentSearches,
                 preferences = preferences,
                 notifications = notifications,
+                savedFeeds = scriptedWrites.savedFeeds(scope),
             ),
         )
     }
@@ -138,7 +139,7 @@ class DebugPubkyApplication : PubkyApplication() {
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
             // The one place where a build writes to a real homeserver.
-            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches, it.notifications())
+            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches, it.notifications(), it.savedFeeds())
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }

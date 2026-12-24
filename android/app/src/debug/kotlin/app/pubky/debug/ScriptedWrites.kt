@@ -11,6 +11,8 @@ import app.pubky.compose.PostWriteService
 import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
+import app.pubky.feeds.SavedFeeds
+import app.pubky.feeds.SavedFeedsService
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.notifications.LastReadService
 import app.pubky.notifications.LastReadStore
@@ -121,6 +123,9 @@ class ScriptedWrites(
         }
     }
 
+    /** The viewer's saved feeds: [FEEDS], until they change them. */
+    fun savedFeeds(scope: CoroutineScope) = SavedFeeds.Factory { reader, _ -> SavedFeeds(SavedFeedsService(holder, login), reader, scope) }
+
     /** For tests: the read mark as the homeserver has it. */
     val lastReadJson: String? get() = session.stored[session.lastReadUrl]
 
@@ -206,11 +211,12 @@ class ScriptedWrites(
 
         val settingsUrl = "pubky://$pubky/priv/app.pubky/v1/settings.json"
 
-        /** The viewer has a profile, as Nexus has it, a settings file that says nothing, and the mutes of [SyntheticViewerPolicy]. */
+        /** The viewer has a profile, as Nexus has it, a settings file that says nothing, the mutes of [SyntheticViewerPolicy] and [FEEDS]. */
         val stored: MutableMap<String, String> = Collections.synchronizedMap(
             (
                 listOf(profileUrl to PROFILE_JSON, settingsUrl to """{"updatedAt":1,"version":1}""") +
-                    SyntheticViewerPolicy.mutedAuthors.map { "pubky://$pubky/priv/social/v1/mutes/$it.json" to "{}" }
+                    SyntheticViewerPolicy.mutedAuthors.map { "pubky://$pubky/priv/social/v1/mutes/$it.json" to "{}" } +
+                    FEEDS.map { (id, json) -> "pubky://$pubky/priv/social/v1/feeds/$id.json" to json }
             ).toMap(mutableMapOf()),
         )
 
@@ -281,6 +287,16 @@ class ScriptedWrites(
 
         /** [SyntheticNexus.VIEWER]'s, who has a name and nothing else. */
         val PROFILE_JSON = """{"name":"${SyntheticNexus.VIEWER.name}","bio":null,"image":null,"links":null,"status":null}"""
+
+        /** Two saved feeds by their ids, the oldest first: of tags the synthetic feed has posts with. The first one's icon the app does not have. */
+        val FEEDS = listOf(
+            "FEED0000000000000000000004" to feedJson("Bitcoin", "bitcoin", 1_789_000_000_000, "bitcoin", "all", "recent", null),
+            "FEED0000000000000000000008" to feedJson("Pubky", "link", 1_789_100_000_000, "pubky", "following", "popularity", null),
+        )
+
+        private fun feedJson(name: String, icon: String, createdAt: Long, tag: String, reach: String, sort: String, content: String?) =
+            """{"feed":{"tags":["$tag"],"domain_tags":null,"reach":"$reach","layout":"columns","sort":"$sort","content":${content?.let { "\"$it\"" }}},""" +
+                """"name":"$name","icon":"$icon","created_at":$createdAt}"""
 
         /** Long enough to look at a publish that runs. */
         const val SLOW_MILLIS = 5_000L

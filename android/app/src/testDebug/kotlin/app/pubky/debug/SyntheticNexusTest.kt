@@ -1,5 +1,6 @@
 package app.pubky.debug
 
+import app.pubky.feeds.CustomFeed
 import app.pubky.moderation.ModerationRules
 import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.FeedFilter
@@ -72,6 +73,14 @@ class SyntheticNexusTest {
         assertEquals(folder.root, feed.cacheDirectory.parentFile)
         assertTrue(URI(SyntheticNexus.CONFIGURATION.nexusUrl).host.endsWith(".invalid"))
         assertTrue(URI(SyntheticNexus.CONFIGURATION.cdnUrl).host.endsWith(".invalid"))
+    }
+
+    /** What Home's tabs show in the debug build. */
+    @Test
+    fun theSavedFeedsOfTheScriptedHomeserverHavePosts() {
+        val feeds = ScriptedWrites.FEEDS.map { (id, json) -> checkNotNull(CustomFeed.parse("$id.json", json)) }
+        assertEquals(listOf("Bitcoin", "Pubky"), feeds.map { it.name })
+        for (feed in feeds) assertTrue(feed.name, source().listedIds(feed.filter).isNotEmpty())
     }
 
     @Test

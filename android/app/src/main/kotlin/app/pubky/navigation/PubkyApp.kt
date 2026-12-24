@@ -182,7 +182,12 @@ fun PubkyApp(
                                     // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
                                     destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
                                     destination == TopLevelDestination.Home && feed != null && reader != null ->
-                                        HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } }, filter = feed.arrival.homeFilter)
+                                        HomeTimelineRoute(
+                                            reader, openPost, openProfile,
+                                            compose = composers?.let { { it.start(ComposeContext.Post) } },
+                                            filter = feed.arrival.homeFilter,
+                                            savedFeeds = feed.savedFeeds,
+                                        )
                                     destination == TopLevelDestination.Hot && reader != null ->
                                         HotRoute(reader, openPost, openProfile, openTag)
                                     destination == TopLevelDestination.Search && feed != null ->

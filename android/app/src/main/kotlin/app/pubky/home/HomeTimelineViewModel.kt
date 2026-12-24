@@ -7,6 +7,8 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.pubky.feeds.CustomFeed
+import app.pubky.feeds.SavedFeedsState
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
@@ -30,9 +32,9 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
 
 /**
  * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) driven by a
- * [FeedFilter]: Home's, which the reader changes ([apply]), or one author's posts, replies or collections on their
- * profile. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a recent
- * feed, an offset for a popular one).
+ * [FeedFilter]: Home's, which the reader changes in the drawer ([change]) or by choosing a saved feed ([select]), or one
+ * author's posts, replies or collections on their profile. A local-first first page, a refresh by pull, and paging by the
+ * same cursor rules (`indexed_at` for a recent feed, an offset for a popular one).
  *
  * - Another filter empties the list and loads the new one as a first load is: from the cache, then Nexus. What was still
  *   out for the filter before it, a first page or a later one, is dropped: neither its posts nor its failure show.
@@ -50,9 +52,10 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
  * Everything runs on the main thread ([viewModelScope]), as iOS's model is `@MainActor`; the repository and cache move
  * their own work off it. One holder belongs to one account ([reader]); the screen keys it by the viewer.
  *
- * Saved state holds only the filter, the [ScrollAnchor] in its list and the viewer both belong to, never posts: after
- * process death a new holder reads that filter's cached first page again and the screen returns to the anchor if that page
- * holds it. Nothing keeps the filter past that: a normal launch starts from the default, as on iOS.
+ * Saved state holds only the drawer's filter, the id of the chosen saved feed, the [ScrollAnchor] in the list and the viewer
+ * they belong to, never posts, nor what a saved feed is called or lists: after process death a new holder reads the filter's
+ * cached first page again, a saved feed's once that feed is known ([follow]), and the screen returns to the anchor if that page
+ * holds it. Nothing keeps any of it past that: a normal launch starts from the default, as on iOS.
  */
 class HomeTimelineViewModel(
     private val reader: NexusReader,
@@ -62,7 +65,9 @@ class HomeTimelineViewModel(
     /** Reads the addresses of what the viewer saved, for a filter of [FeedFilter.bookmarks]; throws a [NexusException] when it cannot. */
     private val bookmarked: suspend () -> List<String> = { throw NexusException.Network() },
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(HomeTimelineState(filter = restoredFilter(initialFilter)))
+    private val mutableState = MutableStateFlow(
+        restoredFeed().let { HomeTimelineState(filter = restoredFilter(initialFilter), feedId = it, awaitsFeed = it != null) },
+    )
     val state: StateFlow<HomeTimelineState> = mutableState.asStateFlow()
 
     /** What the list shows. */
@@ -88,26 +93,63 @@ class HomeTimelineViewModel(
 
     /** Loads the list the first time the screen shows; later calls do nothing (iOS `onAppear`). */
     fun onAppear() {
-        if (state.value.phase != LoadPhase.Idle || loadJob?.isActive == true) return
+        if (state.value.phase != LoadPhase.Idle || state.value.awaitsFeed || loadJob?.isActive == true) return
         load(force = false)
+    }
+
+    /** Shows [newFilter]'s list as the drawer's own; the one already shown changes nothing. */
+    fun apply(newFilter: FeedFilter) = show(newFilter, feedId = null, drawerFilter = newFilter)
+
+    /**
+     * Shows the drawer's filter with [change] made to it: to the latest one, whatever the screen has drawn so far. What the drawer is
+     * set to already changes nothing, also while a saved feed is shown, as on iOS.
+     */
+    fun change(change: (FeedFilter) -> FeedFilter) {
+        val drawerFilter = state.value.drawerFilter
+        val changed = change(drawerFilter)
+        if (changed != drawerFilter) apply(changed)
+    }
+
+    /** Shows what [feed] lists, or with null what the drawer is set to, which stays as it is. */
+    fun select(feed: CustomFeed?) = state.value.drawerFilter.let { show(feed?.filter ?: it, feed?.id, it) }
+
+    /**
+     * The saved feeds are [saved], as far as they are known. A chosen feed that is not among them gives way to the drawer's own list. One
+     * that waited for them after process death is shown, with the place in its list still to return to.
+     */
+    fun follow(saved: SavedFeedsState) {
+        val current = state.value
+        if (current.feedId == null || !saved.isSettled) return
+        val feed = saved.feeds.firstOrNull { it.id == current.feedId }
+        when {
+            feed == null -> select(null)
+            current.awaitsFeed -> open(feed.filter, feed.id, current.drawerFilter)
+        }
     }
 
     /**
-     * Shows [newFilter]'s list, from its top (iOS `apply(filter:)`); the filter already shown changes nothing. The new
-     * generation is what drops a page still out for the old list, even once the reader has come back to its filter.
+     * Shows [filter]'s list from its top (iOS `apply(filter:feedID:)`). When it is shown already, only what is chosen changes, and the
+     * list and the place in it stay.
      */
-    fun apply(newFilter: FeedFilter) {
-        if (newFilter == filter) return
-        mutableState.update { HomeTimelineState(filter = newFilter, generation = it.generation + 1) }
-        end = pagingEnd()
+    private fun show(filter: FeedFilter, feedId: String?, drawerFilter: FeedFilter) {
+        val current = state.value
+        if (filter == current.filter && !current.awaitsFeed) {
+            mutableState.update { it.copy(feedId = feedId, drawerFilter = drawerFilter) }
+            saveChoice()
+            return
+        }
         // The saved position was in the old list.
         restoredAnchor = null
+        open(filter, feedId, drawerFilter)
         save(anchor = null)
-        load(force = false)
     }
 
-    /** Shows the list's filter with [change] made to it: to the latest one, whatever the screen has drawn so far. */
-    fun change(change: (FeedFilter) -> FeedFilter) = apply(change(filter))
+    /** The new generation is what drops a page still out for the old list, even once the reader has come back to its filter. */
+    private fun open(filter: FeedFilter, feedId: String?, drawerFilter: FeedFilter) {
+        mutableState.update { HomeTimelineState(filter = filter, drawerFilter = drawerFilter, feedId = feedId, generation = it.generation + 1) }
+        end = pagingEnd()
+        load(force = false)
+    }
 
     /**
      * Pull to refresh: asks Nexus whatever the cache holds. Its first page replaces the list, as iOS's `replaceList` does:
@@ -155,16 +197,27 @@ class HomeTimelineViewModel(
         restoredAnchor = null
     }
 
-    /** Everything at once, so that what is saved is always one viewer's, for one filter. */
+    /** Everything at once, so that what is saved is always one viewer's, for one list. */
     private fun save(anchor: ScrollAnchor?) {
         if (savedState == null) return
-        savedState[KEY_VIEWER] = reader.viewer
-        savedState[KEY_REACH] = filter.reach.rawValue
-        savedState[KEY_SORT] = filter.sort.rawValue
-        savedState[KEY_KIND] = filter.kind.rawValue
+        saveChoice()
         savedState[KEY_POST] = anchor?.postId
         savedState[KEY_OFFSET] = anchor?.offset
     }
+
+    private fun saveChoice() {
+        if (savedState == null) return
+        val current = state.value
+        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) savedState[KEY_POST] = null
+        savedState[KEY_VIEWER] = reader.viewer
+        savedState[KEY_REACH] = current.drawerFilter.reach.rawValue
+        savedState[KEY_SORT] = current.drawerFilter.sort.rawValue
+        savedState[KEY_KIND] = current.drawerFilter.kind.rawValue
+        savedState[KEY_FEED] = current.feedId
+    }
+
+    private fun restoredFeed(): String? =
+        if (savedState?.get<String>(KEY_VIEWER) != reader.viewer) null else savedState.get<String>(KEY_FEED)
 
     /** [initial] with the drawer's choices saved for this viewer, if there are any. */
     private fun restoredFilter(initial: FeedFilter): FeedFilter {
@@ -304,6 +357,7 @@ class HomeTimelineViewModel(
         private const val KEY_REACH = "home.reach"
         private const val KEY_SORT = "home.sort"
         private const val KEY_KIND = "home.kind"
+        private const val KEY_FEED = "home.feed"
         private const val KEY_POST = "home.anchorPost"
         private const val KEY_OFFSET = "home.anchorOffset"
 
