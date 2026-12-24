@@ -266,7 +266,7 @@ class TestnetTests(unittest.TestCase):
         completed, calls = self.run_testnet()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         steps = self.steps(completed)
-        self.assertEqual(len(steps), 31)
+        self.assertEqual(len(steps), 35)
         self.assertTrue(all(step.startswith("PASS ") for step in steps), steps)
         self.assertEqual([call for call in calls if not call.startswith("-s emulator-5554 ")], ["devices", "ended"])
         order = ["clear" if "pm clear" in call else call.split("TestnetAccountTest#")[1].split()[0]
@@ -280,7 +280,8 @@ class TestnetTests(unittest.TestCase):
             "shownBeforeNexusHasIt", "shownOnceAfterAKill", "composerRetriesALostAnswer", "offlineIsTakenBack",
             "deletedPostsLeaveTheCounts", "deletedPostsLeaveTombstones", "signOutWhileWriting", "revokedWhileWriting",
             "clear", "signIn", "followAndUnfollow", "tagAndUntag", "postWithFiles", "lostAnswersWithFiles",
-            "refusedPostTakesItsFilesBack",
+            "refusedPostTakesItsFilesBack", "oldFilesOfADeletedPost",
+            "clear", "onboardingTakesTheProfileThatIsThere", "onboardingEndsInHome", "homeAfterTheOnboarding",
             "clear", "signIn", "signOut",
         ])
         ran = [step for step in order if step != "clear"]
@@ -301,6 +302,8 @@ class TestnetTests(unittest.TestCase):
             "PASS deletedPostsLeaveTheCounts", "PASS deletedPostsLeaveTombstones", "PASS signOutWhileWriting",
             "PASS revokedWhileWriting", "PASS signIn", "PASS followAndUnfollow", "PASS tagAndUntag",
             "PASS postWithFiles", "PASS lostAnswersWithFiles", "PASS refusedPostTakesItsFilesBack",
+            "PASS oldFilesOfADeletedPost", "PASS onboardingTakesTheProfileThatIsThere", "PASS onboardingEndsInHome",
+            "PASS homeAfterTheOnboarding",
             "PASS signIn", "PASS signOut",
         ])
 

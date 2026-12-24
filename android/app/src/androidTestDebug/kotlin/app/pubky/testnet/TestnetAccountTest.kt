@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.R
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountState
 import app.pubky.account.ProfileMarkStore
@@ -43,6 +44,9 @@ import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
+import app.pubky.onboarding.Onboarding
+import app.pubky.onboarding.OnboardingNotice
+import app.pubky.onboarding.SuggestionsModel
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
@@ -51,6 +55,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.RustLegacyFileAddresses
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.EncryptedPendingFlowStore
@@ -66,6 +71,7 @@ import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -126,11 +132,14 @@ class TestnetAccountTest {
     private val nexus by lazy { TestnetNexus(File(context.filesDir, "testnet-nexus.json"), homeserver) }
     private val wire = TestnetWire()
 
-    // As DebugPubkyApplication builds it. Never cancelled: the process ends with the method.
+    /** All that the account and its feed do runs in children of it. Never cancelled: the process ends with the method. */
+    private val accountJob = SupervisorJob()
+
+    // As DebugPubkyApplication builds it.
     private val graph by lazy {
         AccountGraph.on(
             context,
-            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            CoroutineScope(accountJob + Dispatchers.Main.immediate),
             inbox,
             PublicReads(),
             WalletOpener(wallet),
@@ -936,6 +945,149 @@ class TestnetAccountTest {
         assertEquals("cached pages that name it", 0, cached.count { pubky in it.readText() })
     }
 
+    // The onboarding of an account without a profile, and the feed it ends in
+
+    /**
+     * An account whose profile is gone signs in and is asked for one. While the form is open another client writes a profile. It is deleted
+     * again at the end, so that the step after this one finds none.
+     */
+    @Test
+    fun onboardingTakesTheProfileThatIsThere() = step {
+        // For the step after this one: the only person Nexus can suggest.
+        nexus.catchUp(newAccount().pubky)
+        val me = newAccount().pubky
+        start()
+        state<AccountState.SignedOut>()
+        // The testnet makes accounts with a profile. The app's mark that there is one goes with an explicit sign-out.
+        approveSignIn()
+        assertEquals(me, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        val url = "pubky://$me/pub/social/v1/profile.json"
+        wire.deletePastTheApp(url)
+        onMain { engine.signOut() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+        eventually("the profile's mark is gone") { !ProfileMarkStore(context).isMarked(me) }
+
+        approveSignIn()
+        val onboarding = onboarding(me, SIGN_IN_TIMEOUT)
+        val theirs = """{"name":"Another client","bio":"Synthetic","client_ext":[1]}"""
+        wire.putPastTheApp(url, theirs)
+        assertEquals(emptyList<String>(), wire.writes.map { it.url })
+        onboarding.saveProfile("Synthetic, not theirs")
+        assertEquals("not a byte of it is written over", theirs, homeserver.text(url))
+        assertEquals("nothing was sent", emptyList<String>(), wire.writes.map { it.url })
+        onMain {
+            assertEquals("the form took it", "Another client" to "Synthetic", onboarding.profile.name to onboarding.profile.bio)
+            assertEquals("and says so", OnboardingNotice.Text.Words(R.string.onboarding_profile_exists), onboarding.notice?.text)
+            assertEquals("where they can look at it", Onboarding.Step.PROFILE to true, onboarding.step to onboarding.hasCreatedProfile)
+        }
+
+        onboarding.saveProfile("Renamed here")
+        assertEquals(Onboarding.Step.INTERESTS, onMain { onboarding.step })
+        val sent = wire.writes.single()
+        assertEquals(url to homeserver.text(url), sent.url to sent.text)
+        val stored = JSONObject(sent.text!!)
+        assertEquals("their profile, edited", "Renamed here" to "Synthetic", stored.getString("name") to stored.getString("bio"))
+        assertEquals("with what this app does not know", "[1]", stored.getJSONArray("client_ext").toString())
+
+        wire.deletePastTheApp(url)
+    }
+
+    /** The process before was killed in the onboarding: the saved session leads to a new one. Its first save loses its answer. */
+    @Test
+    fun onboardingEndsInHome() = step {
+        val account = currentAccount()
+        val me = account.pubky
+        val other = nexus.people.single()
+        start()
+        val onboarding = onboarding(me)
+        val url = "pubky://$me/pub/social/v1/profile.json"
+        assertEquals(null, homeserver.text(url))
+
+        loseAnswer { it.url == url }
+        onboarding.saveProfile(NEWCOMER)
+        val sent = wire.writes.single()
+        assertEquals("the bytes on the homeserver", url to homeserver.text(url), sent.url to sent.text)
+        assertEquals(NEWCOMER, homeserver.name(me))
+        onMain {
+            assertEquals("it seems to have failed", OnboardingNotice.Text.Words(R.string.onboarding_profile_failed), onboarding.notice?.text)
+            assertEquals(Onboarding.Step.PROFILE to false, onboarding.step to onboarding.hasCreatedProfile)
+            onboarding.dismiss(onboarding.notice!!)
+        }
+        onboarding.saveProfile(NEWCOMER)
+        assertEquals("it is known to be their own", Onboarding.Step.INTERESTS to null, onMain { onboarding.step to onboarding.notice })
+        assertEquals("one profile, sent once", listOf(url), wire.writes.map { it.url })
+        assertEquals("as it was", sent.text, homeserver.text(url))
+
+        onMain {
+            onboarding.continueFromInterests()
+            onboarding.suggestions.load(onboarding.interests.selected)
+        }
+        eventually("the suggestions are there") { onMain { onboarding.suggestions.phase } == SuggestionsModel.Phase.LOADED }
+        assertEquals(listOf(other), onMain { onboarding.suggestions.suggestions.map { it.pubky } })
+        onMain { onboarding.follows.toggle(other, nexus = false) }
+        eventually("the homeserver has answered") { onMain { !onboarding.follows.isPending(other) } }
+        assertEquals(null, onMain { onboarding.follows.lastError })
+        val follow = wire.writes.drop(1).single()
+        assertEquals("pubky://$me/pub/social/v1/follows/$other.json", follow.url)
+        assertEquals("the bytes on the homeserver", follow.text, homeserver.text(follow.url))
+        assertEquals("one file", listOf(other), homeserver.follows(me))
+        assertTrue("no Home yet", engine.state.value is AccountState.ProfileMissing && graph.feed!!.state.value.feed == null)
+
+        onMain { onboarding.finish() }
+        assertEquals(me, state<AccountState.SignedIn>().login.owner)
+        val screens = screens(me)
+        onMain {
+            assertTrue("welcomed", screens.feed.arrival.showsWelcome)
+            assertEquals("Home's own filter, as they follow somebody", null, screens.feed.arrival.homeFilter)
+            screens.home.refresh()
+            val profile = screens.profile(other)
+            assertFalse("Nexus does not have the follow", profile.relationship.following)
+            assertTrue("Home does", screens.isFollowing(profile))
+        }
+        nexus.catchUp(me)
+        assertEquals(listOf(other), onMain { screens.following() }.map { it.details.id })
+        assertPreferencesSaved(account)
+        assertAllRecords(account)
+        assertEquals("the profile and the follow", listOf(url, follow.url), wire.writes.map { it.url })
+    }
+
+    @Test
+    fun homeAfterTheOnboarding() = step {
+        val account = currentAccount()
+        val me = account.pubky
+        val before = assertAllRecords(account)
+        val screens = signedIn(me)
+        assertEquals("no onboarding", null, graph.feed!!.state.value.onboarding)
+        assertFalse("nor its welcome", onMain { screens.feed.arrival.showsWelcome })
+        onMain { screens.home.refresh() }
+        assertEquals(NEWCOMER, onMain { screens.profile(me) }.details.name)
+        assertEquals((nexus.people - me).toList(), onMain { screens.following() }.map { it.details.id })
+        assertPreferencesSaved(account)
+        assertEquals(before, records(account))
+        assertEquals("nothing is written", emptyList<String>(), wire.writes.map { it.url })
+    }
+
+    /** The onboarding at its first step, of [pubky], who has no profile. Nothing of Home is there. */
+    private suspend fun onboarding(pubky: String, timeout: Duration = TIMEOUT): Onboarding {
+        assertEquals(pubky, state<AccountState.ProfileMissing>(timeout).login.owner)
+        val shown = withTimeoutOrNull(TIMEOUT) { graph.feed!!.state.first { it.onboarding != null } } ?: throw AssertionError("no onboarding")
+        assertEquals("no Home", null, shown.feed)
+        return shown.onboarding!!.also {
+            assertEquals(Onboarding.Step.PROFILE to false, onMain { it.step to it.hasCreatedProfile })
+        }
+    }
+
+    /** Types [name] into the profile's form, taps Continue and waits for what comes of it. */
+    private suspend fun Onboarding.saveProfile(name: String) {
+        onMain {
+            profile.typeName(name)
+            continueFromProfile()
+            assertTrue("the save has begun", profile.isSaving)
+        }
+        eventually("the save has ended") { onMain { !profile.isSaving } }
+    }
+
     // Follows, tags and files, each in the screens' models, on the homeserver, and once Nexus has followed
 
     /** The first account leaves a tagged post; the second one, which stays signed in for the steps after this, follows the first. */
@@ -1232,6 +1384,77 @@ class TestnetAccountTest {
         assertFilesShown(screens, compositeId(post.url), picture.url, shared)
     }
 
+    /**
+     * 0.x files, which the step puts on the homeserver itself, as posts name them that were written before social v1. One post is deleted
+     * though a reply points at it, one whose blob another post's record names too, and one nothing keeps, which also has a v1 file.
+     */
+    @Test
+    fun oldFilesOfADeletedPost() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        val (blobA, blobB, blobC, blobD) = List(4) { "pubky://$me/pub/pubky.app/blobs/8DRN1DN5GFVPVKDPFR2GA0744$it" }
+        val (kept, sharing, other, alone, late) = List(5) { "pubky://$me/pub/pubky.app/files/0035Q4D3H1SA$it" }
+        val v1 = contentAddress(me, OLD_FILE.encodeToByteArray(), "application/pdf")
+        for (blob in listOf(blobA, blobB, blobC, blobD)) {
+            assertTrue("the crate's own address", RustLegacyFileAddresses.isBlob(blob, me))
+            wire.putPastTheApp(blob, OLD_FILE)
+        }
+        wire.putPastTheApp(v1, OLD_FILE)
+        suspend fun putRecord(url: String, blob: String) {
+            assertTrue("the crate's own address", RustLegacyFileAddresses.isRecord(url, me))
+            wire.putPastTheApp(url, """{"name":"old.jpg","created_at":1,"src":"$blob","content_type":"image/jpeg","size":${OLD_FILE.length}}""")
+        }
+        for ((record, blob) in listOf(kept to blobA, sharing to blobB, other to blobB, alone to blobC)) putRecord(record, blob)
+        val answered = putOldPost(me, "Synthetic, old, answered", kept)
+        val shares = putOldPost(me, "Synthetic, old, shares", sharing)
+        val sharesToo = putOldPost(me, "Synthetic, old, shares too", other)
+        val lone = putOldPost(me, "Synthetic, old, alone", alone, late, v1)
+        nexus.catchUp(me)
+        // A record Nexus never heard of: the app has to ask the homeserver which blob it names.
+        putRecord(late, blobD)
+        onMain { screens.home.refresh() }
+        assertEquals("what Nexus says of them", listOf(blobC, v1), onMain { screens.home.card(lone) }.attachments.map { it.src })
+
+        /** What was sent to be deleted since then, but for the posts' own files. */
+        fun deletedFiles() = synchronized(wire.writes) {
+            wire.writes.filter { it.text == null && !it.isFile && "/posts/" !in it.url }.map { it.url }
+        }
+        suspend fun assertStored(vararg urls: String) {
+            for (url in urls) assertEquals(url.substringAfterLast("/pub/"), true, homeserver.text(url) != null)
+        }
+
+        // The reply is the app's own, so the post is known to stay as a tombstone.
+        screens.publish("Synthetic answer, to an old post") { actions.reply(home.card(answered)) }
+        screens.deleteWithFiles { home.card(answered) }
+        assertTrue("it stays as a tombstone", onMain { screens.home.shown.single { it.id == answered } }.isTombstone)
+        assertStored(blobA, kept)
+        assertEquals("nothing is asked for", emptyList<String>(), deletedFiles())
+
+        screens.deleteWithFiles { home.card(shares) }
+        assertEquals("the record is gone", null, homeserver.text(sharing))
+        assertStored(blobB, other)
+        assertEquals("the record alone", listOf(sharing), deletedFiles())
+        screens.deleteWithFiles { home.card(sharesToo) }
+        assertEquals("the last record is gone", null, homeserver.text(other))
+        assertEquals("the last one takes the blob along", null, homeserver.text(blobB))
+
+        screens.deleteWithFiles { home.card(lone) }
+        for (url in listOf(blobC, alone, blobD, late)) assertEquals(null, homeserver.text(url))
+        assertEquals("each blob before its record", listOf(sharing, blobB, other, blobC, alone, blobD, late), deletedFiles())
+        assertStored(v1)
+        assertStored(blobA, kept)
+        val posts = homeserver.posts(me).keys
+        for (id in listOf(answered, shares, sharesToo, lone)) assertFalse(id.substringAfter(':') in posts)
+    }
+
+    /** A post of [pubky] with [files], as another client left it. Its composite id. */
+    private suspend fun putOldPost(pubky: String, text: String, vararg files: String): String {
+        val version = RustSocialObjects.createPost(pubky, text, "note", parent = null, embed = null)
+        val attachments = files.joinToString(",") { """{"uri":"$it"}""" }
+        wire.putPastTheApp(version.versionUrl, """{"content":"$text","kind":"image","parent":null,"embed":null,"attachments":[$attachments]}""")
+        return "$pubky:${version.id}"
+    }
+
     /** The next write that [matches] is carried out, and its answer lost. The result holds that write from then on. */
     private fun loseAnswer(matches: (TestnetWire.Write) -> Boolean): AtomicReference<TestnetWire.Write?> {
         val lost = AtomicReference<TestnetWire.Write?>()
@@ -1286,10 +1509,14 @@ class TestnetAccountTest {
     /** From the sign-in screen, as [signIn]. */
     private suspend fun signInAs(pubky: String): TestnetScreens {
         nexus.catchUp(pubky)
-        onMain { engine.signIn(AuthSigner.RING) }
-        ask("approve ${openedLink()}")
+        approveSignIn()
         assertEquals(pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
         return screens(pubky)
+    }
+
+    private suspend fun approveSignIn() {
+        onMain { engine.signIn(AuthSigner.RING) }
+        ask("approve ${openedLink()}")
     }
 
     private suspend fun screens(pubky: String): TestnetScreens {
@@ -1332,13 +1559,26 @@ class TestnetAccountTest {
         return compositeId(sent.url)
     }
 
-    /** Deletes the post of [card], until the homeserver has accepted it. */
-    private suspend fun TestnetScreens.delete(card: TestnetScreens.() -> TimelinePost) {
-        onMain {
+    /**
+     * Deletes the post of [card], until the homeserver has accepted it. The result is the coroutine `Composers.delete` launched for it, which
+     * goes on with the post's files: the only child the account's scope has gained when that returns, as the main thread is held until then.
+     */
+    private suspend fun TestnetScreens.delete(card: TestnetScreens.() -> TimelinePost): Job {
+        val launched = onMain {
             composers.deletion?.let(composers::dismissDeletion)
-            actions.delete(card())
+            val post = card()
+            val before = accountJob.children.toSet()
+            actions.delete(post)
+            (accountJob.children.toSet() - before).single()
         }
         eventually("the deletion was accepted") { onMain { composers.deletion } != null }
+        return launched
+    }
+
+    /** As [delete], until the app is done with the post's files too. */
+    private suspend fun TestnetScreens.deleteWithFiles(card: TestnetScreens.() -> TimelinePost) {
+        val launched = delete(card)
+        withTimeoutOrNull(TIMEOUT) { launched.join().let { true } } ?: fail("not in $TIMEOUT: the end of the deletion")
     }
 
     /** What `ON_STOP` does. [text] is the draft then. */
@@ -1527,6 +1767,8 @@ class TestnetAccountTest {
         const val KEPT = "Synthetic, kept as a draft"
         const val WITH_FILES = "Synthetic, with a photo and a document"
         const val SHARED_LABEL = "shared"
+        const val NEWCOMER = "Synthetic newcomer"
+        const val OLD_FILE = "Synthetic, from before social v1"
 
         /** No text, so that nothing on the way may take it for one. */
         val DOCUMENT = "%PDF-1.4\n".encodeToByteArray() + ByteArray(2_048) { it.toByte() } + "\n%%EOF\n".encodeToByteArray()

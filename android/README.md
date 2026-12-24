@@ -1834,7 +1834,8 @@ has no conditional PUT. iOS starts over after its process was killed, and asks f
 
 Tests (`src/test/`): `CreateProfileTest` (the table above), `OnboardingTest` (steps, revisits, Finish, resuming), `InterestsModelTest`, `SuggestionsModelTest`, and
 `OnboardingAccountTest` (over the engine and `AccountFeed`: one profile also after relaunches, process death at each step, and a login that ends in the middle of each). They ask
-a fake Nexus and a fake homeserver. The screens, over the [scripted account](#scripted-account-debug) and CI's emulator: `OnboardingJourneyTest` (`src/androidTestDebug/`: the whole way, each failure
+a fake Nexus and a fake homeserver. [The testnet run](#the-account-against-a-testnet) has a real homeserver and a simulated Nexus: the profile's first save, also with its answer lost
+or another client's profile there, a follow, Finish and the next start. The screens, over the [scripted account](#scripted-account-debug) and CI's emulator: `OnboardingJourneyTest` (`src/androidTestDebug/`: the whole way, each failure
 and its retry, rotation and process death in every step) and `OnboardingScreenTest` (320 dp at twice the text size with the keyboard open).
 
 ## Account screens
@@ -2100,10 +2101,14 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | … `signOutWhileWriting` | Sign-out while a post with a tag and the deletion of a post of two versions wait for their first answer: neither the tag nor the second deletion is sent, not after another account signed in and published either. That account sees no post, draft or cached page of the first |
 | … `revokedWhileWriting` | The same when the grant is revoked. The same account signs in again, finds its draft and nothing else of the earlier login; another account that signs in removes the draft |
 | `signIn`, `followAndUnfollow` | A second account follows the first: one file, with the path and members the specs give. The button says so before Nexus knows it, and the list of Following has the person once afterwards. Unfollowing deletes the file. Either is taken back when its answer is lost, and pressing again goes through though it was already done |
-| … `tagAndUntag` | The same for a label the post has from its author, one of the viewer's own and one on a profile: one chip with the right people and count before and after Nexus knows it. A tag only the viewer gave, taken back, stays a chip with nobody and 0 until Nexus has it gone, as on iOS. Taking a tag back also deletes the files 0.x would have it in, which the step put there at the addresses untagging itself works out; that those are 0.x's is pinned by `SocialObjectsContractTest` |
+| … `tagAndUntag` | The same for a label the post has from its author, one of the viewer's own and one on a profile: one chip with the right people and count before and after Nexus knows it. A tag only the viewer gave, taken back, stays a chip with nobody and 0 until Nexus has it gone, as on iOS. Taking a tag back also deletes the files 0.x would have it in, which the step put there at the addresses untagging itself works out. That those are 0.x's `SocialObjectsContractTest` pins for both of a post's tag and for the first of a profile's; of a profile's second it says only that it is another |
 | … `postWithFiles` | A photo and a document go up before their post, which names them by their content's address. The photo's bytes on the homeserver are the ones the app prepared, without the picked one's metadata; the document's are the ones picked. Home shows the post once with both, before and after Nexus has it |
 | … `lostAnswersWithFiles` | The answer to an upload is lost, though the homeserver has that file: no post is sent, and Post uploads the same bytes again. Then the post's own is lost: Post sends the same id and bytes and no file. There is one post more and its two files |
 | … `refusedPostTakesItsFilesBack` | The files are up and the post is refused with the homeserver's own 403: its new picture is gone from the homeserver, the document an earlier post has is still there, and the composer keeps text and files. Post then makes another post and uploads the picture again |
+| … `oldFilesOfADeletedPost` | The [0.x files](#files-of-a-deleted-post) of deleted posts, whose posts, records and blobs the step put on the homeserver itself: each blob is deleted and then its record, also where only the homeserver's record says which blob it is. A blob that another post's record names stays until that post goes too, a social v1 file stays, and a post that stays as a tombstone keeps its files |
+| `onboardingTakesTheProfileThatIsThere` | An account whose profile is gone ends its sign-in at the [onboarding](#onboarding) and not in Home. A profile that another client stores while the form is open is not written over: nothing is sent, the form shows it, and the next save is an edit of it that keeps a member the app does not know |
+| … `onboardingEndsInHome` | The new process restores the session and is at the onboarding again. The answer to the first save is lost: the homeserver has the profile as it was sent, and the next try sends nothing more and takes it for its own. A suggested person is followed, which is one file; Finish signs in, and Home's feed knows the follow before Nexus does |
+| … `homeAfterTheOnboarding` | A new process goes straight to Home, without the onboarding or its welcome, and writes nothing |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
 
 It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. Everything about Nexus in it is simulated, the
@@ -2112,6 +2117,11 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 - what the real Nexus does: when it has a post, the order and times it gives, or its counts and tombstones;
 - the screens: the steps call the models behind Home, the thread, the profile and the composers, and press nothing. The Compose tests
   do that, over synthetic data;
+- the onboarding's interests, "Follow all" and avatar, what Nexus really suggests, that it indexes a new account when asked, or an onboarding that goes on after a process
+  death from the activity's saved state: the steps have no activity;
+- an account that never had a profile: the testnet makes each with one, which the step deletes. Nor a profile stored between the app's look and its PUT, which
+  is written over;
+- 0.x files a 0.x client or the migration left: the steps write them in 0.x's form, and a line of text stands for each blob;
 - files beyond a small photo and two small documents, which a provider in the test's own process hands over: no picker, video or large
   upload, and nothing that Nexus's CDN does with them;
 - a post refused for another reason than that 403, such as a full storage (507), or an answer lost below the crate;
@@ -2373,7 +2383,7 @@ reply, repost or tag the viewer has just taken away can stay a placeholder and k
 the clean-up is wired for a real account only.
 
 Tests: `LegacyFileDeletionTest`, `NexusCacheTest`, `NexusRepositoryCacheTest` and `AccountFeedTest` (JVM); `LegacyFileAddressesContractTest` for the
-crate's addresses (CI's emulator).
+crate's addresses (CI's emulator); and `oldFilesOfADeletedPost` of [the testnet run](#the-account-against-a-testnet) for the deletions at a real homeserver.
 
 ### Following
 

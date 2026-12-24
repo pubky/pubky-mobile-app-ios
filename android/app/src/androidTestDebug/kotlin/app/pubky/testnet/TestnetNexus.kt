@@ -5,6 +5,7 @@ import app.pubky.nexus.OkHttpNexusTransport
 import app.pubky.nexus.SocialUri
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.PublicReads
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -48,6 +49,10 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
     @Serializable
     data class StoredTag(val uri: String, val label: String)
 
+    /** A 0.x file's record, which names its blob. */
+    @Serializable
+    data class StoredRecord(val name: String, val src: String, @SerialName("content_type") val contentType: String, val size: Long)
+
     @Serializable
     private class StoredProfile(val name: String)
 
@@ -79,6 +84,9 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
 
     suspend fun post(version: String): StoredPost = JSON.decodeFromString(checkNotNull(text(version)))
 
+    /** Null when there is none. */
+    suspend fun record(url: String): StoredRecord? = text(url)?.let { JSON.decodeFromString(it) }
+
     suspend fun tags(pubky: String): List<StoredTag> =
         list("pubky://$pubky/pub/social/v1/tags/").map { JSON.decodeFromString(checkNotNull(text(it))) }
 
@@ -107,7 +115,7 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
  * is what is stored there, and as of when the test says. It answers in Nexus's JSON, written out here and not by the app's models, inside
  * the app's own HTTP client, before any connection is made. Its index is in [file], as a Nexus outlives the app's process.
  *
- * Of Nexus it has the streams, posts and people Home, a thread and a profile's lists ask for; anything else is a 404 or a 400. Its rules
+ * Of Nexus it has the streams, posts, 0.x files and people Home, a thread, a profile's lists and the onboarding's suggestions ask for; anything else is a 404 or a 400. Its rules
  * are what the app expects of Nexus (docs/architecture.md, "Deleting"): a deleted post stays as a tombstone while a reply, a repost or a tag points at it and goes
  * otherwise, and an edit is stamped anew. An account's network is its own posts here, also once it follows somebody.
  */
@@ -139,6 +147,8 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
         val tags: List<Tag> = emptyList(),
         val names: Map<String, String> = emptyMap(),
         val follows: List<Follow> = emptyList(),
+        /** The 0.x files of the posts, by the address of their record. */
+        val files: Map<String, TestnetHomeserver.StoredRecord> = emptyMap(),
     )
 
     @Volatile
@@ -172,7 +182,9 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
             }
         }
         val follows = index.follows.filter { it.follower != pubky } + homeserver.follows(pubky).map { Follow(pubky, it) }
-        index = Index(known.values.toList(), tags, index.names + (pubky to homeserver.name(pubky)), follows)
+        val files = known.values.flatMap { it.stored.attachments }.map { it.uri }.filter { "/pub/pubky.app/files/" in it }.distinct()
+            .mapNotNull { uri -> homeserver.record(uri)?.let { uri to it } }.toMap()
+        index = Index(known.values.toList(), tags, index.names + (pubky to homeserver.name(pubky)), follows, files)
         file.writeText(Json.encodeToString(Index.serializer(), index))
     }
 
@@ -205,7 +217,8 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
                 request.strings("post_ids").mapNotNull { id -> index.posts.firstOrNull { "${it.author}:${it.id}" == id } }.let { posts -> JsonArray(posts.map { index.view(it) }) }
             route == "v1/stream/users/by_ids" ->
                 JsonArray(request.strings("user_ids").filter { it in index.names }.map { index.user(it, request.string("viewer_id")) })
-            route == "v1/stream/users" -> return following(url, index)?.let { 200 to it } ?: (400 to JsonNull)
+            route == "v1/stream/users" -> return people(url, index)?.let { 200 to it } ?: (400 to JsonNull)
+            route == "v0/files/by_ids" -> JsonArray(request.strings("uris").mapNotNull { uri -> index.files[uri]?.let { file(uri, it) } })
             route.startsWith("v1/post/") && path.size == 4 -> index.posts.firstOrNull { it.author == path[2] && it.id == path[3] }?.let { index.view(it) }
             route.startsWith("v1/user/") && path.size == 3 -> path[2].takeIf { it in index.names }?.let { index.user(it, url.queryParameter("viewer_id")) }
             else -> null
@@ -213,11 +226,30 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
         return if (found == null) 404 to JsonNull else 200 to found
     }
 
-    /** Whom somebody follows; null for another list of people. */
-    private fun following(url: HttpUrl, index: Index): JsonArray? {
-        if (url.queryParameter("source") != "following" || url.queryParameter("skip") != null) return null
-        val followees = index.follows.filter { it.follower == url.queryParameter("user_id") }.map { it.followee }
-        return JsonArray(followees.filter { it in index.names }.map { index.user(it, url.queryParameter("viewer_id")) })
+    /** Whom somebody follows, or as the most active people everybody it has; null for another list of people. */
+    private fun people(url: HttpUrl, index: Index): JsonArray? {
+        if (url.queryParameter("skip") != null) return null
+        val listed = when (url.queryParameter("source")) {
+            "following" -> index.follows.filter { it.follower == url.queryParameter("user_id") }.map { it.followee }
+            "influencers" -> index.names.keys
+            else -> return null
+        }
+        return JsonArray(listed.filter { it in index.names }.map { index.user(it, url.queryParameter("viewer_id")) })
+    }
+
+    private fun file(uri: String, record: TestnetHomeserver.StoredRecord): JsonObject = buildJsonObject {
+        val owner = uri.removePrefix("pubky://").substringBefore('/')
+        val id = uri.substringAfterLast('/')
+        put("id", id)
+        put("name", record.name)
+        put("src", record.src)
+        put("content_type", record.contentType)
+        put("size", record.size)
+        put("created_at", 1)
+        put("indexed_at", 1)
+        put("owner_id", owner)
+        put("uri", uri)
+        putJsonObject("urls") { put("main", "$owner/$id/main") }
     }
 
     /** Null for a stream it does not have. */
