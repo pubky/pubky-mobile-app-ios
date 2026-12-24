@@ -1,6 +1,7 @@
 package app.pubky.home
 
 import androidx.lifecycle.SavedStateHandle
+import app.pubky.feeds.CustomFeed
 import app.pubky.feeds.BITCOIN
 import app.pubky.feeds.MINING
 import app.pubky.feeds.ReaderRig
@@ -164,6 +165,33 @@ class SavedFeedSelectionTest {
     // Process death
 
     /** A holder that was on Mining, scrolled, over the drawer's [drawer], as the next process finds it. */
+    @Test
+    fun aNewFeedIsChosenAnEditedOneStaysChosenAndADeletedOneGivesWay() = test {
+        val holder = holder()
+        holder.apply(drawer)
+        holder.select(mining)
+        // The state of a write: the change of the list and what was written, at once.
+        fun wrote(feed: CustomFeed, oldId: String?, vararg others: CustomFeed) =
+            holder.follow(SavedFeedsState(others.toList() + feed, Phase.LOADED, SavedFeedsState.Written(feed, oldId)))
+
+        val moved = mining.copy(id = "MOVED", config = mining.config.copy(tags = listOf("hashrate")))
+        wrote(moved, MINING, bitcoin)
+        assertEquals("MOVED" to moved.filter, holder.feedId to holder.filter)
+        wrote(bitcoin.copy(id = "OTHER"), BITCOIN, moved)
+        assertEquals("another feed's edit does not move it", "MOVED", holder.feedId)
+        advanceUntilIdle()
+        val listed = holder.state.value
+        wrote(moved.copy(name = "Renamed"), "MOVED")
+        assertEquals("another name keeps the list", listed, holder.state.value)
+
+        wrote(bitcoin, null, moved)
+        assertEquals(BITCOIN to bitcoin.filter, holder.feedId to holder.filter)
+        holder.follow(SavedFeedsState(listOf(moved), Phase.LOADED))
+        assertNull("deleted", holder.feedId)
+        assertEquals(drawer, holder.filter)
+        assertEquals(drawer, holder.state.value.drawerFilter)
+    }
+
     private suspend fun TestScope.savedOnMining(): SavedStateHandle {
         val saved = SavedStateHandle()
         val holder = holder(saved = saved)

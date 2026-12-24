@@ -2,6 +2,8 @@ package app.pubky.compose
 
 import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.BookmarkObject
+import app.pubky.rustadapter.FeedConfigValue
+import app.pubky.rustadapter.FeedObject
 import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.MuteObject
@@ -153,6 +155,33 @@ internal class FakeSocialObjects : SocialObjects {
     fun bookmarkUrl(author: String, target: String) = "pubky://$author/priv/social/v1/bookmarks/${target.encodeToByteArray().toHexString()}.json"
 
     override fun createProfile(author: String, profile: ProfileValue): ProfileObject = editProfile(author, "{}", profile)
+
+    /** At its real address, since the app lists that directory itself. The config alone decides the id, and the tags are sorted. */
+    override fun createFeed(author: String, name: String, icon: String, config: FeedConfigValue): FeedObject {
+        val labels = config.tags.orEmpty() + config.domainTags.orEmpty()
+        val isKnown = config.reach in listOf("all", "following", "followers", "friends", "wot", "me") && config.sort in listOf("recent", "popularity")
+        if (!isKnown || config.tags?.isEmpty() == true || config.domainTags?.isEmpty() == true || labels.any { tagLabel(it) != it }) throw InvalidObjectException()
+        val filters = buildJsonObject {
+            fun list(labels: List<String>) = buildJsonArray { labels.sorted().forEach { add(JsonPrimitive(it)) } }
+            put("tags", config.tags?.let(::list) ?: JsonNull)
+            config.domainTags?.let { put("domain_tags", list(it)) }
+            put("reach", config.reach)
+            put("layout", config.layout)
+            put("sort", config.sort)
+            put("content", config.content)
+        }
+        val json = buildJsonObject {
+            put("feed", filters)
+            put("name", ComposeRules.trimmed(name))
+            put("icon", icon)
+            put("created_at", 1_790_000_000_000 + ++built)
+        }
+        val id = "MADE" + filters.toString().hashCode().toUInt()
+        return FeedObject(id, feedDeletion(author, id).last(), json.toString())
+    }
+
+    override fun feedDeletion(author: String, id: String): List<String> =
+        listOf("pub", "priv").map { "pubky://$author/$it/social/v1/feeds/$id.json" }
 
     /** As the crate does: the known members are written, and what else the stored file has stays. */
     override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject {

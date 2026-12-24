@@ -193,7 +193,7 @@ class AccountGraph(
     }
 
     /** The saved feeds of the feeds of [feed], likewise. */
-    fun savedFeeds() = SavedFeeds.Factory { reader, login -> SavedFeeds(SavedFeedsService(holder, login), reader, scope) }
+    fun savedFeeds(objects: SocialObjects) = SavedFeeds.Factory { reader, login -> SavedFeeds(SavedFeedsService(holder, login, objects), reader, scope) }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
     fun onReturn() {

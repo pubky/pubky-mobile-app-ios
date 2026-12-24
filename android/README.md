@@ -858,6 +858,16 @@ feeds the viewer saved, on any client, the oldest first. Only the debug build re
   for the same account. An answer that comes after the login has ended is neither shown nor stored.
 - While they load, when there are none and when they cannot be listed, there is the drawer's tab alone and nothing is said, as on iOS. A
   listing that fails is not tried again by itself in the same login, also as on iOS.
+- Where the viewer can write, "Create Feed" is after the tabs and a pencil beside the chosen feed's. Both open the form (`FeedForm`, iOS's
+  `CustomFeedFormModel`; `FeedFormWindow`, its `CustomFeedSheet` as a window over the whole screen) with iOS's fields, choices, texts and limits:
+  no choice of an icon; "Tagged as" and what this app does not know are shown, not offered, and written back; the layout is stored and
+  changes nothing on a phone. Back and Close drop what was typed without a question, and Delete asks none either. The form outlives a
+  rotation, not the process.
+- `SavedFeedsService.save` checks iOS's rules (`FeedRules`) and has the crate build the file: its config alone decides the id, so another name keeps
+  the file. Another config is a new file, and then the old one is deleted; that a failure of this is not told is iOS's choice. A write whose answer
+  was lost says it failed, and the next try writes the same file again.
+- Nothing is optimistic: a tab changes once the homeserver has taken the write, in one step with the choice of it. A listing that began before a
+  write is dropped and asked for again, so it neither takes a new feed away nor brings a deleted one back. The same config is one tab.
 - The chosen tab goes by the feed's id, since two feeds can list the same and one what the drawer does. A feed that lists what is shown already
   moves the choice and leaves the list alone. Choosing one never changes the drawer's filter, which its tab goes back to.
 - After process death the chosen feed comes back with its place in the list once the saved feeds are known, which the cache tells at once. The
@@ -867,10 +877,12 @@ feeds the viewer saved, on any client, the oldest first. Only the debug build re
 
 Where it departs from iOS: when the chosen feed turns out to be deleted elsewhere, Home goes back to the drawer's list, where iOS selects the
 drawer's tab over the posts of the deleted feed; the choice survives process death; a listing goes on when Home is left, where iOS starts it
-again; and a feed's icon shows when Android has it, which is fewer than iOS has. Without it both show a tag.
+again; a feed's icon shows when Android has it, which is fewer than iOS has, and without it both show a tag; after a write that overtook a
+listing Android lists again, where iOS keeps what it has, which can be the new feed alone when nothing was listed before; for the same reason a
+feed written while the others are not known is not put in the cache.
 
-Covered by `CustomFeedTest`, `SavedFeedsTest`, `SavedFeedSelectionTest`, `FeedFilterTest` and `AccountFeedTest` (JVM) and by
-`SavedFeedsJourneyTest` (emulator).
+Covered by `CustomFeedTest`, `SavedFeedsTest`, `SavedFeedWritesTest`, `FeedFormTest`, `SavedFeedSelectionTest`, `FeedFilterTest` and `AccountFeedTest` (JVM) and by
+`SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest` and `SocialObjectsContractTest` (emulator).
 
 ### Post text
 
@@ -1359,7 +1371,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion, or change of a follow, a mute, the settings or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
+  failOnce` makes the next post, deletion, or change of a follow, a mute, the settings, the profile or a saved feed fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
   refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with two [saved feeds](#saved-feeds), Bitcoin and Pubky, and the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
@@ -1377,7 +1389,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus

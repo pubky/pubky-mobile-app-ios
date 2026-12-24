@@ -45,6 +45,9 @@ enum class PubkyButtonVariant(val container: Color, val content: Color, val bord
 
     /** `variant=Outline`: a translucent fill with a `base/border` stroke. */
     Outline(PubkyColors.Foreground.copy(alpha = 0.05f), PubkyColors.Foreground, PubkyColors.Border),
+
+    /** [Outline] for what deletes: iOS colours the label by hand. */
+    DestructiveOutline(PubkyColors.Foreground.copy(alpha = 0.05f), PubkyColors.Destructive, PubkyColors.Border),
 }
 
 /**

@@ -36,6 +36,8 @@ data class ComposeLimits(
     val articleTitle: Int = 100,
     /** Of its body, in the same way. */
     val articleBody: Int = 50_000,
+    /** Code points of the name of a saved feed's icon. */
+    val feedIcon: Int = 50,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
@@ -49,6 +51,7 @@ data class ComposeLimits(
                 attachments = limit("postAttachmentsMaxCount") ?: 10,
                 articleTitle = limit("articleTitleMaxLength") ?: 100,
                 articleBody = limit("articleBodyMaxLength") ?: 50_000,
+                feedIcon = limit("feedIconMaxLength") ?: 50,
             )
         }
     }

@@ -1,6 +1,7 @@
 package app.pubky.rustadapter.contract
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.pubky.rustadapter.FeedConfigValue
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
@@ -256,6 +257,26 @@ class SocialObjectsContractTest {
         assertFalse("what is saved is not printed", named in bookmark.toString())
         assertInvalid("a bookmark of nothing") { objects.createBookmark(AUTHOR, "not a uri") }
         assertInvalid("the end of a bookmark of nothing") { objects.bookmarkDeletion(AUTHOR, "not a uri") }
+    }
+
+    @Test
+    fun aSavedFeedIsOnePrivateFilePerConfigAndIsDeletedWithItsPublishedCopy() {
+        val config = FeedConfigValue(listOf("pubky", "Bitcoin"), domainTags = null, "all", "columns", "recent", content = null)
+        val feed = objects.createFeed(AUTHOR, " Olá ", "activity", config)
+        assertEquals("pubky://$AUTHOR/priv/social/v1/feeds/${feed.id}.json", feed.url)
+        val filters = """"tags":["bitcoin","pubky"],"reach":"all","layout":"columns","sort":"recent","content":null"""
+        val written = Regex(Regex.escape("""{"feed":{$filters},"name":"Olá","icon":"activity","created_at":""") + "[0-9]+" + Regex.escape("}"))
+        assertTrue("another feed than expected", written.matches(feed.json))
+        assertEquals("another name and icon is the same file", feed.id, objects.createFeed(AUTHOR, "B", "tag", config).id)
+        val tagged = objects.createFeed(AUTHOR, "A", "tag", FeedConfigValue(null, listOf("pubky"), "wot", "visual", "popularity", "image"))
+        assertNotEquals(feed.id, tagged.id)
+        assertTrue("""{"tags":null,"domain_tags":["pubky"],"reach":"wot","layout":"visual","sort":"popularity","content":"image"}""" in tagged.json)
+        assertEquals(listOf("pubky://$AUTHOR/pub/social/v1/feeds/${feed.id}.json", feed.url), objects.feedDeletion(AUTHOR, feed.id))
+        assertInvalid("a feed of an empty list") { objects.createFeed(AUTHOR, "A", "tag", config.copy(tags = emptyList())) }
+        assertInvalid("a feed of six tags") { objects.createFeed(AUTHOR, "A", "tag", config.copy(tags = List(6) { "t$it" })) }
+        assertInvalid("a reach there is not") { objects.createFeed(AUTHOR, "A", "tag", config.copy(reach = "everyone")) }
+        assertInvalid("the end of no feed") { objects.feedDeletion(AUTHOR, "not-a-feed") }
+        assertFalse("nothing of it is printed", "Olá" in "$feed" || "pubky" in "$config")
     }
 
     @Test

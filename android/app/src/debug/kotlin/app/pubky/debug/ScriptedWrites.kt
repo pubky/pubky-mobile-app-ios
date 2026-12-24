@@ -53,7 +53,7 @@ class ScriptedWrites(
         SUCCESS("success"),
         SLOW("slow"),
 
-        /** The next post, deletion, or change of a follow, a mute, the settings or the profile is not taken, and the one after it is. */
+        /** The next post, deletion, or change of a follow, a mute, the settings, the profile or a saved feed is not taken, and the one after it is. */
         FAIL_ONCE("failOnce"),
 
         /** The next one is taken, but its answer is lost, and the one after it is answered. */
@@ -71,7 +71,7 @@ class ScriptedWrites(
         /** The next post is stored, and its answer lost. */
         LOSE_ANSWER("loseAnswer"),
 
-        /** The next change of the settings or a mute is refused for certain. */
+        /** The next change of the settings, a mute or a saved feed is refused for certain. */
         REFUSE_PREFERENCE("refusePreference"),
     }
 
@@ -124,7 +124,7 @@ class ScriptedWrites(
     }
 
     /** The viewer's saved feeds: [FEEDS], until they change them. */
-    fun savedFeeds(scope: CoroutineScope) = SavedFeeds.Factory { reader, _ -> SavedFeeds(SavedFeedsService(holder, login), reader, scope) }
+    fun savedFeeds(scope: CoroutineScope) = SavedFeeds.Factory { reader, _ -> SavedFeeds(SavedFeedsService(holder, login, RustSocialObjects), reader, scope) }
 
     /** For tests: the read mark as the homeserver has it. */
     val lastReadJson: String? get() = session.stored[session.lastReadUrl]

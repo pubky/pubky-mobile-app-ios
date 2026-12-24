@@ -115,9 +115,11 @@ class HomeTimelineViewModel(
 
     /**
      * The saved feeds are [saved], as far as they are known. A chosen feed that is not among them gives way to the drawer's own list. One
-     * that waited for them after process death is shown, with the place in its list still to return to.
+     * that waited for them after process death is shown, with the place in its list still to return to. A new feed is shown, and an edited one
+     * stays chosen, also under another id.
      */
     fun follow(saved: SavedFeedsState) {
+        saved.written?.let { if (it.oldId == null || it.oldId == state.value.feedId) select(it.feed) }
         val current = state.value
         if (current.feedId == null || !saved.isSettled) return
         val feed = saved.feeds.firstOrNull { it.id == current.feedId }

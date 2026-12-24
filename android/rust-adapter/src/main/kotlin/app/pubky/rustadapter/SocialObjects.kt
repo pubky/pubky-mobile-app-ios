@@ -3,6 +3,7 @@ package app.pubky.rustadapter
 import app.pubky.rustadapter.ffi.SpecsException
 import app.pubky.rustadapter.ffi.SpecsUserLink
 import app.pubky.rustadapter.ffi.V1Attachment
+import app.pubky.rustadapter.ffi.V1FeedConfig
 import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
 import app.pubky.rustadapter.ffi.postUri
@@ -11,6 +12,7 @@ import app.pubky.rustadapter.ffi.v1BookmarkFilename
 import app.pubky.rustadapter.ffi.v1BookmarkTarget
 import app.pubky.rustadapter.ffi.v1CreateArticle
 import app.pubky.rustadapter.ffi.v1CreateBookmark
+import app.pubky.rustadapter.ffi.v1CreateFeed
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreateMute
 import app.pubky.rustadapter.ffi.v1CreatePost
@@ -70,6 +72,23 @@ data class MuteObject(val url: String, val json: String) {
 /** A bookmark, ready to store: [json], which holds the time it was made, goes to [url], a private file only the saved post decides. */
 data class BookmarkObject(val url: String, val json: String) {
     override fun toString(): String = "BookmarkObject(<redacted>)"
+}
+
+/** What a saved feed lists, in the specs' own values. A list of tags is null for none, never empty. */
+data class FeedConfigValue(
+    val tags: List<String>?,
+    val domainTags: List<String>?,
+    val reach: String,
+    val layout: String,
+    val sort: String,
+    val content: String?,
+) {
+    override fun toString(): String = "FeedConfigValue(<redacted>)"
+}
+
+/** A saved feed, ready to store: [json], which holds the time it was made, goes to [url], a private file. Its config alone decides [id]. */
+data class FeedObject(val id: String, val url: String, val json: String) {
+    override fun toString(): String = "FeedObject(<redacted>)"
 }
 
 /** A link of a profile, as `profile.json` holds it. */
@@ -192,6 +211,18 @@ interface SocialObjects {
     fun createProfile(author: String, profile: ProfileValue): ProfileObject
 
     /**
+     * [author]'s saved feed. The crate trims the [name] and sorts the tags. Throws [InvalidObjectException], also for a
+     * value of [config] that the specs do not know.
+     */
+    fun createFeed(author: String, name: String, icon: String, config: FeedConfigValue): FeedObject
+
+    /**
+     * What to delete, one after the other, for [author]'s saved feed [id] to be gone: a published copy, whether or not there is one, then
+     * the private file. Throws [InvalidObjectException] when [id] is none of a feed.
+     */
+    fun feedDeletion(author: String, id: String): List<String>
+
+    /**
      * [author]'s `profile.json` with [profile] in it. What [storedJson], the file it replaces, holds besides is kept: every member of
      * the profile itself that the crate does not know, but not those of a single link. The crate trims the name, bio, status and link titles.
      * Throws [InvalidObjectException].
@@ -280,6 +311,14 @@ object RustSocialObjects : SocialObjects {
         built { v1DeletionPaths("bookmark", v1BookmarkFilename(target), listings = emptyList()) }.map { "pubky://$author$it" }
 
     override fun bookmarkTarget(filename: String, json: String?): String? = orNull { v1BookmarkTarget(filename, json ?: NAMED_BOOKMARK) }
+
+    override fun createFeed(author: String, name: String, icon: String, config: FeedConfigValue): FeedObject = built {
+        val filters = V1FeedConfig(config.tags, config.domainTags, config.reach, config.layout, config.sort, config.content)
+        v1CreateFeed(author, name, icon, filters).let { FeedObject(it.id, it.url, it.json) }
+    }
+
+    override fun feedDeletion(author: String, id: String): List<String> =
+        built { v1DeletionPaths("feed", id, listings = emptyList()) }.map { "pubky://$author$it" }
 
     override fun createProfile(author: String, profile: ProfileValue): ProfileObject = profileObject(author, storedJson = null, profile)
 

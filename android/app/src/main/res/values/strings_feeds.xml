@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home's tabs. -->
+    <string name="feed_create">Create Feed</string>
+    <string name="feed_a11y_create">Create feed</string>
+    <string name="feed_a11y_edit">Edit %1$s</string>
+
+    <!-- The form of a saved feed (iOS CustomFeedSheet). -->
+    <string name="feed_edit">Edit Feed</string>
+    <string name="feed_close">Close</string>
+    <string name="feed_name">Feed Title</string>
+    <string name="feed_name_hint">Name your feed</string>
+    <string name="feed_layout">Layout</string>
+    <string name="feed_layout_columns">Columns</string>
+    <string name="feed_layout_wide">Wide</string>
+    <string name="feed_layout_visual">Visual</string>
+    <string name="feed_layout_list">List</string>
+    <string name="feed_layout_cards">Cards</string>
+    <string name="feed_reach_tagged_as">Tagged as</string>
+    <string name="feed_unsupported">Unsupported (set elsewhere)</string>
+    <string name="feed_tags">Post tags</string>
+    <string name="feed_tags_detail">Filter by what posts are about.</string>
+    <string name="feed_tags_full">limit reached</string>
+    <string name="feed_profile_tags">Profile tags</string>
+    <string name="feed_profile_tags_detail">Filter by how people are tagged.</string>
+    <string name="feed_delete">Delete Feed</string>
+    <string name="feed_save">Save Feed</string>
+    <string name="feed_create_failed">Could not create feed. Try again.</string>
+    <string name="feed_update_failed">Could not update feed. Try again.</string>
+    <string name="feed_delete_failed">Could not delete feed. Try again.</string>
+
+    <!-- After a write. -->
+    <string name="feed_created">Feed created</string>
+    <string name="feed_updated">Feed updated</string>
+    <string name="feed_deleted">Feed deleted</string>
+</resources>

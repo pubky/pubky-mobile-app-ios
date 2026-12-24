@@ -187,6 +187,7 @@ fun PubkyApp(
                                             compose = composers?.let { { it.start(ComposeContext.Post) } },
                                             filter = feed.arrival.homeFilter,
                                             savedFeeds = feed.savedFeeds,
+                                            canEditFeeds = composers != null,
                                         )
                                     destination == TopLevelDestination.Hot && reader != null ->
                                         HotRoute(reader, openPost, openProfile, openTag)
@@ -276,8 +277,12 @@ fun PubkyApp(
                 } else if (followed != null) {
                     BookmarkBanner(followed, { bookmarks.dismissFollowNotice(followed) }, Modifier.padding(padding).testTag(TestTags.FOLLOW_NOTICE))
                 } else {
-                    composers?.notice?.let { notice ->
-                        PublishNoticeBanner(notice, backStackEntry?.openPost, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
+                    val savedFeeds = feed?.savedFeeds
+                    (composers?.notice ?: savedFeeds?.notice)?.let { notice ->
+                        PublishNoticeBanner(notice, backStackEntry?.openPost, view = openPost, dismiss = {
+                            composers?.dismiss(notice)
+                            savedFeeds?.dismiss(notice)
+                        }, Modifier.padding(padding))
                     }
                 }
             }

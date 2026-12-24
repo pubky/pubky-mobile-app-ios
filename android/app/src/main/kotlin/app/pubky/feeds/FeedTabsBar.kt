@@ -1,14 +1,20 @@
 package app.pubky.feeds
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -31,8 +37,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.pubky.R
 import app.pubky.home.iconRes
 import app.pubky.home.titleRes
 import app.pubky.nexus.FeedReach
@@ -45,16 +55,22 @@ import app.pubky.ui.theme.Spacing
  * Home's tabs (iOS `FeedTabsBar`): the drawer's own list, named after its [reach], then the viewer's [feeds]. It scrolls sideways when they
  * are wider than the screen, so that no name is cut, and brings the chosen one into view. [selectedId] is the chosen feed's; one that is
  * not listed leaves the drawer's tab chosen. [select] is given the feed pressed, or null for the drawer's.
+ *
+ * With [edit], which only who can write has, "Create Feed" is after the tabs and a pencil beside the chosen feed's; [edit] is given that
+ * feed, or null for a new one. The pencil is a sibling of its tab and not in a row with it: Compose counts a tab's place among its siblings.
  */
 @Composable
-internal fun FeedTabsBar(reach: FeedReach, feeds: List<CustomFeed>, selectedId: String?, select: (CustomFeed?) -> Unit) {
+internal fun FeedTabsBar(reach: FeedReach, feeds: List<CustomFeed>, selectedId: String?, edit: ((CustomFeed?) -> Unit)? = null, select: (CustomFeed?) -> Unit) {
     val selected = selectedFeed(feeds, selectedId)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Spacing.s4)) {
+        val share = if (edit == null) maxWidth else maxWidth / 2
         Row(
             Modifier
                 .testTag(TestTags.HOME_FEEDS)
                 .horizontalScroll(rememberScrollState())
                 .widthIn(min = maxWidth)
+                // All as high as the highest, for the line under the pencil.
+                .height(IntrinsicSize.Min)
                 .underline(PubkyColors.Border)
                 .selectableGroup(),
         ) {
@@ -63,14 +79,16 @@ internal fun FeedTabsBar(reach: FeedReach, feeds: List<CustomFeed>, selectedId: 
                 icon = reach.iconRes,
                 isSelected = selected == null,
                 tag = TestTags.HOME_DRAWER_TAB,
-                // Alone it has the whole width.
-                minWidth = if (feeds.isEmpty()) this@BoxWithConstraints.maxWidth else MIN_TAB,
+                // Alone it has the whole width, or half of it beside "Create Feed".
+                minWidth = if (feeds.isEmpty()) share else MIN_TAB,
             ) { select(null) }
             for (feed in feeds) {
                 key(feed.id) {
                     FeedTab(feed.name, feed.iconRes, isSelected = feed == selected, TestTags.homeFeedTab(feed.id), MIN_TAB) { select(feed) }
+                    if (edit != null && feed == selected) Pencil(feed.name) { edit(feed) }
                 }
             }
+            if (edit != null) CreateTab(isNamed = feeds.isEmpty(), minWidth = if (feeds.isEmpty()) share else MIN_TAB) { edit(null) }
         }
     }
 }
@@ -97,6 +115,53 @@ private fun FeedTab(title: String, @DrawableRes icon: Int, isSelected: Boolean, 
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = colour, modifier = Modifier.size(20.dp))
         Text(title, style = CaptionStyle, color = colour, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Under the same line as the tab before it, and brought into view after it. */
+@Composable
+private fun Pencil(name: String, edit: () -> Unit) {
+    val label = stringResource(R.string.feed_a11y_edit, name)
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(view) { view.bringIntoView() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .bringIntoViewRequester(view)
+            .testTag(TestTags.HOME_FEED_EDIT)
+            .clickable(role = Role.Button, onClick = edit)
+            .semantics { contentDescription = label }
+            .width(MIN_TAB)
+            .heightIn(min = MIN_TAB)
+            .fillMaxHeight()
+            .underline(PubkyColors.Foreground),
+    ) { Icon(painterResource(R.drawable.ic_pencil), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(12.dp)) }
+}
+
+/** It has its words only while there is no feed, as on iOS. */
+@Composable
+private fun CreateTab(isNamed: Boolean, minWidth: Dp, create: () -> Unit) {
+    val label = stringResource(R.string.feed_a11y_create)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s2, Alignment.CenterHorizontally),
+        modifier = Modifier
+            .testTag(TestTags.HOME_FEED_CREATE)
+            .clickable(role = Role.Button, onClick = create)
+            .semantics { contentDescription = label }
+            .widthIn(min = minWidth)
+            .heightIn(min = MIN_TAB)
+            .fillMaxHeight()
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_circle_plus), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(20.dp))
+        if (isNamed) {
+            Text(
+                stringResource(R.string.feed_create),
+                style = CaptionStyle, color = PubkyColors.MutedForeground, maxLines = 1, softWrap = false,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
     }
 }
 
