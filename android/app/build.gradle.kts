@@ -24,6 +24,9 @@ fun ApplicationBuildType.authCallbackScheme(scheme: String) {
 /** The build type :macrobenchmark measures. */
 val BENCHMARK = "benchmark"
 
+/** The build type that is the debug build and its instrumented tests in one APK, with release's R8 over all of it. */
+val SHRUNK = "shrunk"
+
 android {
     // The Kotlin package and R class. Independent of the application ID below: changing the ID never moves code.
     namespace = "app.pubky"
@@ -93,6 +96,17 @@ android {
             isProfileable = true
             matchingFallbacks += listOf("release")
         }
+        // The debug build's code and the instrumented tests, compiled as one app that instruments itself, so that the features
+        // run after release's R8 (README.md, "The features under R8"). R8 sees the tests as callers like any other and renames
+        // both sides together: no rule keeps the app's code for them. Never distributed.
+        create(SHRUNK) {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".shrunk"
+            authCallbackScheme("pubkyapp-shrunk")
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            proguardFiles("proguard-shrunk.pro")
+        }
     }
 
     compileOptions {
@@ -107,8 +121,8 @@ android {
     }
 
     sourceSets {
-        // The synthetic feed: in these two builds and, as check<Variant>SyntheticFeed makes sure, in no other.
-        for (name in listOf("debug", BENCHMARK)) getByName(name) { kotlin.directories.add("src/synthetic/kotlin") }
+        // The synthetic feed: in these three builds and, as check<Variant>SyntheticFeed makes sure, in no other.
+        for (name in listOf("debug", BENCHMARK, SHRUNK)) getByName(name) { kotlin.directories.add("src/synthetic/kotlin") }
         // src/sharedTest/: the JVM tests' stand-in for the crate's media rules and its inputs, which the instrumented
         // CrateV1MediaNamesTest compares with the crate. The instrumented Nexus tests read the JVM tests' fixtures.
         getByName("test") {
@@ -118,8 +132,14 @@ android {
             kotlin.directories.add("src/sharedTest/kotlin")
             resources.directories.add("src/test/resources")
         }
+        // The debug build's code, and what androidTest and androidTestDebug are made of (above and below), as the app's own.
+        getByName(SHRUNK) {
+            for (name in listOf("debug", "androidTest", "androidTestDebug", "sharedTest")) kotlin.directories.add("src/$name/kotlin")
+            resources.directories.add("src/test/resources")
+            jniLibs.directories.add(rootDir.resolve("rust-adapter/generated/test-hooks/jniLibs").path)
+        }
         // The crate's test library (../scripts/build-android-rust.sh), for the account's testnet run (app.pubky.testnet):
-        // in the debug instrumentation APK only, never in an app APK (scripts/android_rust.py check-apk).
+        // in the debug instrumentation APK and the shrunk build, never in the app's (scripts/android_rust.py check-apk).
         if (testBuildType == "debug") {
             getByName("androidTestDebug") {
                 jniLibs.directories.add(rootDir.resolve("rust-adapter/generated/test-hooks/jniLibs").path)
@@ -177,6 +197,11 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     // The empty activity the Compose test rule hosts its content in; debug-only, never in a release build.
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    // The shrunk build is the app and its instrumented tests: what androidTest and debug have, as its own.
+    for (library in listOf(
+        libs.androidx.compose.ui.test.junit4, libs.androidx.test.ext.junit, libs.androidx.test.runner, libs.androidx.compose.ui.test.manifest,
+    )) "${SHRUNK}Implementation"(library)
 }
 
 /**
@@ -187,7 +212,8 @@ dependencies {
  * the feed's own markers, and none of the real account's, which would make requests, or of the debug build's others. The
  * feed's are its `.invalid` Nexus host, its cache directory name, a fixture author's name and its clips'; the debug
  * build's its package and application class, the scripted account's directory and secret, the scripted writes' drafts and the
- * file that remembers the real account. The debug APK must hold all of them, so the search is shown to find what it looks for; a
+ * file that remembers the real account. The debug APK must hold all of them, so the search is shown to find what it looks for, and so must
+ * the shrunk APK, with the instrumented tests' own (their runner and the crate's test library), which no other build may hold; a
  * variant with no APK to search fails. Runs with every `assemble` of the variant, so CI's `assembleMinified` runs it. It
  * is a search for known strings: neither a proof that no other debug code is present nor that the real account works.
  */
@@ -222,7 +248,7 @@ abstract class SyntheticFeedCheck : DefaultTask() {
                     .filter { it.name == "AndroidManifest.xml" || (it.name.startsWith("classes") && it.name.endsWith(".dex")) }
                     .flatMap { entry ->
                         val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                        MARKERS.filter { marker -> contains(bytes, marker) }.map { "${entry.name}: $it" }
+                        (MARKERS + TEST_MARKERS).filter { marker -> contains(bytes, marker) }.map { "${entry.name}: $it" }
                     }
                     .toList()
             }
@@ -267,6 +293,9 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             // The launches with an extra (AccountLaunches): the other builds have one account and remember none.
             "debug-real-account",
         )
+
+        /** The instrumented tests', which are in the shrunk build's APK and otherwise in one of their own: their runner, and the library TestnetRunner loads. */
+        val TEST_MARKERS = listOf("androidx/test/runner/", "pubky_app_specs_ffi_testing")
     }
 }
 
@@ -316,12 +345,14 @@ androidComponents {
             loader.set(variant.artifacts.getBuiltArtifactsLoader())
             val expected = when (variant.buildType) {
                 "debug" -> SyntheticFeedCheck.MARKERS
+                SHRUNK -> SyntheticFeedCheck.MARKERS + SyntheticFeedCheck.TEST_MARKERS
                 BENCHMARK -> SyntheticFeedCheck.FEED_MARKERS
-                else -> SyntheticFeedCheck.REAL_MARKERS
+                "release", "minified" -> SyntheticFeedCheck.REAL_MARKERS
+                else -> throw GradleException("Say here what an APK of the build type ${variant.buildType} must hold")
             }
             required.set(expected)
             val tolerated = if (variant.buildType == BENCHMARK) listOf(SyntheticFeedCheck.PACKAGE_MARKER) else emptyList()
-            forbidden.set(SyntheticFeedCheck.MARKERS - expected.toSet() - tolerated.toSet())
+            forbidden.set(SyntheticFeedCheck.MARKERS + SyntheticFeedCheck.TEST_MARKERS - expected.toSet() - tolerated.toSet())
             report.set(layout.buildDirectory.file("reports/synthetic-feed/${variant.name}.txt"))
         }
         tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(check) }

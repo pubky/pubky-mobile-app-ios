@@ -82,8 +82,8 @@ APK_LIBRARIES = frozenset({LIBRARY, JNA_LIBRARY, "libandroidx.graphics.path.so"}
 CONTRACT_SYMBOL = "ffi_pubky_app_specs_ffi_uniffi_contract_version"
 JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_RustPlatform_nativeInit"
 REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
-# The test library: the crate built with its `android-test-hooks` feature, packaged only in two instrumentation APKs:
-# rust-adapter's, and the app's debug one.
+# The test library: the crate built with its `android-test-hooks` feature, packaged only in APKs that hold tests:
+# rust-adapter's, the app's debug one, and the shrunk build.
 TEST_LIBRARY = "libpubky_app_specs_ffi_testing.so"
 TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit"
 # The app's debug instrumentation APK's own entry points (`app.pubky.testhooks.TestHooksNetwork`).
@@ -541,6 +541,7 @@ FRAMEWORK_PREFIXES = (
     "Ljavax/net/",
     "Ljavax/security/",
     "Ljavax/sql/",
+    "Lorg/xmlpull/",
     "Ljavax/xml/",
     "Lorg/apache/http/",
     "Lorg/json/",
@@ -750,7 +751,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"android_rust: {problem}", file=sys.stderr)
         if problems:
-            print(f"android_rust: {len(problems)} problem(s); keep what is missing in app/proguard-minified.pro",
+            print(f"android_rust: {len(problems)} problem(s); keep what is missing in its build type's R8 rules",
                   file=sys.stderr)
             return 1
         print(f"android_rust: {test_apk.name}: every reference from {', '.join(prefixes)} resolves", file=sys.stderr)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shrunk build: src/debug's application and activity alias, and the runners of src/androidTestDebug, which here
+     instrument the APK they are in. Its own ID, so it never touches a debug or release install. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The test libraries' own, of services no emulator here has: the app asks about the wallets and nothing else. -->
+    <queries>
+        <package
+            android:name="androidx.test.orchestrator"
+            tools:node="remove" />
+        <package
+            android:name="androidx.test.services"
+            tools:node="remove" />
+        <package
+            android:name="com.google.android.apps.common.testing.services"
+            tools:node="remove" />
+    </queries>
+
+    <application
+        android:name=".debug.DebugPubkyApplication"
+        tools:replace="android:name">
+
+        <activity-alias
+            android:name="app.pubky.debug.AdbActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:targetActivity="app.pubky.MainActivity" />
+    </application>
+
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="${applicationId}" />
+    <instrumentation
+        android:name="app.pubky.testnet.TestnetRunner"
+        android:targetPackage="${applicationId}" />
+
+</manifest>

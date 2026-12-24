@@ -571,6 +571,18 @@ jobs:
           python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
             "$adapter_tests" "$adapter_tests" Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/
 
+      # The debug build's code and the instrumented tests as one app, with release's R8 over all of it: the features under R8.
+      - name: Assemble the shrunk build
+        working-directory: android
+        run: ./gradlew --stacktrace :app:assembleShrunk
+
+      - name: Check the shrunk build's tests find what they use
+        run: |
+          build_tools="$(sed -n 's/^buildTools = "\(.*\)"$/\1/p' android/gradle/libs.versions.toml)"
+          shrunk=android/app/build/outputs/apk/shrunk/app-shrunk.apk
+          python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
+            "$shrunk" "$shrunk" Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/
+
       # Exactly the expected native libraries per ABI, stored uncompressed on 16 KiB boundaries, 16 KiB LOAD-aligned.
       - name: Check the APKs' native libraries
         run: |
@@ -594,6 +606,7 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/minified/app-minified.apk
+            android/app/build/outputs/apk/shrunk/app-shrunk.apk
             android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk
           if-no-files-found: error
@@ -640,7 +653,8 @@ jobs:
   # with KVM: every test against the debug build, then the Rust smoke test and the Nexus tests against the minified (R8)
   # build, then
   # rust-adapter's own tests in its debug test APK and with R8 over it, then a cold start of the minified app with a
-  # screenshot, then the debug build's account code against a testnet on the runner. Installs the APKs android-build made, and builds that testnet. scripts/ci-android-emulator.sh
+  # screenshot, then the debug build's account code against a testnet on the runner, then the app's features after
+  # release's R8 (the shrunk build). Installs the APKs android-build made, and builds that testnet. scripts/ci-android-emulator.sh
   # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
   android-emulator:
     needs: [preflight, android-build]
@@ -731,9 +745,13 @@ jobs:
       - name: Cold start of the minified app
         run: scripts/ci-android-emulator.sh launch apks/minified/app-minified.apk app.pubky.mobile.minified
 
-      # Last: it takes the emulator off every network and clears the debug app's data.
+      # After the other tests of the debug build: it takes the emulator off every network and clears the debug app's data.
       - name: The account against a testnet
         run: scripts/ci-android-emulator.sh testnet apks/debug/app-debug.apk apks/androidTest/debug/app-debug-androidTest.apk
+
+      # Which tests, the script says. After the debug build's, so that a failure here hides none of theirs.
+      - name: The features under R8
+        run: scripts/ci-android-emulator.sh features apks/shrunk/app-shrunk.apk
 
       - name: Stop the emulator
         if: always()

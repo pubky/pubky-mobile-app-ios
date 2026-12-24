@@ -12,6 +12,9 @@
 #   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE
 #                                               # the same for a library's test APK, which holds the library and
 #                                               # instruments itself: PACKAGE is the test APK's own
+#   scripts/ci-android-emulator.sh features SHRUNK_APK      # the app's features after release's R8: FEATURE_TESTS
+#                                               # against the shrunk build; fail unless exactly those ran
+#                                               # and passed (android/README.md, "The features under R8")
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check that it shows its signed-out
 #                                               # screen and stays alive, take a screenshot
 #   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
@@ -241,6 +244,61 @@ cmd_launch() {
   log "$package is running (pid $pid) and shows $SIGNED_OUT_SCREEN; screenshot $out/launch-$package.png"
 }
 
+# --- The features under R8 -----------------------------------------------------------------------------------------
+
+SHRUNK_APP="app.pubky.mobile.shrunk"
+# CLASS or CLASS#METHOD of src/androidTest and src/androidTestDebug, without the leading "app.pubky.".
+FEATURE_TESTS=(
+  session.EncryptedStoresKeystoreTest
+  signup.SignupJourneyTest#aNewUserSignsUpWithRingAfterOneWrongCode
+)
+
+# The tests FEATURE_TESTS stands for, CLASS#METHOD a line. A class's are read from its source, not from the APK: R8 may have
+# taken a test out of a class that kept its name, and the runner says nothing about a test it does not find.
+selected_tests() {
+  local name class source sources
+  sources="$(cd "$(dirname "${BASH_SOURCE[0]}")/../android/app/src" && pwd)"
+  for name in "${FEATURE_TESTS[@]}"; do
+    class="app.pubky.${name%%#*}"
+    source="$(find "$sources"/androidTest*/kotlin -path "*/${class//.//}.kt")"
+    [[ -f "$source" ]] || die "not one source file for $class: ${source:-none}"
+    if [[ "$name" == *#* ]]; then echo "$class#${name#*#}"; continue; fi
+    awk -v class="$class" '
+      /^[[:space:]]*@Test/ { test = 1 }
+      test && match($0, /fun [A-Za-z0-9_]+\(/) { print class "#" substr($0, RSTART + 4, RLENGTH - 5); test = 0 }' "$source"
+  done
+}
+
+# How each test in OUTPUT, of `am instrument -r`, ended: CLASS#METHOD a line, and after it the code of one that did not pass
+# (-1 and -2 failed, -3 ignored, -4 gave up on an assumption). A status without a test's name is a measurement a test sends.
+ended_tests() {
+  awk '
+    /^INSTRUMENTATION_STATUS: class=/ { class = substr($0, length("INSTRUMENTATION_STATUS: class=") + 1) }
+    /^INSTRUMENTATION_STATUS: test=/ { test = substr($0, length("INSTRUMENTATION_STATUS: test=") + 1) }
+    /^INSTRUMENTATION_STATUS_CODE: / {
+      if (test != "" && $2 != 1) print class "#" test ($2 == 0 ? "" : " ended with " $2)
+      class = test = ""
+    }' "$1"
+}
+
+cmd_features() {
+  [[ $# -eq 1 ]] || die "features needs SHRUNK_APK"
+  local selected ended names output="$out/instrument-$SHRUNK_APP.txt"
+  selected="$(selected_tests | LC_ALL=C sort)"
+  names="$(printf ',app.pubky.%s' "${FEATURE_TESTS[@]}")"
+  "$adb" install -r -t "$1" > /dev/null
+  log "running $(wc -l <<< "$selected") tests in $SHRUNK_APP"
+  "$adb" shell am instrument -w -r -e class "${names#,}" "$SHRUNK_APP/$RUNNER" | tr -d '\r' | tee "$output"
+  ended="$(ended_tests "$output" | LC_ALL=C sort)"
+  # "<" was selected and did not pass, ">" is what ended otherwise.
+  diff <(echo "$selected") <(echo "$ended") >&2 || die "not exactly the selected tests ran and passed (see $output)"
+  if grep -q "Process crashed\|INSTRUMENTATION_FAILED\|INSTRUMENTATION_ABORTED" "$output" \
+      || ! grep -qx "INSTRUMENTATION_CODE: -1" "$output"; then
+    die "the run did not end well (see $output)"
+  fi
+  log "passed: exactly the $(wc -l <<< "$selected") selected tests"
+}
+
 # --- The account against a testnet ---------------------------------------------------------------------------------
 
 TESTNET_APP="app.pubky.mobile.debug"
@@ -451,7 +509,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -459,6 +517,7 @@ case "$command" in
   start) cmd_start "$@" ;;
   instrument) cmd_instrument "$@" ;;
   instrument-self) cmd_instrument_self "$@" ;;
+  features) cmd_features "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
   shows) cmd_shows "$@" ;;
@@ -466,6 +525,6 @@ case "$command" in
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac
