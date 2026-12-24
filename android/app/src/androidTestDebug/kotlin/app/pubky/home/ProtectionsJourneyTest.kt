@@ -93,12 +93,17 @@ class ProtectionsJourneyTest {
         waitFor { count(TestTags.AVATAR_PICTURE, media) + count(TestTags.AVATAR_BLURRED, media) > 0 }
         assertEquals(emptyList<String>(), pictureRequests().filter { path -> hidden.any { it in path } })
 
+        // Nor is anything asked about its link.
+        fun askedAbout() = synchronized(nexus.links.requests) { nexus.links.requests.count { "hidden.example.com" in it } }
+        assertEquals(0, askedAbout())
+
         // A tap shows the post and does not open it; the repost shows it too.
         scrollTo(moderated)
         inCard(TestTags.POST_MODERATED, moderated).performClick()
         waitFor { count(TestTags.POST_MODERATED, moderated) == 0 }
         assertTrue(exists(TestTags.SCREEN_HOME))
         assertTrue(spoken(moderated).any { it.startsWith(SyntheticNexus.HIDDEN_TEXT) })
+        waitFor { askedAbout() == 1 }
         scrollTo(repost)
         assertEquals(0, count(TestTags.POST_MODERATED, repost))
         assertTrue(spoken(repost).any { it.startsWith(SyntheticNexus.HIDDEN_TEXT) })

@@ -204,6 +204,12 @@ object ComposeRules {
         }
     }
 
+    /** The id of the video a YouTube address names, as it is written, as case matters in it; null for any other address (iOS `youTubeVideoID`). */
+    fun youTubeVideoId(address: String): String? {
+        val host = ADDRESS.find(address)?.groupValues?.get(2)?.lowercase(Locale.ROOT)
+        return if (host in YOUTUBE_HOSTS) YOUTUBE.firstNotNullOfOrNull { it.find(address)?.groupValues?.get(1) } else null
+    }
+
     /**
      * The labels of the hashtags [content] shows, each once and as it is stored. A hashtag that is no valid label, for which
      * [stored] is null, stays a plain hashtag.
@@ -266,10 +272,10 @@ object ComposeRules {
 
     /** Web `extractYouTubeVideoId`: an id is 11 characters, no more and no fewer. */
     private val YOUTUBE = listOf(
-        "youtube\\.com/watch\\?v=[a-zA-Z0-9_-]{11}(?:[&#]|$)",
-        "youtu\\.be/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
-        "youtube(?:-nocookie)?\\.com/embed/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
-        "youtube\\.com/(?:shorts|live|v)/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
+        "youtube\\.com/watch\\?v=([a-zA-Z0-9_-]{11})(?:[&#]|$)",
+        "youtu\\.be/([a-zA-Z0-9_-]{11})(?:[?&#]|$)",
+        "youtube(?:-nocookie)?\\.com/embed/([a-zA-Z0-9_-]{11})(?:[?&#]|$)",
+        "youtube\\.com/(?:shorts|live|v)/([a-zA-Z0-9_-]{11})(?:[?&#]|$)",
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     /** Web `extractVimeoVideoId`. The names of channels and groups ignore case there, the rest does not. */

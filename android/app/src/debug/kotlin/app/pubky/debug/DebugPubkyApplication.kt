@@ -55,7 +55,7 @@ import java.io.File
  * is so on its homeserver.
  */
 class DebugPubkyApplication : PubkyApplication() {
-    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true, withLongArticles = true) }
+    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true, withLongArticles = true, withLinks = true) }
 
     /** Where the composer over the synthetic feed publishes to: a map in this process. */
     val scriptedWrites: ScriptedWrites by lazy { ScriptedWrites() }

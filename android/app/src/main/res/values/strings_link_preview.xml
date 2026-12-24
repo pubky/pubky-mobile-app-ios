@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a listener hears for the card of a post's web link (iOS LinkPreviewView). -->
+    <string name="link_preview_a11y_loading">Loading link preview</string>
+    <!-- The page's title and its host, or the host alone. -->
+    <string name="link_preview_a11y_page">Link preview: %1$s</string>
+    <string name="link_preview_a11y_image">Image link: %1$s</string>
+    <string name="link_preview_a11y_link">Link: %1$s</string>
+</resources>

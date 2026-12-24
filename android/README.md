@@ -24,7 +24,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   its pictures, which open in a full-screen viewer, its videos and audio, which play, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
   its reading view (see [Articles and collections](#articles-and-collections)). The same screens show the real
-  feed of a [real account](#real-account-debug), under its own mutes and blur setting. Link previews are missing.
+  feed of a [real account](#real-account-debug), under its own mutes and blur setting. A post's
+  first web link has a card (see [Link previews](#link-previews)); players for YouTube and Vimeo, and X posts, are missing.
   The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
   in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
 - Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
@@ -107,6 +108,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/acknowledgements/` | The [licence notices](#licence-notices): their list and texts, opened from Settings. |
 | `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post or an article, the service that writes it, and the composer. Only the debug build constructs the service. |
+| `app/src/main/kotlin/app/pubky/linkpreview/` | The cards of web links: what they are asked of, what is remembered, and the card. Only the debug and benchmark builds have a source for them. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
@@ -1183,7 +1185,8 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   and a file it cannot decode, on disk and answer from there; `PictureHttp` turns every answer but 200 into a failure before
   Coil sees it, and `Pictures` removes what could not be decoded.
 - Where from: `PictureUrls.allows` lets through `https` addresses on the configured CDN's own host and port, without a user name
-  or password, and nothing else is ever asked for. `PictureHttp`'s client sends no cookie, credential or `Referer`, keeps no
+  or password, and nothing else is ever asked for but the pictures of [link previews](#link-previews), which have an allowance, a
+  client and cache entries of their own (`PictureRequest.isOfLink`). `PictureHttp`'s client sends no cookie, credential or `Referer`, keeps no
   cookie and follows no redirect, which could lead to another host.
 - Avatars: the profile's picture (`/static/avatar/…`) wherever an avatar is drawn; the initial, or the outline without a name,
   while it loads, when it fails and without one. Always hidden from accessibility services.
@@ -1230,6 +1233,36 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
 `ZoomStateTest`, `MediaOpenerTest` and `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest`, `MediaJourneyTest` and
 `MediaViewerJourneyTest` (emulator). Pinching, pulling and double-tapping by touch have no emulator test: their rules are
 `ZoomStateTest`'s.
+
+### Link previews
+
+The first web link of a post's text has a card under the post's text and attachments (`app.pubky.linkpreview`), as iOS's `LinkPreviewService` and
+`LinkPreviewView`: in every list, on a post's own screen, in a reposted post and in the parent above a reply; and a small one in the composer, for the
+post answered or quoted. A page shows its picture at 16:9, its title and its host; a link to a picture shows that picture, whole, at most 360 dp tall;
+anything else shows the host alone.
+
+- **The linked page is never fetched by the device**, also not when a lookup fails. `LinkPreviewHttp` asks the web app's proxy,
+  `GET https://pubky.app/api/og-metadata?url=…`, without cookies, a session or a pubky, with iOS's time limit of 10 seconds. It follows no
+  redirect, as one could lead to the linked site. Any answer but 200, one over 64 KB and one that is no JSON object count as a failure.
+- **Its pictures** (the page's social picture, or the linked picture) come straight from their host, as on web and iOS, so that host sees the reader's IP address.
+  `LinkPreviewHttp.allows` lets through `https` on any host, without a user name or password, and looks at each redirect before anything connects to it.
+  Avatars, covers and attachments keep to `PictureUrls.allows`: neither the allowance nor what was fetched under it is shared with them, in memory or on disk.
+- **Remembered** (`LinkPreviews`, in memory only): the 200 links used last, an hour each, and a failure for a minute. Cards that ask for one link at the same time
+  share one request, which runs on when they leave. A sign-out ends the requests and removes the answers and the pictures (`Pictures.removeAll`).
+- **Scrolling back**: the answer and the picture are read while composing, so a remembered card has its size in its first frame. A linked picture keeps the place
+  of its own shape, and a picture that could not be had is left out for a minute, so its card does not grow and shrink again.
+- **YouTube** does not describe some videos to the proxy; their cover comes from the video's id, and a title like "- YouTube" is dropped, as on iOS.
+- **A covered post has none**, and nothing is asked about its link, until the reader shows it; nor has a muted author's hidden post. An article, a collection and
+  a link into Pubky have none either.
+- **A tap** asks ["Leave Pubky?"](#leave-pubky) and does not open the post. For TalkBack the card is a phrase of the post's one item ("Link preview: title, host"),
+  and the link is among the post's actions already, as one of its text's. In the composer it is to look at only.
+- Without a `PictureSource.links` nothing is looked up and every card is its host. The synthetic feed's come from `SyntheticLinks`, in the process.
+
+Where Android departs from iOS: a domain typed alone is text ([Post text](#post-text)), so it has no card; the card's link is an action of the post's one item, where VoiceOver finds a
+button; the post quoted in the composer has the small card, where iOS draws the one of a list; the proxy's redirects are not followed and its answers are limited in size.
+
+Covered by `LinkPreviewsTest`, `LinkPicturesTest` and `PreviewedLinkTest` (JVM) and by `LinkPreviewJourneyTest`, `ProtectionsJourneyTest` and `PostCardSemanticsTest`
+(emulator). The real proxy has not been asked by any test.
 
 ### Playback
 
@@ -1400,6 +1433,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   on another host; and a malformed one.
 - The longest articles there can be (only in the debug and benchmark apps; tests ask for them with `withLongArticles`), three after post 3: 50,000 characters of text,
   10,000 one-letter list items, and 40 pictures shown 2,000 times.
+- Web links (only in the debug app; tests ask for them with `withLinks`), three posts after post 15: a page with a title and a picture, a picture, and a page nothing is
+  known of. `SyntheticLinks` stands in for the proxy and for the hosts of the pictures, behind the app's own clients, so nothing is ever asked of the network.
 - Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 21 posts between the 42. After the first post: one the
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
@@ -2338,7 +2373,8 @@ people suggested or the toolbar with "Add image", `@`, "Add article" in a new po
 - **Leaving.** Cancel and system back do the same: they ask when something would be lost, close when nothing would, and do nothing while a publish runs.
 - **What is answered, reposted or already attached is to look at only** (`ReadOnly`): one item for a listener, without links, buttons or
   focus. A moderated post is covered exactly as in a card, also from a listener, its pictures are not requested, and there is nothing to
-  reveal it with. The post a reply answers is short: three lines, four thumbnails and two files. A link in it has no card, as Android's posts have none yet.
+  reveal it with. The post a reply answers is short: three lines, four thumbnails, a video's
+  with a play triangle, and two files, and the small card of its first web link ([Link previews](#link-previews)).
 - **Suggested people**: four rows at a time and never more than half of the room above the keyboard. A flagged person's picture is blurred there
   as everywhere.
 - `@` and a person chosen go back to the text from the tag field, as on iOS.

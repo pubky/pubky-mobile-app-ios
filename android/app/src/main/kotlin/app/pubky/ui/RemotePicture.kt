@@ -27,13 +27,13 @@ sealed interface PicturePhase {
  * from the first composition on. The phase belongs to the request: when a row is reused for another picture it starts
  * over, and what the earlier one still brings goes nowhere. Without a [url], or without pictures ([LocalPictures]),
  * there is none to wait for: [PicturePhase.Failed]. A failed picture is asked for again when it next comes on screen.
- * The device's own copy is read from [file] instead.
+ * The device's own copy is read from [file] instead. [isOfLink] is the picture of a link's preview ([PictureRequest.isOfLink]).
  */
 @Composable
-fun rememberPicture(url: String?, points: Dp, file: File? = null): PicturePhase {
+fun rememberPicture(url: String?, points: Dp, file: File? = null, isOfLink: Boolean = false): PicturePhase {
     val pictures = LocalPictures.current
     val density = LocalDensity.current.density
-    val request = remember(url, points, density, file) { url?.let { PictureRequest.of(it, points.value, density, file) } }
+    val request = remember(url, points, density, file, isOfLink) { url?.let { PictureRequest.of(it, points.value, density, file, isOfLink) } }
     val shown = remember(request, pictures) { ShownPicture(startOf(request?.let { pictures?.cached(it) }, waits = request != null && pictures != null)) }
     LaunchedEffect(shown) {
         if (shown.phase == PicturePhase.Loading && request != null && pictures != null) {

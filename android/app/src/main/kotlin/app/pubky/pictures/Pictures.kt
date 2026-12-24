@@ -5,6 +5,8 @@ import android.util.LruCache
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.pubky.linkpreview.LinkPreviewSource
+import app.pubky.linkpreview.LinkPreviews
 import app.pubky.media.MediaHttp
 import app.pubky.media.MediaPlayers
 import coil3.Image
@@ -31,10 +33,16 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Where a build's pictures come from: [client] ([PictureHttp.client]) and the directory of their disk cache, which nothing else uses; and
- * [media], which fetches the videos and audio files of the same CDN.
+ * Where a build's pictures come from: [client] ([PictureHttp.client]) and the directory of their disk cache, which nothing else uses;
+ * [media], which fetches the videos and audio files of the same CDN; and [links], what the previews of web links are made of. Without it nothing
+ * is looked up, and a link's preview is its host alone.
  */
-class PictureSource(val client: OkHttpClient, val directory: File, val media: OkHttpClient = MediaHttp.client())
+class PictureSource(
+    val client: OkHttpClient,
+    val directory: File,
+    val media: OkHttpClient = MediaHttp.client(),
+    val links: LinkPreviewSource? = null,
+)
 
 /** What an account leaves of pictures on the device and in memory. */
 interface PictureStore {
@@ -47,7 +55,7 @@ interface PictureStore {
 /**
  * The app's pictures (iOS `ImageLoader`), over Coil: decoded no larger than they are drawn ([PictureRequest]), kept
  * decoded in up to [MEMORY_BYTES] and as downloaded in up to [DISK_BYTES]. Requests for the same picture at the same time
- * share one load, and requests for two sizes of it share one download. Only what [PictureUrls.allows] is ever asked for, and
+ * share one load, and requests for two sizes of it share one download. Only what [PictureRequest.isAllowed] is ever asked for, and
  * a file of the app itself is read where it is. A failure is not
  * remembered. Built once per process and directory: the disk cache's directory has one owner.
  */
@@ -58,19 +66,30 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
     /** What plays the videos and audio files the pictures stand among. */
     val players = MediaPlayers(this.context, urls, source.media)
 
-    /** The shapes of pictures seen, by address, for as long as the process lives. */
+    /** What is known of the web links in posts, beside whose pictures it is kept and removed; null looks nothing up. */
+    val linkPreviews: LinkPreviews? = source.links?.let { LinkPreviews(it.proxy) }
+
+    /** The shapes of pictures seen, by [PictureRequest.key], for as long as the process lives. */
     private val shapes = LruCache<String, Float>(SHAPES)
 
+    private val memory by lazy { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
+    private val disk by lazy { DiskCache.Builder().directory(source.directory).maxSizeBytes(DISK_BYTES).build() }
+
+    private val loader = loader(source.client)
+
+    /** For the pictures of links alone, into the same caches. */
+    private val linkLoader = source.links?.let { loader(it.pictures) }
+
     @OptIn(ExperimentalCoilApi::class)
-    private val loader: ImageLoader = ImageLoader.Builder(this.context)
+    private fun loader(client: OkHttpClient): ImageLoader = ImageLoader.Builder(context)
         // Only what is added here: no fetcher another library brings.
         .serviceLoaderEnabled(false)
-        .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
-        .diskCache { DiskCache.Builder().directory(source.directory).maxSizeBytes(DISK_BYTES).build() }
+        .memoryCache { memory }
+        .diskCache { disk }
         .components {
             add(
                 OkHttpNetworkFetcherFactory(
-                    callFactory = { source.client },
+                    callFactory = { client },
                     // The app holds no permission to ask whether it is online; a request without a network fails by itself.
                     connectivityChecker = { ConnectivityChecker.ONLINE },
                     concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() },
@@ -82,7 +101,7 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
     /** The decoded picture if it is in memory: looked up while composing, so that a row that scrolls back has it at once. */
     fun cached(request: PictureRequest): ImageBitmap? {
         if (!isAllowed(request)) return null
-        return loader.memoryCache?.get(MemoryCache.Key(request.memoryKey))?.image?.toImageBitmap()
+        return memory.get(MemoryCache.Key(request.memoryKey))?.image?.toImageBitmap()
     }
 
     /** The picture, from memory, disk or the network; null when it cannot be had now. Asking again tries again. */
@@ -91,33 +110,38 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
         return cached(request) ?: loads.load(request) { fetch(request) }
     }
 
-    /** The app's own files are given by itself alone: an address, whoever wrote it, never leads to one. */
-    private fun isAllowed(request: PictureRequest) = request.file != null || urls.allows(request.url)
+    private fun isAllowed(request: PictureRequest) = request.isAllowed(urls)
 
     override suspend fun removeAll() {
         loads.stop()
-        loader.memoryCache?.clear()
+        // After the loads, which tell it what they could not get.
+        linkPreviews?.removeAll()
+        memory.clear()
         shapes.evictAll()
         withContext(Dispatchers.IO) {
             try {
-                loader.diskCache?.clear()
+                disk.clear()
             } catch (_: IOException) {
                 // What is left was public, is found by its address alone, and gives way to newer pictures.
             }
         }
     }
 
-    override fun open() = loads.resume()
+    override fun open() {
+        linkPreviews?.open()
+        loads.resume()
+    }
 
     /** The width over the height of a picture loaded before, so that its place can be held at its own shape. */
-    fun shape(url: String): Float? = shapes.get(url)
+    fun shape(url: String, isOfLink: Boolean = false): Float? = shapes.get(PictureRequest.keyOf(url, isOfLink))
 
     private suspend fun fetch(request: PictureRequest): ImageBitmap? {
-        val result = loader.execute(
+        val asked = if (request.isOfLink) linkLoader ?: return null else loader
+        val result = asked.execute(
             ImageRequest.Builder(context)
                 .data(request.file ?: request.url)
                 .memoryCacheKey(request.memoryKey)
-                .diskCacheKey(request.url)
+                .diskCacheKey(request.key)
                 .size(request.maxPixelSize, request.maxPixelSize)
                 .scale(Scale.FIT)
                 // Never larger than it is.
@@ -126,11 +150,12 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
         )
         if (result !is SuccessResult) {
             // What cannot be decoded is on disk already, and would fail from there for ever.
-            if (request.file == null) loader.diskCache?.remove(request.url)
+            if (request.file == null) disk.remove(request.key)
+            if (request.isOfLink) linkPreviews?.lostPicture(request.url)
             return null
         }
         val image = result.image.toImageBitmap()
-        shapes.put(request.url, image.width.toFloat() / image.height)
+        shapes.put(request.key, image.width.toFloat() / image.height)
         return image
     }
 

@@ -180,6 +180,17 @@ class ComposeRulesTest {
     }
 
     @Test
+    fun aVideosIdComesOnlyFromAYouTubeAddressOfAVideo() {
+        assertEquals("CVvJp3d8xGQ", ComposeRules.youTubeVideoId("https://www.youtube.com/watch?v=CVvJp3d8xGQ"))
+        assertEquals("dQw4w9WgXcQ", ComposeRules.youTubeVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=1"))
+        assertEquals("dQw4w9WgXcQ", ComposeRules.youTubeVideoId("youtu.be/dQw4w9WgXcQ"))
+        assertEquals("it keeps its case", "aBcDeFgHiJk", ComposeRules.youTubeVideoId("https://YouTube.com/shorts/aBcDeFgHiJk"))
+        for (other in listOf("https://notyoutube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/@pubky", "https://vimeo.com/76979871")) {
+            assertEquals(other, null, ComposeRules.youTubeVideoId(other))
+        }
+    }
+
+    @Test
     fun hashtagsAreStoredOnceInOrder() {
         assertEquals(listOf("pubky", "bitcoin", "nostr"), labels("Loving #Pubky and #bitcoin, #PUBKY again #nostr"))
         assertEquals(listOf("first", "second"), labels("#first\n#second\n#first"))

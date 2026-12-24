@@ -160,7 +160,13 @@ class PostCardSemanticsTest {
             card[SemanticsActions.CustomActions].map { it.label },
         )
         assertEquals(
-            listOf("See example.com example.com example.org #tag @${shortPubky(ORIGINAL_AUTHOR.id)}", "At example.org, tel:+15550100"),
+            // The card of each post's first web link comes after its text.
+            listOf(
+                "See example.com example.com example.org #tag @${shortPubky(ORIGINAL_AUTHOR.id)}",
+                "At example.org, tel:+15550100",
+                context.getString(R.string.link_preview_a11y_link, "example.org"),
+                context.getString(R.string.link_preview_a11y_link, "example.com"),
+            ),
             card[SemanticsProperties.Text].map { it.text }.filter { "example" in it },
         )
     }

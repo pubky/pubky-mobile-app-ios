@@ -58,6 +58,8 @@ import app.pubky.home.localFile
 import app.pubky.home.mediaPhrase
 import app.pubky.home.shortPubky
 import app.pubky.home.sizeLabel
+import app.pubky.linkpreview.LinkPreviewCard
+import app.pubky.linkpreview.previewedLink
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.TimelinePost
@@ -166,6 +168,7 @@ private fun ParentBody(parent: TimelinePost, body: ShownBody?, mentionNames: Men
     }
     val listed = parent.details.attachments.orEmpty().size
     if (parent.attachments.isEmpty() && listed > 0) AttachmentCount(listed)
+    previewedLink(parent, LocalProtections.current)?.let { LinkPreviewCard(it, INERT_LINKS, isCompact = true) }
 }
 
 /** The parent's pictures and videos as small squares, four at most; how many more there are is on the last. */
@@ -184,7 +187,12 @@ private fun Thumbnails(files: List<NexusFileDetails>) {
                     .background(PubkyColors.Secondary),
             ) {
                 if (file.isVideo) {
-                    Icon(painterResource(R.drawable.ic_video), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(24.dp))
+                    Icon(
+                        painterResource(R.drawable.ic_play),
+                        contentDescription = null,
+                        tint = PubkyColors.Foreground,
+                        modifier = Modifier.testTag(TestTags.COMPOSER_PARENT_VIDEO).size(24.dp),
+                    )
                 } else {
                     Picture(rememberPicture(LocalPictures.current?.urls?.attachment(file), THUMBNAIL, localFile(file)), ContentScale.Crop, Modifier.fillMaxSize())
                 }
@@ -250,6 +258,7 @@ private fun spokenPost(post: TimelinePost, body: ShownBody?, isBlurred: Boolean)
         }
         if (body is ShownBody.Article || body is ShownBody.Collection) return@buildList
         if (post.attachments.isNotEmpty()) add(mediaPhrase(post.attachments)) else if (listed > 0) add(pluralStringResource(R.plurals.post_attachments, listed, listed))
+        previewedLink(post, LocalProtections.current)?.let { add(stringResource(R.string.link_preview_a11y_link, it.label)) }
     }.joinToString(". ")
 }
 

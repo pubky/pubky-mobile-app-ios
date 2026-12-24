@@ -107,6 +107,7 @@ object TestTags {
     const val POST_TEXT = "post.text"
     const val POST_TOMBSTONE = "post.tombstone"
     const val POST_REPOST_PREVIEW = "post.repostPreview"
+    const val POST_LINK_PREVIEW = "post.linkPreview"
 
     /** The text of the post in a preview: a reposted post's, or a parent's. */
     const val POST_PREVIEW_TEXT = "post.previewText"
@@ -379,6 +380,7 @@ object TestTags {
     const val COMPOSER_KEEP_EDITING = "composer.keepEditing"
     const val COMPOSER_PARENT = "composer.parent"
     const val COMPOSER_REPOST_PREVIEW = "composer.repostPreview"
+    const val COMPOSER_PARENT_VIDEO = "composer.parent.video"
     const val COMPOSER_EDIT_ATTACHMENTS = "composer.editAttachments"
 
     const val COMPOSER_ADD_IMAGE = "composer.photoButton"
