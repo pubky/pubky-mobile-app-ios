@@ -123,7 +123,7 @@ class NewCollectionJourneyTest {
 
         waitFor { exists(TestTags.POST_DETAIL_LIST) && exists(TestTags.COLLECTION_COVER) }
         assertTrue(shows(string(R.string.collection_created)))
-        assertTrue(shows(NAME))
+        assertTrue("the card says its name", shows(context.getString(R.string.collection_a11y_name, NAME)))
         waitFor { !exists(TestTags.COLLECTIONS_NEW_SHEET) }
         assertTrue(uploaded.isNotEmpty())
         for (picture in uploaded) assertEquals(emptyList<String>(), TestPictures.metadata(picture))
