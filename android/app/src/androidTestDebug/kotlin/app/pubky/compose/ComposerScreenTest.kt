@@ -6,6 +6,7 @@ import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
@@ -39,6 +41,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -58,6 +61,7 @@ import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.tapInPlace
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -148,6 +152,42 @@ class ComposerScreenTest {
         compose.tapInPlace(TestTags.composerTag("artx"), scrollTo = true)
         waitFor { !exists(TestTags.composerTag("artx")) }
         assertTrue(exists(TestTags.composerDerivedTag("world")))
+    }
+
+    /** They look 32 dp high, and Compose would by itself take a tap between two rows for the nearer tag. */
+    @Test
+    fun anAddedTagIsLargeEnoughToTouchAndATapBetweenTwoRowsRemovesNothing() {
+        rig = ComposerRig()
+        compose.setContent {
+            rig.Around {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp))) {
+                    WithoutDeviceKeyboard { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                }
+            }
+        }
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        // Neither leaves room for the other beside it.
+        val labels = listOf("a-long-first-label", "a-long-other-label")
+        compose.runOnUiThread {
+            for (label in labels) {
+                rig.model.tagDraft = label
+                rig.model.addTag()
+            }
+        }
+        waitFor { labels.all { exists(TestTags.composerTag(it)) } }
+        val (upper, lower) = labels.map { TestTags.composerTag(it) }
+        node(lower).performScrollTo()
+        compose.waitForIdle()
+        for (tag in listOf(upper, lower)) node(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val gap = node(lower).fetchSemanticsNode().boundsInRoot.top - node(upper).fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("$gap px between the rows", gap >= 2f)
+        node(upper).performTouchInput { click(Offset(centerX, height + gap / 2)) }
+        compose.waitForIdle()
+        assertEquals(labels, compose.runOnIdle { rig.model.explicitTags })
+        // Above what is drawn of it.
+        node(lower).performTouchInput { click(Offset(centerX, 2.dp.toPx())) }
+        waitFor { !exists(lower) }
+        assertEquals(labels.take(1), compose.runOnIdle { rig.model.explicitTags })
     }
 
     @Test
