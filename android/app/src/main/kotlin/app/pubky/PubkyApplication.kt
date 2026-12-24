@@ -30,7 +30,7 @@ open class PubkyApplication : Application() {
     private var account: AccountGraph? = null
 
     /** Builds and starts a graph of the real account, over the one [RealAccount] of the process. The caller keeps it. */
-    protected fun startRealAccount(scope: CoroutineScope): AccountGraph {
+    protected open fun startRealAccount(scope: CoroutineScope): AccountGraph {
         val real = real ?: RealAccount(this).also { real = it }
         return real.start(container, scope)
     }

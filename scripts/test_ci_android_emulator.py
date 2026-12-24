@@ -172,14 +172,14 @@ def raw_run(tests: list[tuple[str, str]], codes: dict[int, int] = {}, end: str =
     return f"{printed}INSTRUMENTATION_RESULT: stream=\n\nOK ({len(tests)} tests)\n\n\n{end}"
 
 
-class FeaturesTests(unittest.TestCase):
-    def features(self, result: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        return InstrumentTests().run_script(["features", "app-shrunk.apk"], "", result)
+class JourneysTests(unittest.TestCase):
+    def journeys(self, result: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        return InstrumentTests().run_script(["journeys", "app-shrunk.apk"], "", result)
 
     def test_the_selected_tests_run_in_the_shrunk_build(self) -> None:
         tests = feature_tests()
         self.assertEqual(len(tests), len(set(tests)))
-        completed, calls = self.features(raw_run(tests))
+        completed, calls = self.journeys(raw_run(tests))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(calls[0], "install -r -t app-shrunk.apk")
         self.assertTrue(calls[1].startswith(FEATURES_RUN) and calls[1].endswith(f" {SHRUNK_APP}/{RUNNER}"), calls[1])
@@ -200,7 +200,7 @@ class FeaturesTests(unittest.TestCase):
             "no output": "",
         }.items():
             with self.subTest(what):
-                completed, _ = self.features(result)
+                completed, _ = self.journeys(result)
                 self.assertEqual(completed.returncode, 1)
                 self.assertRegex(completed.stderr, "not exactly the selected tests ran and passed|the run did not end well")
 
@@ -253,6 +253,8 @@ class LaunchTests(unittest.TestCase):
 
 TESTNET_CLASS = "app.pubky.testnet.TestnetAccountTest"
 TESTNET_RUNNER = "app.pubky.testnet.TestnetRunner"
+APPLICATION_CLASS = "app.pubky.testnet.PubkyApplicationTest"
+APPLICATION_RUNNER = "app.pubky.testnet.ReleaseApplicationRunner"
 DEBUG_APP = "app.pubky.mobile.debug"
 
 
@@ -294,15 +296,19 @@ echo "$*" >> "$FAKE_LOG"
 case "$*" in
   devices) printf 'List of devices attached\\n%b' "$FAKE_DEVICES" ;;
   *"emu avd name") printf '%s\\r\\nOK\\r\\n' "$FAKE_AVD" ;;
-  *"pm list instrumentation") printf 'instrumentation:{DEBUG_APP}.test/{TESTNET_RUNNER} (target={DEBUG_APP})\\r\\n' ;;
+  *"pm list instrumentation")
+    for runner in {RUNNER} {TESTNET_RUNNER} {APPLICATION_RUNNER}; do
+      printf "instrumentation:%s/$runner (target=%s)\\r\\n" {DEBUG_APP}.test {DEBUG_APP} {SHRUNK_APP} {SHRUNK_APP}
+    done ;;
   *"dumpsys connectivity") printf 'Active default network: %s\\r\\n' "$FAKE_NETWORK" ;;
   *"pm clear"*) echo Success ;;
   *"pidof"*) echo gone ;;
   *"reverse --remove-all") [[ -z "$FAKE_HANGS" ]] || exec sleep 300 ;;
+  "shell am instrument"*) printf '%s\\r\\n' "$FAKE_RESULT" ;;
   *"am instrument"*)
-    call="$*"; method="${{call#*TestnetAccountTest#}}"; method="${{method%% *}}"
+    call="$*"; name="${{call#* class }}"; name="${{name%% *}}"; class="${{name%#*}}"; method="${{name#*#}}"
     code=0; [[ "$method" == "$FAKE_FAILS" ]] && code=-2
-    status="INSTRUMENTATION_STATUS: class={TESTNET_CLASS}\\nINSTRUMENTATION_STATUS: test=$method\\n"
+    status="INSTRUMENTATION_STATUS: class=$class\\nINSTRUMENTATION_STATUS: test=$method\\n"
     printf "${{status}}INSTRUMENTATION_STATUS_CODE: 1\\n${{status}}INSTRUMENTATION_STATUS_CODE: $code\\nINSTRUMENTATION_CODE: -1\\n"
     [[ "$method" != "$FAKE_EXITS" ]] || exit 42 ;;
 esac
@@ -324,6 +330,8 @@ class TestnetTests(unittest.TestCase):
         network: str = "none",
         exits: str = "",
         hangs: str = "",
+        args: tuple[str, ...] = ("testnet", "app.apk", "test.apk"),
+        result: str = "OK (100 tests)",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -350,11 +358,12 @@ class TestnetTests(unittest.TestCase):
                 "FAKE_NETWORK": network,
                 "FAKE_EXITS": exits,
                 "FAKE_HANGS": hangs,
+                "FAKE_RESULT": result,
             }
             completed = subprocess.run(
-                ["bash", str(SCRIPT), "testnet", "app.apk", "test.apk"], capture_output=True, text=True, env=env, timeout=60
+                ["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60
             )
-            self.outputs = sorted(path.name for path in (root / "out").glob("testnet-[0-9]*"))
+            self.outputs = sorted(path.name for path in (root / "out").glob("*testnet-[0-9]*"))
             return completed, log.read_text().splitlines()
 
     @staticmethod
@@ -378,10 +387,10 @@ class TestnetTests(unittest.TestCase):
         completed, calls = self.run_testnet()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         steps = self.steps(completed)
-        self.assertEqual(len(steps), 36)
+        self.assertEqual(len(steps), 38)
         self.assertTrue(all(step.startswith("PASS ") for step in steps), steps)
         self.assertEqual([call for call in calls if not call.startswith("-s emulator-5554 ")], ["devices", "ended"])
-        order = ["clear" if "pm clear" in call else call.split("TestnetAccountTest#")[1].split()[0]
+        order = ["clear" if "pm clear" in call else call.split("Test#")[1].split()[0]
                  for call in calls if "pm clear" in call or "am instrument" in call]
         self.assertEqual(order, [
             "clear", "signIn", "restoreAfterKill", "offlineThenRetry", "concurrentRefresh", "revokedWhileSignedIn",
@@ -396,7 +405,12 @@ class TestnetTests(unittest.TestCase):
             "clear", "onboardingTakesTheProfileThatIsThere", "onboardingEndsInHome", "homeAfterTheOnboarding",
             "clear", "signIn", "signOut",
             "clear", "deleteAccount",
+            "clear", "migratesOldData",
+            "clear", "theAccountOutlivesItsActivity",
         ])
+        runs = {(call.split(" class ")[1].split("#")[0], call.split()[-1]) for call in calls if "am instrument" in call}
+        self.assertEqual(runs, {(TESTNET_CLASS, f"{DEBUG_APP}.test/{TESTNET_RUNNER}"),
+                                (APPLICATION_CLASS, f"{DEBUG_APP}.test/{APPLICATION_RUNNER}")})
         ran = [step for step in order if step != "clear"]
         self.assertEqual(self.outputs, [f"testnet-{n:02d}-{step}.txt" for n, step in enumerate(ran, start=1)])
         for port in (1001, 1002, 1003, 1004):
@@ -417,13 +431,13 @@ class TestnetTests(unittest.TestCase):
             "PASS postWithFiles", "PASS lostAnswersWithFiles", "PASS refusedPostTakesItsFilesBack",
             "PASS oldFilesOfADeletedPost", "PASS onboardingTakesTheProfileThatIsThere", "PASS onboardingEndsInHome",
             "PASS homeAfterTheOnboarding",
-            "PASS signIn", "PASS signOut", "PASS deleteAccount",
+            "PASS signIn", "PASS signOut", "PASS deleteAccount", "PASS migratesOldData", "PASS theAccountOutlivesItsActivity",
         ])
 
     def test_a_passing_result_from_an_adb_that_failed_is_no_pass(self) -> None:
         completed, _ = self.run_testnet(exits="signOut")
         self.assertEqual(completed.returncode, 1)
-        self.assertEqual(self.steps(completed)[-3:], ["PASS signIn", "FAIL signOut", "PASS deleteAccount"])
+        self.assertEqual(self.steps(completed)[-5:-2], ["PASS signIn", "FAIL signOut", "PASS deleteAccount"])
 
     def test_a_device_that_hangs_does_not_keep_the_host_side_running(self) -> None:
         completed, calls = self.run_testnet(hangs="yes")
@@ -431,6 +445,22 @@ class TestnetTests(unittest.TestCase):
         self.assertLess(calls.index("ended"), calls.index("-s emulator-5554 reverse --remove-all"))
         # What comes after the call that hung.
         self.assertIn("-s emulator-5554 shell cmd connectivity airplane-mode disable", calls)
+
+    def test_the_features_are_the_journeys_and_the_testnet_run_of_the_shrunk_build(self) -> None:
+        completed, calls = self.run_testnet(args=("features", "app-shrunk.apk"), result=raw_run(feature_tests()))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len([call for call in calls if call.startswith(FEATURES_RUN)]), 1)
+        self.assertEqual(len(self.steps(completed)), 38)
+        self.assertTrue(all(name.startswith("shrunk-testnet-") for name in self.outputs), self.outputs)
+        self.assertFalse([call for call in calls if DEBUG_APP in call])
+
+    def test_a_failed_half_of_the_features_fails_them_and_the_account_is_tried_all_the_same(self) -> None:
+        # The first: a run that lost all its tests but one, and says OK.
+        for result, fails in ((raw_run(feature_tests()[:1]), ""), (raw_run(feature_tests()), "migratesOldData")):
+            with self.subTest(fails=fails):
+                completed, _ = self.run_testnet(args=("features", "app-shrunk.apk"), result=result, fails=fails)
+                self.assertEqual(completed.returncode, 1)
+                self.assertEqual(len(self.steps(completed)), 38)
 
 
 if __name__ == "__main__":

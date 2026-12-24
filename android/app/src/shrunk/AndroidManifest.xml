@@ -34,5 +34,8 @@
     <instrumentation
         android:name="app.pubky.testnet.TestnetRunner"
         android:targetPackage="${applicationId}" />
+    <instrumentation
+        android:name="app.pubky.testnet.ReleaseApplicationRunner"
+        android:targetPackage="${applicationId}" />
 
 </manifest>

@@ -1,5 +1,7 @@
 package app.pubky.testnet
 
+import android.app.Application
+import android.content.Context
 import android.os.Bundle
 import androidx.test.runner.AndroidJUnitRunner
 import app.pubky.testhooks.TestHooksNetwork
@@ -14,7 +16,7 @@ import java.net.Socket
  * with the `android-test-hooks` feature, by the property UniFFI's bindings look their library up in. That and the relay are set
  * before the application is created, so the process has never used anything else.
  */
-class TestnetRunner : AndroidJUnitRunner() {
+open class TestnetRunner : AndroidJUnitRunner() {
     lateinit var control: TestnetControl
         private set
 
@@ -31,6 +33,12 @@ class TestnetRunner : AndroidJUnitRunner() {
     }
 
     private fun Bundle.required(name: String): String = requireNotNull(getString(name)) { "no argument $name" }
+}
+
+/** As [TestnetRunner], with the application of the release build in place of the debug build's: for [PubkyApplicationTest]. */
+class ReleaseApplicationRunner : TestnetRunner() {
+    override fun newApplication(loader: ClassLoader, className: String, context: Context): Application =
+        newApplication(CountingApplication::class.java, context)
 }
 
 /** The host's control server: `src/auth/testnet/networking/device.rs` in the crate, which lists the commands. */

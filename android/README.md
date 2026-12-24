@@ -15,7 +15,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   benchmark builds show it at once, over a [synthetic feed](#synthetic-feed-debug); in the benchmark build, whose feed is only read, [Settings](#settings) and [Collections](#collections)
   are a "Coming soon" screen.
 - The [real account](#real-account): what the release and minified builds are, and the debug build on request. It signs in with a wallet, reads the real Nexus and
-  writes to its homeserver. It has not met a real wallet, the public relay or a public homeserver yet, and under R8 no more than its sign-in screen has been tried.
+  writes to its homeserver. It has not met a real wallet, the public relay or a public homeserver yet, and under R8 it runs in CI only, as part of [the features under R8](#the-features-under-r8).
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. The debug build shows them on request, over a scripted account or the real one.
 - Home's feed, a signed-in account's or, in the debug and benchmark builds, a synthetic Nexus's with a made-up viewer (see [Home feed](#home-feed)): the
@@ -29,12 +29,12 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   first web link has a card (see [Link previews](#link-previews)); players for YouTube and Vimeo, and X posts, are missing.
   The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
   in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
-- Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
-- Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
+- Hot, on the data Home reads (see [Hot](#hot)): the hot tags, the active users and the trending posts.
+- Search, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). Both are the viewer's to change.
-- Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
+- Another user's profile, on the same data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
 - The viewer's bookmarks (`app.pubky.bookmarks`): saving a post from its card, and the list of
@@ -118,13 +118,14 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/support/` | The forms to Pubky's support desk and the service that sends them. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
-| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and what a launch's extras ask for, in `app.pubky.debug`. |
-| `app/src/synthetic/` | The synthetic Nexus behind Home's feed, its pictures and its cache, also in `app.pubky.debug`. Compiled into the debug and benchmark builds only. |
+| `app/src/debug/` | The debug build, and the shrunk one its tests run in: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and what a launch's extras ask for, in `app.pubky.debug`. |
+| `app/src/synthetic/` | The synthetic Nexus behind Home's feed, its pictures and its cache, also in `app.pubky.debug`. Compiled into the debug, benchmark and shrunk builds only. |
 | `app/src/benchmark/` | The benchmark build only: `BenchmarkPubkyApplication`, whose Home shows the synthetic feed. |
+| `app/src/shrunk/`, `app/proguard-shrunk.pro` | The shrunk build's manifest and the R8 rules of its test harness ([The features under R8](#the-features-under-r8)). |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/` and `app/src/synthetic/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
-| `app/src/androidTestDebug/` | Tests on the device, most of them Compose UI tests, that need the debug build's synthetic feed or scripted account, or call code R8 would have renamed; the minified test APK leaves them out. |
+| `app/src/androidTestDebug/` | Tests on the device, most of them Compose UI tests, that need the debug build's synthetic feed or scripted account, or call code R8 would have renamed; the minified test APK leaves them out, and the shrunk build holds them. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call by name, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
@@ -330,7 +331,7 @@ checkout (and again after any change under `../rust/`):
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 | Measure performance on a running emulator | see [Performance measurements](#performance-measurements) |
 | Check which app each APK holds, the real account or the synthetic feed ([Build types](#build-types)) | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`, `checkBenchmarkSyntheticFeed`, `checkShrunkSyntheticFeed`) |
-| The features under R8: build, and run on a running emulator | `./gradlew :app:assembleShrunk`, then `../scripts/ci-android-emulator.sh features app/build/outputs/apk/shrunk/app-shrunk.apk` ([The features under R8](#the-features-under-r8)) |
+| The features under R8: build, and run | `./gradlew :app:assembleShrunk`, then `../scripts/ci-android-emulator.sh journeys app/build/outputs/apk/shrunk/app-shrunk.apk` on a running emulator; with the testnet, as CI, `features` in place of `journeys`, which needs more ([The features under R8](#the-features-under-r8)) |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `:app:assembleShrunk`, `check-test-apk` on all three and `check-apk` on the debug and minified APKs |
 
@@ -604,7 +605,7 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `proguard-test.pro`), then a cold start of the minified app that must show the real account's sign-in screen and still be running with no crash record of its own in logcat
   (`ci-android-emulator.sh launch`; `crashed`: a crash of another process on the emulator is not blamed on it), with a
   screenshot. It finds the screen from outside, by its test tag, which the app hands to the system as a resource ID (`uiautomator dump`), so no keep
-  rule is needed for it. With nothing saved the app makes no request to get there. It presses nothing: nothing past that screen has run under R8. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
+  rule is needed for it. With nothing saved the app makes no request to get there. It presses nothing: what is behind that screen runs in [the features under R8](#the-features-under-r8). `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
 - it installs the APKs `android-build` uploaded (the app's in `android-apks`, the adapter's test APKs in
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
@@ -623,13 +624,37 @@ recorded in the acceptance file.
 The journey tests are the debug build's: they need its synthetic feed and scripted accounts, and call the app by names R8 changes. So
 the `shrunk` build type compiles `src/debug/`, `src/synthetic/`, `src/androidTest/` and `src/androidTestDebug/` into the app and instruments
 itself, as `rust-adapter`'s test APK does. Release's R8, with release's rules, runs over all of it once: it sees each test as one more caller, and
-renames, inlines and removes the app's code around them. `ci-android-emulator.sh features` runs the tests its `FEATURE_TESTS` names,
-and fails unless exactly those, by the test sources, ran and passed: R8 could take a test out of the APK, and the runner would not miss it.
+renames, inlines and removes the app's code around them. `ci-android-emulator.sh features` runs the tests its `FEATURE_TESTS` names, about a
+fifth of the debug run's, and fails unless exactly those, by the test sources, ran and passed: R8 could take a test out of the APK, and the
+runner would not miss it. Then it runs every step of [the account against a testnet](#the-account-against-a-testnet), so it needs what that
+needs: the script's own emulator (`start`), `testnet-build` before it and PostgreSQL's programs. `journeys` in place of `features` runs the
+first half alone, on any emulator, with `PUBKY_EMULATOR_SDK` naming an SDK that has `platform-tools`.
+
+| Under R8 | Run by |
+|----------|--------|
+| Wallet sign-in up to the hand-off and its return, restore after a restart, refresh, sign-out, revoked grants | the testnet steps, `WalletHandoffTest`, `AuthCallbackDeliveryTest`, `AccountJourneyTest`, `RealAccountTest` |
+| The encrypted records with real Keystore keys | `EncryptedStoresKeystoreTest`, the testnet steps |
+| Migration with the crate's progress callbacks | `migratesOldData` on the testnet; the screen's stages in `MigrationScreenTest` |
+| Drafts, preferences, recent searches, read marks, migration record, profile marks | the testnet steps, and journeys of the composer, settings, search and notifications |
+| Sign-up with libphonenumber's rules, onboarding | two journeys of `SignupJourneyTest`, one of `OnboardingJourneyTest` |
+| Composer, uploads, pictures without metadata, avatars, covers, cleaned videos, playback | `ComposerJourneyTest`, `AttachmentsJourneyTest`, `PicturePreparerTest`, `DeviceAvatarToolsTest`, `CoverPickerTest`, `VideoCleanerOnDeviceTest`, four of `PlaybackJourneyTest` |
+| Saved feeds, notifications, feedback and reports, account deletion | a journey or more of each |
 
 `app/proguard-shrunk.pro` holds what release does not have: the test classes' names, constructors and JUnit-annotated members, the harness
-(`androidx.test`, JUnit, Hamcrest) and the native methods of the crate's test library. Not one rule names a class of the app or of a library it ships. If a
+(`androidx.test`, JUnit, Hamcrest), the native methods of the crate's test library and the constructor of `CountingApplication`, a test's
+application that Android makes by reflection. Not one rule names a class of the app or of a library it ships. If a
 test fails for want of such a rule, release needs the rule too, and it goes in `proguard-rules.pro`. The harness's own consumer rules add only
 the names of two coroutines classes, `AndroidDispatcherFactory` and `AndroidExceptionPreHandler`, and of the test dispatcher.
+
+What it does not prove:
+
+- that release's own APK works: R8 decides anew for each app. Code only a test calls is kept here, so a class that release drops and then
+  looks up by name is missed if a test refers to it, and code with more callers is inlined and merged less, or otherwise;
+- a fault in how release finds `Dispatchers.Main`: the names above are kept here, and the test dispatcher stands before it. The cold start of the
+  minified app covers it;
+- what is a stand-in here: Homegate, the support desk, Nexus, the wallets and, outside the testnet steps, the homeserver;
+- what `FEATURE_TESTS` leaves out, among it Hot, bookmarks, tagging and following on their screens, link previews and most layouts;
+- arm64-v8a.
 
 ## Performance measurements
 
@@ -1724,8 +1749,7 @@ is hardware-backed where the device has it.
 
 Tests: `src/test/` covers the formats, the redaction and every mapping above with a fake key source, and reads checked-in
 files made outside the app's code (`src/test/resources/session/`). `EncryptedStoresKeystoreTest`
-(`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: they have not run
-under R8. In-memory stores for other tests are in `src/test/`.
+(`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build and [under R8](#the-features-under-r8). In-memory stores for other tests are in `src/test/`.
 
 ## Grant client and session holder
 
@@ -2231,7 +2255,8 @@ where `force-stop` and `-S` do not.
 stores, Keystore, holder, preferences, `RustGrantClient` and the account's feed with its composers, overlays and drafts included,
 against a pubky homeserver that exists only for the run. The wallet and Nexus are stand-ins.
 `../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
-emulator and no other device. CI's `android-emulator` job runs it last.
+emulator and no other device. CI's `android-emulator` job runs it after the other tests of the debug build, and once more over the shrunk
+build ([The features under R8](#the-features-under-r8)).
 
 ```sh
 scripts/ci-android-emulator.sh testnet-build               # the host side; needs Rust
@@ -2293,6 +2318,8 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | … `homeAfterTheOnboarding` | A new process goes straight to Home, without the onboarding or its welcome, and writes nothing |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
 | `deleteAccount` | An account with posts, a reply, a tag, files, a bookmark, a mute, settings, a read mark and two 0.x files [deletes itself](#deleting-the-account). The homeserver is out of reach after the third file: the deletion fails, the login stays and the rest is there. The second try deletes what is left, each file once and both profiles last, and signs out. All four directories are empty, the files of another account on that homeserver are as they were, and the key signs in again, to the onboarding |
+| `migratesOldData` | An account with a follow and a post under 0.x's paths is asked before anything is copied. After the answer the crate's progress, reported on a thread of its own, reaches the app's state; both are there as social v1, the old ones stay, and the account is signed in |
+| `theAccountOutlivesItsActivity` (`PubkyApplicationTest`) | With the release build's `PubkyApplication` in place of the debug build's, and nothing saved: a recreated activity shows the account of the first, which was started once |
 
 It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. Everything about Nexus in it is simulated, the
 homeserver is a testnet, and no real wallet and no real network took part. It does not prove:
@@ -2310,7 +2337,7 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 - a deletion of an account with more files than one page of a listing (500) has, or one that Android ends in the background;
 - a post refused for another reason than that 403, such as a full storage (507), or an answer lost below the crate;
 - the shipped library file (the test library is built beside it from the same source and profile), the DHT, `https://` relays or the
-  domain fallback on a device, the minified build, arm64-v8a, or a real network and its loss.
+  domain fallback on a device, arm64-v8a, or a real network and its loss.
 
 ## Writing posts
 

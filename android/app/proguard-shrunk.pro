@@ -17,6 +17,9 @@
 -keep class org.junit.** { *; }
 -keep class junit.** { *; }
 -keep class org.hamcrest.** { *; }
+# ReleaseApplicationRunner has Android make this one from its class, a constructor call R8 does not see: without the rule it is
+# left abstract and without a constructor.
+-keep,allowobfuscation class app.pubky.testnet.CountingApplication { <init>(); }
 # The crate's test library: the native symbols spell this class and its methods.
 -keepclasseswithmembers class app.pubky.testhooks.TestHooksNetwork {
     native <methods>;
