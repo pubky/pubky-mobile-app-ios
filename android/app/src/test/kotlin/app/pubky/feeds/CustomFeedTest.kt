@@ -47,6 +47,7 @@ class CustomFeedTest {
         val kinds = mapOf(
             "note" to FeedKind.POSTS, "short" to FeedKind.POSTS, "article" to FeedKind.ARTICLES, "long" to FeedKind.ARTICLES,
             "collection" to FeedKind.COLLECTIONS, "image" to FeedKind.IMAGES, "video" to FeedKind.VIDEOS, "link" to FeedKind.LINKS, "file" to FeedKind.FILES,
+            "IMAGE" to FeedKind.IMAGES, "Note" to FeedKind.POSTS, "Short" to FeedKind.POSTS, "LONG" to FeedKind.ARTICLES,
         )
         for ((raw, kind) in kinds) assertEquals(raw, kind, filter(content = raw).kind)
     }

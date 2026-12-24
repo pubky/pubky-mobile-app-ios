@@ -618,6 +618,9 @@ on disk. That first time also fails the run if the flings did not move the list.
 | `scrollHome` | 5 times, in a new process: five flings down Home | `frameDurationCpuMs`, `frameOverrunMs`, and the memory in use afterwards (`memory…LastKb`) |
 | `openAndScrollTheLongestText`, `…LongestList`, `…MostPictures` | 5 times each, in a new process: a tap on the article's card in Home, then five flings down it. 50,000 characters, 10,000 list items, 40 pictures shown 2,000 times | the same |
 
+Home has the tab strip of the [saved feeds](#saved-feeds) since #210, as users see it, so its scroll figures from before are not
+directly comparable with later ones.
+
 There are no budgets yet. They are set after the first real run, from its numbers. **An emulator's numbers are not a
 phone's**: it runs on the Mac's processor, graphics and disk. They can show that one commit is slower than another on the
 same Mac and image, not how the app feels on a mid-range phone; budgets for that need a phone, and there is none.

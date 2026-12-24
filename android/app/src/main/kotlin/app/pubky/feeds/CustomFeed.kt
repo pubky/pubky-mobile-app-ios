@@ -48,12 +48,15 @@ data class CustomFeedConfig(
                 else -> FeedReach.ALL
             },
             sort = if (sort.lowercase() == "popularity") FeedSort.POPULARITY else FeedSort.RECENT,
-            kind = content?.let { stored -> FeedKind.entries.firstOrNull { it.kind == v1Kind(stored) } } ?: FeedKind.ALL,
+            kind = content?.let(::contentKind) ?: FeedKind.ALL,
             tags = tags.orEmpty(),
         )
 
     override fun toString(): String = "CustomFeedConfig(<redacted>)"
 }
+
+/** The kind a stored `content` names, in any case and by its 0.x name too (iOS `PostKind(wireValue:)`); null when it is not known. */
+private fun contentKind(stored: String): FeedKind? = v1Kind(stored.lowercase()).let { kind -> FeedKind.entries.firstOrNull { it.kind == kind } }
 
 /** A feed the viewer saved, on any client (iOS `CustomFeed`): private, so it says nothing of itself. */
 @Immutable
