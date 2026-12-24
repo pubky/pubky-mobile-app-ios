@@ -342,40 +342,59 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertEquals(emptyList<TimelinePost>(), bookmarks.onTop(Bookmarks.bookmarksFilter(), emptyList()))
     }
 
-    /** The sign-out comes while the homeserver still lists what is saved, or while Nexus answers for the first ids of many. */
+    /**
+     * The sign-out comes while the homeserver still lists what is saved, or during any of the requests that load it: two for the saved posts,
+     * then their authors and 0.x files, then the originals of the reposts among them with their authors and files.
+     */
     @Test
-    fun noBookmarkIsAskedOfNexusAfterASignOut() {
-        for (isListed in listOf(false, true)) {
+    fun nothingOfTheBookmarksIsAskedOfNexusAfterASignOut() {
+        val steps = listOf("posts", "posts", "users", "files", "posts", "users", "files")
+        val friend = Fixtures.AUTHOR_B
+        fun file(author: String) = "pubky://$author/pub/pubky.app/files/0034A0X7NJ52G"
+        nexus.knowsFiles = true
+        nexus.postsById = { asked ->
+            Answer.Body(
+                asked.joinToString(",", "[", "]") {
+                    val (author, id) = it.split(':')
+                    val reposted = if (id == "SAVED1") "pubky://$friend/pub/social/v1/posts/ORIGINAL" else null
+                    Fixtures.postJson(author, id, indexedAt = 1, attachments = listOf(file(author)), reposted = reposted)
+                },
+            )
+        }
+        for (step in 0..steps.size + 1) {
             onProcess { process ->
                 val session = restore(process, session())
                 val urls = (1..NexusPolicy.BY_IDS_CHUNK + 1).map { FakeSocialObjects().bookmarkUrl(PUBKY, "pubky://$AUTHOR/pub/social/v1/posts/SAVED$it") }
                 val listing = CompletableDeferred<Unit>()
                 session.listing = { directory -> listing.await().let { urls.filter { it.startsWith(directory) } } }
-                nexus.postsById = { asked -> Answer.Body(asked.joinToString(",", "[", "]") { Fixtures.postJson(AUTHOR, it.substringAfter(':'), indexedAt = 1) }) }
                 val feed = checkNotNull(process.feed)
                 val bookmarks = checkNotNull(feed.composers?.bookmarks)
-                val late = process.scope.async {
+                nexus.requests.clear()
+                fun asked() = nexus.requests.map { it.url.substringBefore("/by_ids").substringAfterLast('/') }
+                nexus.hold { nexus.requests.size == step }
+                val load = process.scope.async {
                     runCatching {
                         feed.reader.read { repository, epoch ->
                             repository.fetchBookmarked(Bookmarks.bookmarksFilter(), bookmarks.addresses(), PUBKY, epoch = epoch)
                         }
                     }
                 }
+                if (step > 0) listing.complete(Unit)
                 runCurrent()
-                nexus.hold { true }
-                if (isListed) listing.complete(Unit)
-                runCurrent()
-                val before = nexus.requests.size
-                assertEquals(if (isListed) 1 else 0, nexus.requests.count { "posts/by_ids" in it.url })
+                if (step > steps.size) {
+                    assertEquals("all of them, when nobody signs out", steps, asked())
+                    assertTrue("${load.await()}", load.await().isSuccess)
+                    return@onProcess
+                }
+                assertEquals(steps.take(step), asked())
 
                 process.graph.engine.signOut()
                 runCurrent()
                 listing.complete(Unit)
                 nexus.releaseHeld()
                 runCurrent()
-                assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
-                assertEquals("nothing more is asked", emptyList<String>(), nexus.requests.drop(before).map { it.url })
-                nexus.requests.clear()
+                assertTrue("${load.await()}", load.await().exceptionOrNull() is NexusException.Cancelled)
+                assertEquals("nothing more is asked after request $step", steps.take(step), asked())
             }
         }
     }
