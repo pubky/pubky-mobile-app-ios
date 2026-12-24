@@ -77,6 +77,20 @@ class PostMenuTest {
     }
 
     @Test
+    fun onlySomebodyElsesLivePostCanBeReported() {
+        val theirs = nexusPost("1", FRIEND)
+        assertTrue(entries(theirs).canReport)
+        assertFalse("the viewer's own", entries(nexusPost("1")).canReport)
+        assertFalse("the viewer's own plain repost", entries(nexusPost("1", content = "", original = theirs)).canReport)
+        assertFalse("no viewer, no report", entries(theirs, viewer = null).canReport)
+        assertFalse("a deleted one", entries(theirs, isDeleted = true).canReport)
+        for ((kind, content) in listOf("long" to article, "collection" to collection)) {
+            val other = envelope(content, kind).let { it.copy(post = it.post.copy(details = it.details.copy(author = FRIEND))) }
+            assertTrue("whatever its kind", entries(other).canReport)
+        }
+    }
+
+    @Test
     fun onlyWhatTheComposerWritesCanBeEdited() {
         for (kind in listOf("short", "note", "link", "video", "image", "file", "long", "article")) assertTrue(kind, entries(nexusPost("1", kind = kind)).canEdit)
         for (kind in listOf("collection", "one of tomorrow's")) assertFalse(kind, entries(nexusPost("1", kind = kind)).canEdit)
@@ -93,7 +107,9 @@ class PostMenuTest {
     fun itSaysWhatItOffers() {
         assertEquals(R.string.post_a11y_menu_edit_delete, entries(nexusPost("1")).spoken)
         assertEquals(R.string.post_a11y_menu_delete, entries(locked(nexusPost("1"))).spoken)
-        assertEquals(R.string.post_a11y_menu_copy, entries(nexusPost("1", FRIEND)).spoken)
+        assertEquals(R.string.post_a11y_menu_report, entries(nexusPost("1", FRIEND)).spoken)
+        assertEquals(R.string.post_a11y_menu_copy, entries(nexusPost("1", FRIEND)).copy(canReport = false).spoken)
+        assertEquals(R.string.post_a11y_menu_copy, entries(nexusPost("1", FRIEND), viewer = null).spoken)
     }
 
     @Test

@@ -1393,7 +1393,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2384,13 +2384,14 @@ Tests: `PostActionsTest` (JVM) and `CardActionsJourneyTest` (CI's emulator).
 
 `PostMenu` (`app.pubky.home`) is iOS's: a pill beside the two others, in every list, on a post's own screen and at the end of an open article,
 and for TalkBack an action of the card. The action's label is the button's name and then iOS's hint, for what the menu offers at that moment:
-"More: Copy link or text, edit or delete this post", "More: Copy link or text, or delete this post" or "More: Copy link or text". An action has no hint of its own. It acts on the card's own post, where the pills may act on a repost's original, so deleting a repost
+"More: Copy link or text, edit or delete this post", "More: Copy link or text, or delete this post", "More: Copy link or text, or report this post" or "More: Copy link or text". An action has no hint of its own. It acts on the card's own post, where the pills may act on a repost's original, so deleting a repost
 undoes it; it is there also when that original is gone. A deleted post and a collection's card have none.
 
 - **What it offers** is `PostMenuEntries`, iOS's `PostMenuActions`: the link on pubky.app; the text, unless the post has none or its content is an
   article's or a collection's envelope; and on the viewer's own posts "Edit post" and "Delete post". A collection can be neither edited nor
   deleted. A locked post cannot be edited, as the edit would drop its lock, nor a repost whose original is not loaded. The cache has kept `lock` since
-  its first format, so no copy in it lacks one. Not there: "Report post", which has no form yet.
+  its first format, so no copy in it lacks one. On somebody else's post, of any
+  kind, "Report post" opens [its form](#reporting-a-post), where there is a support desk to send it to.
 - **After a copy** the pill shows a check for a moment, and accessibility services are told (`Announcer`). The text of a covered post is marked as
   sensitive, so that the system does not show it in its own preview.
 - **An edit** opens the composer with the text as it is now, and an article's in [its editor](#the-article-editor). It keeps the post's files and has no tags and no draft. As on iOS it shows the text of
@@ -3007,7 +3008,7 @@ Covered by `SettingsJourneyTest` and `HelpAndLegalJourneyTest` (emulator).
 
 ## Feedback
 
-"Send feedback" under Settings' FAQ opens iOS's form (`app.pubky.support`): the viewer, a field, a counter once something is typed, and Send once
+[Reporting a post](#reporting-a-post) shares all of this but what is said there. "Send feedback" under Settings' FAQ opens iOS's form (`app.pubky.support`): the viewer, a field, a counter once something is typed, and Send once
 that is more than spaces, then "Feedback Received". It is there where the viewer can write, so in the debug build only.
 
 - **What is sent** (`SupportService`) is one POST to `https://pubky.app/api/feedback`, the web app's own route, which files it in Pubky's support desk:
@@ -3027,6 +3028,19 @@ that is more than spaces, then "Feedback Received". It is there where the viewer
 Differs from iOS: it covers the screen as the composer does, where iOS has a sheet; and iOS has a second way to it, a card in its discovery drawer, which Android does not have.
 
 Tests: `SupportServiceTest`, `SupportFormTest`, `SupportTest` and `ScriptedSupportTest` (JVM); `FeedbackJourneyTest` and `HelpAndLegalJourneyTest` (CI's emulator).
+
+### Reporting a post
+
+"Report post" in the "More" menu of somebody else's post opens iOS's form: one of web's nine issues, then the reason, then "Report Sent" (`ReportModel`).
+
+- **What is sent** is one POST to `https://pubky.app/api/report` with `{pubky, postUrl, issueType, reason, name}`; `postUrl` is the link the menu copies. Without an answer the form says
+  "Could not submit report. Try again.".
+- **Copyright Infringement** sends nothing. The form closes and `https://pubky.app/copyright` opens as any other link does, so after "Leave Pubky?" unless that is turned off.
+- **As on iOS** there is no way back from the reason to the issue, Cancel and Back throw the reason away without asking, the counter always shows, and there is neither "Report user"
+  nor a report from the viewer's own plain repost of a post.
+- **For TalkBack** the issues are radio buttons in a group named "Issue types", and the buttons of the second step are "Cancel report" and "Submit report", or "Submitting report" meanwhile. A failure and the thanks are announced.
+
+Tests: `ReportModelTest`, `PostMenuTest`, `PostActionsTest` and the four above (JVM); `ReportJourneyTest` (CI's emulator).
 
 ## Never committed
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The forms to Pubky's support desk and the ways to them, worded as iOS's FeedbackView, SupportRules and SettingsView. -->
+<!-- The forms to Pubky's support desk and the ways to them, worded as iOS's FeedbackView, ReportPostView, SupportRules, PostMenu and SettingsView. -->
 <resources>
     <string name="feedback_section">Feedback</string>
     <string name="feedback_section_detail">We\'d love to hear your thoughts on Pubky. Share your feedback with us!</string>
@@ -13,6 +13,30 @@
     <string name="feedback_discard">Discard</string>
     <string name="feedback_sent_title">Feedback Received</string>
     <string name="feedback_sent">Thank you for helping us improve Pubky.</string>
+
+    <string name="post_menu_report">Report post</string>
+    <string name="post_a11y_menu_report">More: Copy link or text, or report this post</string>
+    <string name="report_title">Report Post</string>
+    <string name="report_issue_question">What sort of issue are you reporting?</string>
+    <string name="report_a11y_issues">Issue types</string>
+    <string name="report_issue_personal_info">Personal Info Leak</string>
+    <string name="report_issue_hate_speech">Hate or Threatening Speech</string>
+    <string name="report_issue_harassment">Harassment or Targeted</string>
+    <string name="report_issue_child_abuse">Child Sexual Abuse or Exploitation</string>
+    <string name="report_issue_terrorism">Promotion of Terrorism</string>
+    <string name="report_issue_violence">Graphic or Criminal Violence</string>
+    <string name="report_issue_illegal_sales">Illegal Sales or Criminal</string>
+    <string name="report_issue_sexual_content">Non-consensual or Criminal Sexual Content</string>
+    <string name="report_issue_copyright">Copyright Infringement</string>
+    <string name="report_continue">Continue</string>
+    <string name="report_reason_request">Please describe the reason why you\'re reporting this post.</string>
+    <string name="report_reason_placeholder">Why are you reporting?</string>
+    <string name="report_a11y_cancel">Cancel report</string>
+    <string name="report_a11y_submit">Submit report</string>
+    <string name="report_a11y_submitting">Submitting report</string>
+    <string name="report_no_answer">Could not submit report. Try again.</string>
+    <string name="report_sent_title">Report Sent</string>
+    <string name="report_sent">Your report will be reviewed soon. Thank you.</string>
 
     <string name="support_cancel">Cancel</string>
     <string name="support_done">You\'re welcome!</string>

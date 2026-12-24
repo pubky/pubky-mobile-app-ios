@@ -280,6 +280,7 @@ class PostCardSemanticsTest {
             override fun menu(post: TimelinePost) = entries
             override fun edit(post: TimelinePost) = Unit
             override fun delete(post: TimelinePost) = Unit
+            override fun report(post: TimelinePost) = Unit
             override suspend fun viewer(): NexusUserDetails? = null
         }
         lateinit var view: View
@@ -300,6 +301,8 @@ class PostCardSemanticsTest {
         assertEquals("More: Copy link or text, or delete this post", said())
         compose.runOnIdle { entries = entries.copy(canDelete = false) }
         assertEquals("More: Copy link or text", said())
+        compose.runOnIdle { entries = entries.copy(canReport = true) }
+        assertEquals("More: Copy link or text, or report this post", said())
     }
 
     /** On its own screen "More links" goes through all of them, never offering more than a card may hold, and then starts over. */

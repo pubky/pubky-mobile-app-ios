@@ -6,7 +6,10 @@ import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileWriteService
 import app.pubky.session.FakeSession
 import app.pubky.session.SessionHolder
+import app.pubky.signup.HomegateRequest
+import app.pubky.signup.HomegateTransport
 import app.pubky.social.SocialWriteService
+import app.pubky.support.SupportService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -14,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -26,11 +30,11 @@ class PostActionsTest {
     @get:Rule
     val disk = TemporaryFolder()
 
-    private class Rig(private val test: TestScope, disk: TemporaryFolder) {
+    private class Rig(private val test: TestScope, disk: TemporaryFolder, support: SupportService? = null) {
         private val io = StandardTestDispatcher(test.testScheduler)
         val own = OwnPostsRig(disk.root.resolve("nexus"), io)
         private val holder = SessionHolder().also { it.install(FakeSession(VIEWER)) }
-        private val composers = Composers(
+        val composers = Composers(
             PostWriteService(holder, own.login, FakeSocialObjects()),
             own.reader,
             own.posts,
@@ -38,6 +42,7 @@ class PostActionsTest {
             test.backgroundScope,
             SocialWriteService(holder, own.login, FakeSocialObjects()),
             ProfileWriteService(holder, own.login, FakeSocialObjects()),
+            support = support,
         )
         val left = mutableListOf<PostLink.Post>()
         val actions = ComposerActions(composers, own.posts, own.reader, left::add)
@@ -96,6 +101,24 @@ class PostActionsTest {
         assertFalse(rig.own.deleted.isDeleted(mine))
         val menu = rig.actions.menu(mine)
         assertTrue("Nexus never followed: it can be deleted again, and not edited", menu.canDelete && !menu.canEdit)
+    }
+
+    @Test
+    fun somebodyElsesPostIsReportedOnlyWhereThereIsADeskForIt() = runTest {
+        val nobody = object : HomegateTransport {
+            override suspend fun execute(request: HomegateRequest) = error("nothing is sent by opening the form")
+        }
+        val without = Rig(this, disk)
+        assertFalse(without.actions.menu(original).canReport)
+        without.actions.report(original)
+        assertNull(without.composers.support)
+
+        val rig = Rig(this, disk, SupportService(nobody))
+        assertTrue(rig.actions.menu(original).canReport)
+        rig.actions.report(plainRepost)
+        assertNull("the viewer's own", rig.composers.support?.report)
+        rig.actions.report(original)
+        assertNotNull(rig.composers.support?.report)
     }
 
     /** The counts are Nexus's: those of the composer's record go on top of them once, not twice. */

@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -50,6 +51,8 @@ import app.pubky.R
 import app.pubky.compose.AVATAR
 import app.pubky.compose.ComposerField
 import app.pubky.home.REFLOW_FONT_SCALE
+import app.pubky.navigation.LocalExternalLinks
+import app.pubky.posttext.WebUrl
 import app.pubky.profile.dashedBorder
 import app.pubky.ui.Announcement
 import app.pubky.ui.Avatar
@@ -60,10 +63,16 @@ import app.pubky.ui.theme.Spacing
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 
-/** The form of [support] that is open, over the app. */
+/** The form of [support] that is open, over the app. Inside its [app.pubky.navigation.ExternalLinkGate], which a report can lead to. */
 @Composable
 fun SupportForms(support: Support) {
     support.feedback?.let { SupportWindow(R.string.feedback_title, dismiss = it::cancel) { FeedbackContent(it) } }
+    val external = LocalExternalLinks.current
+    support.report?.let { report ->
+        SupportWindow(R.string.report_title, dismiss = report::cancel) {
+            ReportContent(report, open = { address -> WebUrl.parse(address)?.let(external::open) })
+        }
+    }
 }
 
 /** A window over the whole screen, as the composer's, where iOS has a sheet: nothing behind it can be reached. System back is [dismiss]. */
@@ -87,6 +96,7 @@ internal fun SupportWindow(@StringRes title: Int, dismiss: () -> Unit, content: 
 /**
  * What is in that window: [title], after [leading] where there is room beside it, then [content], which scrolls, and [bottom] over the keyboard.
  * Split from it so that a test can size it. [said] is told to accessibility services whenever [occasion] is another.
+ * Another [page] starts at its top.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -95,7 +105,8 @@ internal fun SupportScreen(
     tag: String,
     occasion: Any?,
     said: String?,
-    leading: @Composable () -> Unit = {},
+    page: Any? = null,
+    leading: (@Composable () -> Unit)? = null,
     bottom: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -111,17 +122,19 @@ internal fun SupportScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         Announcement(occasion, said)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.s4, vertical = Spacing.s1),
-        ) {
-            leading()
-            if (!isLarge) Title(title)
+        if (leading != null || !isLarge) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.s4, vertical = Spacing.s1),
+            ) {
+                leading?.invoke()
+                if (!isLarge) Title(title)
+            }
         }
         Column(
             verticalArrangement = Arrangement.spacedBy(Spacing.s4),
-            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Spacing.s4),
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(key(page) { rememberScrollState() }).padding(Spacing.s4),
         ) {
             if (isLarge) Title(title)
             content()
