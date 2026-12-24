@@ -144,7 +144,7 @@ class AccountCopyTest {
         assertEquals(restoringCopy, statusOf(AccountState.Restoring, NotKnown))
         assertEquals(copyOf(RestoreFailure.PROFILE_NOT_CHECKED), statusOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED), NotKnown))
         assertEquals(copyOf(UnusableReason.DAMAGED), statusOf(AccountState.UnusableSession(UnusableReason.DAMAGED), NotKnown))
-        assertEquals(profileMissingCopy, statusOf(AccountState.ProfileMissing("pubky"), NotKnown))
+        assertEquals(profileMissingCopy, statusOf(AccountState.ProfileMissing(SessionLogin("pubky", 1)), NotKnown))
         assertEquals(listOf(StatusAction.RETRY, StatusAction.SIGN_OUT), profileMissingCopy.buttons.map { it.action })
         val own = listOf(
             AccountState.SignedOut(),

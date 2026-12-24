@@ -5,6 +5,7 @@ import app.pubky.account.FakeClock
 import app.pubky.account.MainLikeDispatcher
 import app.pubky.account.RestoreFailure
 import app.pubky.auth.AuthSigner
+import app.pubky.session.SessionLogin
 import app.pubky.session.StoreFailure
 import app.pubky.signup.FakeHomegate.Answer
 import kotlinx.coroutines.CompletableDeferred
@@ -296,6 +297,7 @@ class SignupTest(private val isImmediate: Boolean) {
         assertEquals(SignupStep.JOIN, rig.state.step)
         assertEquals("for the configured homeserver, not the one Homegate names", invite(now), rig.invites.saved)
         assertFalse(rig.state.isVerifying)
+        assertEquals("the digits are of no more use", "", rig.state.code)
     }
 
     @Test
@@ -449,7 +451,7 @@ class SignupTest(private val isImmediate: Boolean) {
             runCurrent()
             assertEquals("$state", SignupStep.JOIN, rig.state.step)
         }
-        rig.account.value = AccountState.ProfileMissing("synthetic")
+        rig.account.value = AccountState.ProfileMissing(SessionLogin("synthetic", 1))
         runCurrent()
         assertNull(rig.signup.state.value)
     }

@@ -5,8 +5,11 @@ import app.pubky.R
 import app.pubky.compose.ComposeRules
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.rustadapter.ProfileLinkValue
+import java.io.ByteArrayOutputStream
 import java.net.IDN
+import java.nio.charset.CharacterCodingException
 import java.util.Locale
+import kotlin.random.Random
 
 /** What is wrong with a field, in the words under it, with the limit those name. */
 data class FieldError(@param:StringRes val message: Int, val limit: Int? = null)
@@ -64,6 +67,25 @@ class ProfileFormRules(private val limits: ProfileLimits) {
 
         /** The rows of a profile that has no links. */
         val DEFAULT_LINKS = listOf(ProfileLinkValue("WEBSITE", ""), ProfileLinkValue("X (TWITTER)", ""))
+
+        /** iOS's and web's words for the name a new account is offered, in their order. */
+        val NAME_ADJECTIVES = listOf(
+            "Blue", "Red", "Green", "Golden", "Silver", "Purple", "Orange", "Pink", "Cosmic", "Bright",
+            "Swift", "Noble", "Brave", "Calm", "Bold", "Wild", "Wise", "Lucky", "Happy", "Sunny",
+            "Misty", "Rusty", "Dusty", "Frosty", "Mighty", "Gentle", "Clever", "Silent", "Ancient", "Mystic",
+        )
+        val NAME_NOUNS = listOf(
+            "Rabbit", "Fox", "Wolf", "Bear", "Eagle", "Hawk", "Owl", "Tiger", "Lion", "Panda",
+            "Koala", "Dolphin", "Falcon", "Phoenix", "Dragon", "Raven", "Sparrow", "Otter", "Badger", "Lynx",
+            "Hat", "Star", "Moon", "Sun", "Cloud", "Storm", "Wave", "Stone", "Crystal", "Flame",
+            "Frost", "Wind", "Thunder", "Shadow", "Light", "Blade", "Shield", "Crown", "Tower", "Garden",
+        )
+
+        /** "Adjective-Noun-Noun", with two nouns. */
+        fun randomName(random: Random = Random): String {
+            val first = NAME_NOUNS.random(random)
+            return "${NAME_ADJECTIVES.random(random)}-$first-${(NAME_NOUNS - first).random(random)}"
+        }
 
         private val HANDLE = Regex("@?([A-Za-z0-9_]{1,15})")
 
@@ -132,7 +154,25 @@ class ProfileFormRules(private val limits: ProfileLimits) {
                     return false
                 }
             }
-            return ascii.isNotEmpty() && ascii.replace(ESCAPE, "").all(::isHostCharacter)
+            return ascii.isNotEmpty() && ascii.replace(ESCAPE, "").all(::isHostCharacter) && isUnescapable(ascii)
+        }
+
+        /** Whether the escapes in [host], of which each is well-formed, make text. */
+        private fun isUnescapable(host: String): Boolean {
+            if ('%' !in host) return true
+            val bytes = ByteArrayOutputStream()
+            var index = 0
+            while (index < host.length) {
+                val isEscape = host[index] == '%'
+                bytes.write(if (isEscape) host.substring(index + 1, index + 3).toInt(16) else host[index].code)
+                index += if (isEscape) 3 else 1
+            }
+            return try {
+                bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                true
+            } catch (_: CharacterCodingException) {
+                false
+            }
         }
 
         private fun isHostCharacter(char: Char) = char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in HOST_MARKS

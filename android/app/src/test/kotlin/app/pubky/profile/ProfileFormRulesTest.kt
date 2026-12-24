@@ -7,9 +7,11 @@ import app.pubky.nexus.NexusUserLink
 import app.pubky.rustadapter.ProfileLinkValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** iOS `ProfileFormRulesTests`, less the random names, which are the onboarding's. */
 class ProfileFormRulesTest {
@@ -77,7 +79,7 @@ class ProfileFormRulesTest {
     fun aWebAddressNeedsAHostAndIfAnyAPortOfDigits() {
         val wellFormed = listOf(
             "https://example.com:8080/a", "https://example.com:/", "https://example.com?a:b", "https://example.com/a:b@c d", "https://sub_domain.example.",
-            "https://user:pass@example.com:443", "https://user@home@example.com", "https://ex%41mple.com", "https://münchen.example/ü", "https://例え.テスト",
+            "https://user:pass@example.com:443", "https://user@home@example.com", "https://ex%41mple.com", "https://m%C3%BCnchen.example", "https://münchen.example/ü", "https://例え.テスト",
             "https://127.0.0.1", "https://[::1]", "https://[2001:db8::1]:8443/a", "https://user@[fe80::1%25en0]/",
         )
         for (url in wellFormed) assertTrue(url, ProfileFormRules.isAllowed(url))
@@ -90,6 +92,8 @@ class ProfileFormRulesTest {
             "https://[::1", "https://[::1/a", "https://::1]/", "https://[::1]a/", "https://a[::1]/", "https://[::1]]/", "https://[a/b]", "https://[: :1]/", "https://[abc",
             // The name.
             "https://exa mple.com", "https://example.com /", "https://exa<mple.com", "https://exa\\mple.com", "https://example%zz.com", "https://mün chen.example", "httpſ://example.com",
+            // Escapes that are no UTF-8: a byte that never occurs, a lone start, a lone continuation, an overlong slash, half of a pair.
+            "https://%FF.example/", "https://a%C3.example/", "https://%A9.example/", "https://%C0%AF.example/", "https://%ED%A0%80.example/",
         )
         for (url in malformed) {
             assertFalse(url, ProfileFormRules.isAllowed(url))
@@ -131,5 +135,16 @@ class ProfileFormRulesTest {
         assertEquals("a".repeat(98) + "😀", ProfileFormRules.capped("a".repeat(98) + "😀", 100))
         assertEquals("  spaced  ", ProfileFormRules.capped("  spaced  ", 100))
         assertEquals("  sp", ProfileFormRules.capped("  spaced  ", 4))
+    }
+
+    @Test
+    fun aRandomNameIsAnAdjectiveAndTwoNounsAndFitsTheRules() {
+        for (seed in 0..200) {
+            val name = ProfileFormRules.randomName(Random(seed))
+            val (adjective, first, second) = name.split('-').also { assertEquals(name, 3, it.size) }
+            assertTrue(name, adjective in ProfileFormRules.NAME_ADJECTIVES && first in ProfileFormRules.NAME_NOUNS && second in ProfileFormRules.NAME_NOUNS)
+            assertNotEquals(name, first, second)
+            assertNull(name, rules.nameError(name))
+        }
     }
 }

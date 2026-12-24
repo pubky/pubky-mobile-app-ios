@@ -595,11 +595,14 @@ class AccountFeedTest(private val isImmediate: Boolean) {
     }
 
     @Test
-    fun nothingCanWriteWithoutAProfile() = onProcess { process ->
+    fun withoutAProfileThereIsNoFeedAndOnlyTheOnboardingCanWrite() = onProcess { process ->
         process.profile = { throw PublicReadException.NotFound() }
         val session = restore(process, session())
-        assertEquals(AccountState.ProfileMissing(PUBKY), process.graph.engine.state.value)
-        assertNothingCanWrite(process, session)
+        assertTrue(process.graph.engine.state.value is AccountState.ProfileMissing)
+        assertNull(process.feed)
+        assertNotNull(process.feeds.state.value.onboarding)
+        assertEquals(emptyList<SentWrite>(), session.writes)
+        assertTrue("and by itself it asks nobody", nexus.requests.isEmpty() && session.reads.isEmpty())
     }
 
     private fun assertNothingCanWrite(process: Process, session: FakeSession) {

@@ -14,6 +14,7 @@ import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusUser
+import app.pubky.onboarding.ingestViewer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -91,6 +92,8 @@ class ProfileViewModel(
                 return
             }
             mutableState.update { if (it.user == null) it.copy(phase = LoadPhase.Failed(error)) else it }
+            // Their own, which was not indexed when it was created: asked for again, for the next load (iOS `loadProfile`).
+            if (error is NexusException.NotFound && pubky == reader.viewer) viewModelScope.launch { reader.ingestViewer() }
         }
     }
 

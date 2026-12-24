@@ -66,6 +66,19 @@ class OwnProfile(
         onFailure = { failure = it },
     )
 
+    /** The onboarding's form, which tells it alone how a save went, while the login goes on. */
+    fun onboard(start: EditProfileModel.Start, onSaved: (EditProfileModel.Save) -> Unit, onFailure: (ProfileFailure) -> Unit) = EditProfileModel(
+        reader,
+        writes,
+        saved,
+        scope,
+        pickScope,
+        avatars,
+        start,
+        onSaved = { if (reader.isOpen) onSaved(it) },
+        onFailure = { if (reader.isOpen) onFailure(it) },
+    )
+
     /** The login has ended. A picture still being opened is dropped; a save finds out by itself. */
     fun end() = pickScope.cancel()
 }

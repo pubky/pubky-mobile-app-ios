@@ -48,6 +48,17 @@ data class ProfileLimits(
     }
 }
 
+/** What became of [ProfileWrites.create]. */
+sealed interface ProfileCreation {
+    /** The profile as it is on the homeserver now. */
+    val profile: ProfileValue
+
+    data class Created(override val profile: ProfileValue) : ProfileCreation
+
+    /** Another client was faster. Its [profile] was left alone. */
+    data class Existed(override val profile: ProfileValue) : ProfileCreation
+}
+
 /** What changes the viewer's `profile.json`. [ProfileWriteService] is the app's. */
 interface ProfileWrites {
     val limits: ProfileLimits
@@ -57,6 +68,12 @@ interface ProfileWrites {
      * they were asked for. Throws [WriteException], or [ProfileGoneException] when there is none.
      */
     suspend fun update(change: (ProfileValue) -> ProfileValue): ProfileValue
+
+    /** Stores the account's first profile, in turn with the updates, unless there is one that did not come from here. Throws [WriteException]. */
+    suspend fun create(profile: ProfileValue): ProfileCreation
+
+    /** The profile as it is stored now, null when there is none. Throws [WriteException]. */
+    suspend fun stored(): ProfileValue?
 }
 
 /**
@@ -91,6 +108,42 @@ class ProfileWriteService(
         }
         holder.write(login) { it.putText(changed.url, changed.json) }
         built { StoredProfile.read(changed.json) }
+    }
+
+    /** Every first profile sent whose answer never came, or came as a failure: finding one of them stored is no other client's work. */
+    private val sent = mutableSetOf<String>()
+
+    /**
+     * Unlike iOS and web, which send the first profile without looking, this looks right before: a pubky can get its profile on another
+     * client while the form is open here, and the write would replace all of it. Only one stored between the look and the write is still
+     * lost, as with [update]. A file that cannot be read, or not as a profile, is left alone too, and nothing is written.
+     */
+    override suspend fun create(profile: ProfileValue): ProfileCreation = oneAtATime.withLock {
+        val first = built { objects.createProfile(login.owner, profile) }
+        val json = holder.write(login) { it.getText(first.url) }
+        val next = when (json) {
+            null -> first
+            first.json if json in sent -> null
+            // The answer to an earlier try was lost, and the form has changed since.
+            in sent -> built { objects.editProfile(login.owner, json, profile) }
+            else -> return@withLock ProfileCreation.Existed(built { StoredProfile.read(json) })
+        }
+        if (next != null) {
+            val isNew = sent.add(next.json)
+            try {
+                holder.write(login) { it.putText(next.url, next.json) }
+            } catch (error: WriteException) {
+                // It cannot have landed. An earlier try of the same still may have.
+                if (isNew && error.isDefiniteRefusal) sent -= next.json
+                throw error
+            }
+        }
+        ProfileCreation.Created(built { StoredProfile.read((next ?: first).json) })
+    }
+
+    override suspend fun stored(): ProfileValue? = oneAtATime.withLock {
+        val url = built { objects.profileUrl(login.owner) }
+        holder.write(login) { it.getText(url) }?.let { json -> built { StoredProfile.read(json) } }
     }
 }
 

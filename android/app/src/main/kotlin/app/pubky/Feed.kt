@@ -5,6 +5,7 @@ import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
 import app.pubky.notifications.Notifications
+import app.pubky.onboarding.Arrival
 import app.pubky.pictures.Pictures
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.search.RecentSearchStore
@@ -39,6 +40,9 @@ class Feed(
 
     /** What others did that concerns its viewer, for the badge and the list. */
     val notifications: Notifications? = notifications?.notifications(reader, login)
+
+    /** How its Home opens, which the onboarding sets. */
+    val arrival = Arrival()
 
     /** No two feeds share it, in this process or another. */
     val id: String = UUID.randomUUID().toString()

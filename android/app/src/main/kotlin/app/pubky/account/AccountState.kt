@@ -49,10 +49,11 @@ sealed interface AccountState {
     data class Migrating(val pubky: String, val stage: MigrationStage) : AccountState
 
     /**
-     * The session is valid and migrated, and the homeserver has no `profile.json` for [pubky]: iOS `onboarding`. A holding
-     * state until Android can create a profile. [AccountEngine.retryRestore] looks again, [AccountEngine.signOut] leaves.
+     * The session is valid and migrated, and the homeserver has no `profile.json` for its account: iOS `onboarding`. The
+     * session is in the holder, and what creates the profile runs as [login]. [AccountEngine.finishOnboarding] goes on,
+     * [AccountEngine.retryRestore] looks again, [AccountEngine.signOut] leaves.
      */
-    data class ProfileMissing(val pubky: String) : AccountState
+    data class ProfileMissing(val login: SessionLogin) : AccountState
 
     /** The session is in the holder and its profile exists; authenticated calls run as [login]. */
     data class SignedIn(val login: SessionLogin) : AccountState

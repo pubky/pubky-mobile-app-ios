@@ -151,6 +151,22 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     /** The most used tags of all, for Search while nothing is typed. */
     fun hotTags(limit: Int): String = nexus("v1/tags/hot", listOf("limit" to limit.toString()))
 
+    // The onboarding
+
+    /** The month's most used tags of all. */
+    fun interestTags(limit: Int): String = nexus("v1/tags/hot", listOf("limit" to limit.toString(), "timeframe" to HotTimeframe.THIS_MONTH.wire))
+
+    /** The ids of the people to follow for [tags], whose order counts. */
+    fun starterPackIds(tags: List<String>, viewerId: String, limit: Int): String =
+        nexus("v1/stream/users/ids", listOf("source" to "starter_pack", "tags" to tags.joinToString(",")) + viewerQuery(viewerId) + ("limit" to limit.toString()))
+
+    /** The people most active this month. */
+    fun mostActiveUsers(viewerId: String, limit: Int): String =
+        nexus("v1/stream/users", listOf("source" to "influencers", "timeframe" to HotTimeframe.THIS_MONTH.wire) + viewerQuery(viewerId) + ("limit" to limit.toString()))
+
+    /** Asked with a PUT, Nexus indexes [pubky]. */
+    fun ingest(pubky: String): String = nexus("v1/ingest/$pubky")
+
     /** A page of the profile's tags, most tagged first; the user view carries only the first five. */
     fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
         nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))

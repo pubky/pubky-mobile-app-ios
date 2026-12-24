@@ -193,7 +193,7 @@ class ScriptedAccountTest {
             settle(it)
             assertEquals(SignupStep.JOIN, it.signup.state.value?.step)
             it.signup.continueWith(AuthSigner.BITKIT)
-            assertEquals(AccountState.ProfileMissing(ScriptedAccount.NEW_PUBKY), settle(it))
+            assertEquals(ScriptedAccount.NEW_PUBKY, (settle(it) as AccountState.ProfileMissing).login.owner)
             assertEquals(listOf("info", "send_code", "validate_code", "validate_code"), it.homegate.calls)
             assertNull("spent", invites.saved)
         }
@@ -225,6 +225,26 @@ class ScriptedAccountTest {
             again.start(fresh = false)
             assertEquals(ScriptedAccount.NEW_PUBKY, (settle(again) as AccountState.SignedIn).login.owner)
             again.close()
+        }
+    }
+
+    /** Which wallet has the request outlives the process, as it would on a phone: Bitkit answers with the pubky it has, Ring with a new one. */
+    @Test
+    fun bitkitStillHasItsPubkyAfterAProcessDeath() {
+        for ((signer, pubky) in listOf(AuthSigner.BITKIT to ScriptedAccount.EXISTING_PUBKY, AuthSigner.RING to ScriptedAccount.NEW_PUBKY)) {
+            runTest {
+                val first = account(AccountScript.SIGN_IN)
+                first.start(fresh = true)
+                signUp(first)
+                first.signup.continueWith(signer)
+                advanceTimeBy(1.seconds)
+                assertTrue("$signer", first.engine.state.value is AccountState.WaitingForWallet)
+                first.close()
+                val again = account(AccountScript.SIGN_IN)
+                again.start(fresh = false)
+                assertEquals("$signer", pubky, (settle(again) as AccountState.SignedIn).login.owner)
+                again.close()
+            }
         }
     }
 

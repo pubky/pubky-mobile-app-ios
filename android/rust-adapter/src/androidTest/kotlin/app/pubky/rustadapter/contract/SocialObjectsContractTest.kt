@@ -255,6 +255,16 @@ class SocialObjectsContractTest {
         assertInvalid("a status too long") { objects.editProfile(AUTHOR, stored, value.copy(status = "a".repeat(51))) }
     }
 
+    @Test
+    fun aFirstProfileIsWrittenOverNoneAndIsTheSameEachTime() {
+        val value = ProfileValue(" Olá ", bio = " Bio\n", image = null, listOf(ProfileLinkValue(" Web ", "https://example.com/")), status = null)
+        val profile = objects.createProfile(AUTHOR, value)
+        assertEquals("pubky://$AUTHOR/pub/social/v1/profile.json", profile.url)
+        assertEquals("""{"name":"Olá","bio":"Bio","image":null,"links":[{"title":"Web","url":"https://example.com/"}],"status":null}""", profile.json)
+        assertEquals(profile.json, objects.createProfile(AUTHOR, value).json)
+        assertInvalid("a name too short") { objects.createProfile(AUTHOR, value.copy(name = "ab")) }
+    }
+
     /** That the limits hold is [ValidationLimitsContractTest]'s. */
     @Test
     fun theLimitsAreTheCrates() = assertEquals(v1ValidationLimitsJson(), objects.validationLimitsJson())

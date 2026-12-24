@@ -168,6 +168,9 @@ interface SocialObjects {
     /** As [followDeletion], for [author] to mute [mutee] no longer. */
     fun muteDeletion(author: String, mutee: String): List<String>
 
+    /** [author]'s first `profile.json`, trimmed as [editProfile] does it. The same [profile] makes the same JSON. Throws [InvalidObjectException]. */
+    fun createProfile(author: String, profile: ProfileValue): ProfileObject
+
     /**
      * [author]'s `profile.json` with [profile] in it. What [storedJson], the file it replaces, holds besides is kept: every member of
      * the profile itself that the crate does not know, but not those of a single link. The crate trims the name, bio, status and link titles.
@@ -250,7 +253,11 @@ object RustSocialObjects : SocialObjects {
     override fun muteDeletion(author: String, mutee: String): List<String> =
         built { v1DeletionPaths("mute", mutee, listings = emptyList()) }.map { "pubky://$author$it" }
 
-    override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject = built {
+    override fun createProfile(author: String, profile: ProfileValue): ProfileObject = profileObject(author, storedJson = null, profile)
+
+    override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject = profileObject(author, storedJson, profile)
+
+    private fun profileObject(author: String, storedJson: String?, profile: ProfileValue): ProfileObject = built {
         val links = profile.links?.map { SpecsUserLink(it.title, it.url) }
         v1CreateUser(author, profile.name, profile.bio, profile.image, links, profile.status, storedJson).let { ProfileObject(it.url, it.json) }
     }

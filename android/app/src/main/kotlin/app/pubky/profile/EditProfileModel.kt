@@ -16,21 +16,27 @@ import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.nexus.NexusUserLink
 import app.pubky.rustadapter.ProfileLinkValue
 import app.pubky.rustadapter.ProfileValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import java.util.Locale
 
 /**
- * The Edit profile form: iOS `EditProfileModel` in its `.edit` mode. The name, the bio, the links and the avatar of the viewer, filled in
+ * The form of the viewer's own profile: iOS `EditProfileModel`. The Edit profile screen's, and the onboarding's, which also creates the
+ * profile ([Start]). The name, the bio, the links and the avatar of the viewer, filled in
  * once ([load]) from what Nexus and this login know of them, and checked as they are typed.
  *
  * [save] sends only what differs from what the form was filled in with, made to the profile as it is on the homeserver by then
  * ([ProfileWrites.update]): what another client changed since stays. The avatar goes up before that, and stays there when the profile is
  * then refused, as on web and iOS; the next try sends the same file.
+ *
+ * In the onboarding the form is not done with after a save: it goes on as an edit of what was just stored. Its first save creates the
+ * profile ([ProfileWrites.create]); one that is there by then is shown in the form instead, and what was typed is dropped.
  *
  * It works in [scope], the login's, so a save goes on when the screen is left or rebuilt, and reports through [onSaved] or [onFailure].
  * Once the login has ended nothing more is written, shown or told. Whoever shows the form calls [leave] when it is gone for good. On the
@@ -48,9 +54,47 @@ class EditProfileModel internal constructor(
     private val pickScope: CoroutineScope,
     /** Null leaves the avatar as it is. */
     private val avatars: AvatarTools?,
-    private val onSaved: () -> Unit,
+    private val start: Start = Start.Edit,
+    private val onSaved: (Save) -> Unit,
     private val onFailure: (ProfileFailure) -> Unit,
 ) {
+    /** How the form begins. */
+    sealed interface Start {
+        /** Filled in from Nexus. */
+        data object Edit : Start
+
+        /** The account has no profile: a random name, or what was [typed] before the app was killed. Nothing is read. */
+        data class Create(val typed: Typed? = null) : Start
+
+        /**
+         * The onboarding goes on after the app was killed, and the account has a profile: filled in from the homeserver, which Nexus may be
+         * behind. [wasCreated] tells whether it was known to be the onboarding's own by then. If not it may be that of a save whose answer
+         * nobody got, or another client's.
+         */
+        data class Resume(val typed: Typed, val wasCreated: Boolean) : Start
+    }
+
+    /** What was typed and not saved; null for what is as the profile has it. */
+    @Serializable
+    data class Typed(
+        val name: String? = null,
+        val bio: String? = null,
+        /** Title and address of each row. */
+        val links: List<Pair<String, String>>? = null,
+        val removesAvatar: Boolean = false,
+    ) {
+        override fun toString(): String = "Typed(<redacted>)"
+    }
+
+    /** What a save, or the look at the profile before one, came to. */
+    enum class Save {
+        CREATED,
+        UPDATED,
+
+        /** The account got its profile elsewhere. It is in the form now, and nothing was written. */
+        EXISTED,
+    }
+
     /** What the form says of the avatar. */
     sealed interface Avatar {
         /** What the profile has, or none. */
@@ -65,6 +109,7 @@ class EditProfileModel internal constructor(
     /** What the button that saves says. */
     enum class SubmitText(@param:StringRes val text: Int) {
         SAVE(R.string.edit_profile_save),
+        CONTINUE(R.string.onboarding_continue),
         SAVING(R.string.edit_profile_saving),
         UPLOADING_AVATAR(R.string.edit_profile_uploading_avatar),
         SAVING_PROFILE(R.string.edit_profile_saving_profile),
@@ -129,10 +174,20 @@ class EditProfileModel internal constructor(
     private var rowIds = 0
     private var hasLeft = false
 
-    var submitText by mutableStateOf(SubmitText.SAVE)
+    private val isOnboarding = start != Start.Edit
+    private val idleText = if (isOnboarding) SubmitText.CONTINUE else SubmitText.SAVE
+
+    /** Whether the next save makes the account's first profile. */
+    var isCreating by mutableStateOf(start is Start.Create)
         private set
 
-    /** Also after a save that worked: the form is done with then. */
+    /** Another each time the form was filled in: fields that keep their own text start anew with it. */
+    var fillings by mutableIntStateOf(0)
+        private set
+    var submitText by mutableStateOf(idleText)
+        private set
+
+    /** Also after a save that worked, but in the onboarding: the form is done with then. */
     var isSaving by mutableStateOf(false)
         private set
     var isSaved by mutableStateOf(false)
@@ -159,14 +214,44 @@ class EditProfileModel internal constructor(
             is Avatar.Picked -> true
         }
 
+    /** Whether a save would change the profile the form was filled in with, or its fields are not as they were. Never while there is none. */
+    val isDirty: Boolean
+        get() {
+            val seed = seed ?: return false
+            val isPictureChanged = avatar is Avatar.Picked || (avatar == Avatar.Removed && !seed.image.isNullOrEmpty())
+            return name != seed.name || bio != seed.bio || links.map { it.link } != ProfileFormRules.rowsOf(seed) || isPictureChanged
+        }
+
+    /** What the form goes on from after the app was killed, until the profile stored now was looked at: only that says whose it is. */
+    val unresolved: Start.Resume? get() = (start as? Start.Resume)?.takeIf { phase != LoadPhase.Loaded }
+
+    /** What is to outlive the process. A picked picture does not: its file is gone with the next start, as an attachment's is. */
+    val typed: Typed
+        get() {
+            // Killed again before it was filled in.
+            if (phase != LoadPhase.Loaded) return unresolved?.typed ?: Typed()
+            val seed = seed
+            val rows = links.map { it.link }
+            return Typed(
+                name = name.takeIf { it != seed?.name },
+                bio = bio.takeIf { it != seed?.bio },
+                links = rows.takeIf { seed == null || it != ProfileFormRules.rowsOf(seed) }?.map { it.title to it.url },
+                removesAvatar = avatar == Avatar.Removed && seed != null,
+            )
+        }
+
     /** Fills the form in, once: a second call never writes over what was typed. After a failure it takes [retry]. */
     fun load() {
         if (phase != LoadPhase.Idle || loading?.isActive == true) return
+        if (start is Start.Create) return fillInNew(start.typed)
         phase = LoadPhase.Loading
         loading = scope.launch {
             try {
+                if (start is Start.Resume) return@launch resume(start)
                 // This login's own save is newer than what Nexus may have.
                 fillIn(saved.shown(details()))
+            } catch (error: WriteException) {
+                phase = if (reader.isOpen) LoadPhase.Failed(NexusException.Network(error)) else LoadPhase.Idle
             } catch (error: NexusException) {
                 phase = if (error is NexusException.Cancelled) LoadPhase.Idle else LoadPhase.Failed(error)
             }
@@ -196,8 +281,60 @@ class EditProfileModel internal constructor(
         name = details.name
         bio = details.bio
         links = ProfileFormRules.rowsOf(details).map(::row)
+        fillings += 1
         phase = LoadPhase.Loaded
     }
+
+    private fun fillInNew(typed: Typed?) {
+        name = typed?.name ?: ProfileFormRules.randomName()
+        bio = typed?.bio.orEmpty()
+        links = (typed?.links?.map { (title, url) -> ProfileLinkValue(title, url) } ?: ProfileFormRules.DEFAULT_LINKS).map(::row)
+        fillings += 1
+        phase = LoadPhase.Loaded
+    }
+
+    /** [Start.Resume]. What was typed goes over the profile as it is now, unless that may be another client's. */
+    private suspend fun resume(from: Start.Resume) {
+        val stored = writes.stored()
+        if (!reader.isOpen) return
+        if (stored == null) {
+            // Deleted meanwhile: there is one to create again.
+            isCreating = true
+            return fillInNew(from.typed)
+        }
+        saved.record(stored, SavedProfile.Picture.Unchanged)
+        fillInFrom(stored)
+        val typed = from.typed
+        if (!from.wasCreated) {
+            if (!isWhatWasTyped(stored, typed)) onSaved(Save.EXISTED)
+            return
+        }
+        typed.name?.let(::typeName)
+        typed.bio?.let(::typeBio)
+        typed.links?.let { rows -> links = rows.map { (title, url) -> row(ProfileLinkValue(title, url)) } }
+        if (typed.removesAvatar) removeAvatar()
+        fillings += 1
+    }
+
+    /** Whether [stored] is what a save of [typed] would have made, but for its picture. */
+    private fun isWhatWasTyped(stored: ProfileValue, typed: Typed): Boolean {
+        val rows = typed.links.orEmpty().map { (title, url) -> ProfileLinkValue(title, url) }
+        return stored.name == ComposeRules.trimmed(typed.name.orEmpty()) && stored.bio.orEmpty() == ComposeRules.trimmed(typed.bio.orEmpty()) &&
+            stored.links.orEmpty() == ProfileFormRules.saved(rows)
+    }
+
+    /** The form as an edit of what the homeserver has. */
+    private fun fillInFrom(stored: ProfileValue) = fillIn(
+        NexusUserDetails(
+            id = viewer,
+            name = stored.name,
+            bio = stored.bio.orEmpty(),
+            image = stored.image,
+            links = stored.links.orEmpty().map { NexusUserLink(it.title, it.url) },
+            status = stored.status,
+            indexedAt = 0,
+        ),
+    )
 
     private fun row(link: ProfileLinkValue) = Row(rowIds++, link)
 
@@ -326,16 +463,16 @@ class EditProfileModel internal constructor(
     /** Checks everything, then saves what was changed. Whether that began. */
     fun save(): Boolean {
         val seed = seed
-        if (!canSubmit || seed == null) return false
+        if (!canSubmit || (seed == null && !isCreating)) return false
         val draft = checked() ?: return false
         isSaving = true
         submitText = SubmitText.SAVING
-        val changes = changes(draft, seed)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val failure = failureOf { write(changes) }
+            var save = Save.UPDATED
+            val failure = failureOf { save = if (isCreating || seed == null) create(draft) else write(changes(draft, seed)) }
             if (failure == null) {
-                isSaved = true
-                onSaved()
+                if (isOnboarding) goOn() else isSaved = true
+                onSaved(save)
             } else {
                 isSaving = false
                 submitText = SubmitText.TRY_AGAIN
@@ -346,14 +483,41 @@ class EditProfileModel internal constructor(
         return true
     }
 
-    private suspend fun write(changes: Changes) {
-        val picked = (avatar as? Avatar.Picked)?.picture
-        val isRemoved = avatar == Avatar.Removed
+    /** The form is ready for its next save. */
+    private fun goOn() {
+        isSaving = false
+        submitText = idleText
+    }
+
+    private suspend fun upload(picked: PreparedAttachment?): String? {
         val uploaded = picked?.let {
             submitText = SubmitText.UPLOADING_AVATAR
             checkNotNull(avatars).upload(it)
         }
         submitText = SubmitText.SAVING_PROFILE
+        return uploaded
+    }
+
+    /** The first profile, without a status. A picture that no profile names stays on the homeserver when there is one already. */
+    private suspend fun create(draft: Draft): Save {
+        val picked = (avatar as? Avatar.Picked)?.picture
+        val image = upload(picked)
+        val creation = writes.create(ProfileValue(draft.name, draft.bio, image, draft.links, status = null))
+        val isOurs = creation is ProfileCreation.Created
+        if (!isOurs) removePicked()
+        record(creation.profile, picked.takeIf { isOurs }, isRemoved = false)
+        if (reader.isOpen) {
+            isCreating = false
+            avatar = Avatar.Unchanged
+            fillInFrom(creation.profile)
+        }
+        return if (isOurs) Save.CREATED else Save.EXISTED
+    }
+
+    private suspend fun write(changes: Changes): Save {
+        val picked = (avatar as? Avatar.Picked)?.picture
+        val isRemoved = avatar == Avatar.Removed
+        val uploaded = upload(picked)
         val stored = writes.update { published ->
             published.copy(
                 name = changes.name ?: published.name,
@@ -363,6 +527,11 @@ class EditProfileModel internal constructor(
             )
         }
         record(stored, picked, isRemoved)
+        if (isOnboarding && reader.isOpen) {
+            avatar = Avatar.Unchanged
+            fillInFrom(stored)
+        }
+        return Save.UPDATED
     }
 
     /** From here on the picture's file is [saved]'s. */
@@ -380,16 +549,18 @@ class EditProfileModel internal constructor(
         write()
         null
     } catch (_: ProfileGoneException) {
-        R.string.edit_profile_failed
+        failedText
     } catch (_: PreparationException) {
-        R.string.edit_profile_failed
+        failedText
     } catch (error: WriteException) {
         when {
             error is WriteException.NotSignedIn -> R.string.edit_profile_failed_session
             error is WriteException.TryAgain && error.status == 403 -> R.string.edit_profile_failed_forbidden
-            else -> R.string.edit_profile_failed
+            else -> failedText
         }
     }
+
+    private val failedText: Int get() = if (isCreating) R.string.onboarding_profile_failed else R.string.edit_profile_failed
 
     /** What the fields hold, or null after an error was put under each that is wrong. */
     private fun checked(): Draft? {

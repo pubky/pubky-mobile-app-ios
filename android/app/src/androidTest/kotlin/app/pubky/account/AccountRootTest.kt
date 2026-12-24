@@ -127,7 +127,7 @@ class AccountRootTest {
             AccountState.Migrating("pubky", MigrationStage.Confirm) to TestTags.SCREEN_MIGRATION,
             AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE) to TestTags.SCREEN_RESTORE_FAILED,
             AccountState.UnusableSession(UnusableReason.UNSUPPORTED) to TestTags.SCREEN_UNUSABLE_SESSION,
-            AccountState.ProfileMissing("pubky") to TestTags.SCREEN_PROFILE_MISSING,
+            AccountState.ProfileMissing(SessionLogin("pubky", 1)) to TestTags.SCREEN_PROFILE_MISSING,
             AccountState.SignedIn(SessionLogin("pubky", 1)) to TestTags.SCREEN_HOME,
         )
         for ((at, screen) in screens) {
@@ -269,7 +269,7 @@ class AccountRootTest {
         assertAbsent(TestTags.statusButton(StatusAction.RETRY.name))
         press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
 
-        go(AccountState.ProfileMissing("pubky"))
+        go(AccountState.ProfileMissing(SessionLogin("pubky", 1)))
         compose.onNodeWithTag(TestTags.STATUS_TITLE).assertTextEquals(text(R.string.profile_missing_title))
         press(TestTags.statusButton(StatusAction.RETRY.name))
         press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
@@ -317,7 +317,7 @@ class AccountRootTest {
         compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_TITLE).assert(announced)
         compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_DETAIL).assert(announced)
 
-        go(AccountState.ProfileMissing("pubky"))
+        go(AccountState.ProfileMissing(SessionLogin("pubky", 1)))
         compose.onNodeWithTag(TestTags.SCREEN_PROFILE_MISSING)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, text(R.string.profile_missing_title)))
         compose.onNodeWithTag(TestTags.STATUS_TITLE).assert(heading)
@@ -344,7 +344,7 @@ class AccountRootTest {
     @Test
     fun systemBackLeavesTheAppAndAnswersNothing() {
         show()
-        for (at in listOf(AccountState.SignedOut(), waiting(AuthSigner.RING), AccountState.ProfileMissing("pubky"))) {
+        for (at in listOf(AccountState.SignedOut(), waiting(AuthSigner.RING), AccountState.ProfileMissing(SessionLogin("pubky", 1)))) {
             go(at)
             // Nothing here takes it, so it goes to the system, which leaves the app.
             assertFalse("$at", compose.runOnUiThread { compose.activity.onBackPressedDispatcher.hasEnabledCallbacks() })
@@ -365,7 +365,7 @@ class AccountRootTest {
 
         val status = listOf(TestTags.STATUS_TITLE, TestTags.STATUS_BODY, TestTags.STATUS_NOTE)
         val buttons = listOf(StatusAction.RETRY, StatusAction.SIGN_OUT).map { TestTags.statusButton(it.name) }
-        for (at in listOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT), AccountState.ProfileMissing("pubky"))) {
+        for (at in listOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT), AccountState.ProfileMissing(SessionLogin("pubky", 1)))) {
             go(at)
             for (tag in status) {
                 compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()

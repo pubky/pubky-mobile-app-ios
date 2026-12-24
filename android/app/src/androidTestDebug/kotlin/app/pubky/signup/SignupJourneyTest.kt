@@ -62,7 +62,7 @@ class SignupJourneyTest {
         press(TestTags.JOIN_RING)
         // The account has no profile yet, and onboarding is not built.
         waitFor(TestTags.SCREEN_PROFILE_MISSING)
-        compose.runOnIdle { assertEquals(AccountState.ProfileMissing(ScriptedAccount.NEW_PUBKY), account.engine.state.value) }
+        compose.runOnIdle { assertEquals(ScriptedAccount.NEW_PUBKY, (account.engine.state.value as? AccountState.ProfileMissing)?.login?.owner) }
         assertCalls("info", "send_code", "validate_code", "validate_code")
         compose.runOnIdle { assertEquals(listOf(AuthSigner.RING.packages.first()), account.opened) }
     }
