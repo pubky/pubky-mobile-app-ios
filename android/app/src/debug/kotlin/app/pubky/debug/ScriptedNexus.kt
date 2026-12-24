@@ -31,7 +31,7 @@ class ScriptedNexus(context: Context, nexus: SyntheticNexus) {
     private val pictures = Pictures(
         context,
         PictureUrls(SyntheticNexus.CONFIGURATION, CrateV1MediaNames),
-        PictureSource(nexus.pictures.client, File(directory, "pictures"), nexus.media.client),
+        PictureSource(nexus.pictures.client, File(directory, "pictures"), nexus.media.client, nexus.links.source),
     )
 
     /** For one account, whose [composers] write for it; the one before has ended. */

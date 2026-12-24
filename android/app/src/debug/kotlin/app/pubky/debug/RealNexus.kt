@@ -3,6 +3,7 @@ package app.pubky.debug
 import android.content.Context
 import app.pubky.account.AccountFeed
 import app.pubky.compose.Composers
+import app.pubky.linkpreview.LinkPreviewHttp
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
@@ -37,7 +38,7 @@ class RealNexus(context: Context, transport: NexusTransport = OkHttpNexusTranspo
     private val pictures = Pictures(
         context,
         PictureUrls(NexusConfiguration.PRODUCTION, CrateV1MediaNames),
-        PictureSource(PictureHttp.client(), File(context.cacheDir, PICTURE_DIRECTORY_NAME)),
+        PictureSource(PictureHttp.client(), File(context.cacheDir, PICTURE_DIRECTORY_NAME), links = LinkPreviewHttp.source()),
     )
 
     /** For one account graph, whose [composers] write for it; the one before has ended. */

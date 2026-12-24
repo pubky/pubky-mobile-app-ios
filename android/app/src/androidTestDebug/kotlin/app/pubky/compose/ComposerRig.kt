@@ -28,7 +28,7 @@ import java.util.UUID
 internal class ComposerRig(opened: ComposerRig.() -> ComposeContext = { ComposeContext.Post }) {
     val target = checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext)
     private val cacheRoot = File(target.cacheDir, "composer-${UUID.randomUUID()}")
-    val nexus = SyntheticNexus(latencyMillis = 0, withProtected = true)
+    val nexus = SyntheticNexus(latencyMillis = 0, withProtected = true, withLinks = true)
     private val container = AppContainer(syntheticHomeFeed(cacheRoot, nexus))
     private val feed = checkNotNull(container.feed(target))
     private val scope = MainScope()

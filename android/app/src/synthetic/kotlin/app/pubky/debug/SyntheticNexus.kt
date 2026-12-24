@@ -92,6 +92,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * With [withLongArticles] (the debug app) three articles as long as an article may be follow post 3: one of [LONG_ARTICLE_LENGTH] characters of
  * text, one of [LONG_ARTICLE_ITEMS] short list items, and one that shows its [LONG_ARTICLE_FILES] pictures [LONG_ARTICLE_PICTURES] times.
  *
+ * What is known of web links, and their pictures, is [links]'. With [withLinks] (the debug app) three posts follow post 15: a link to a page
+ * with a title and a picture, a link to a picture, and one that nothing is known of.
+ *
  * Hot: [SyntheticHot] has the tags and people of every reach and timeframe, and the posts are the feed's most popular ones. What is hot of all
  * time takes [SLOW] times as long as anything else, so that another choice can overtake it.
  *
@@ -118,6 +121,8 @@ class SyntheticNexus(
     private val withProtected: Boolean = false,
     /** Whether the feed holds the three longest articles ([LONG_ARTICLES]). */
     private val withLongArticles: Boolean = false,
+    /** Whether the feed holds a post for each kind of link preview. */
+    private val withLinks: Boolean = false,
 ) : NexusTransport {
     /** Which requests fail, as a network failure would. Counters are per source instance and thread-safe. */
     class Script(
@@ -187,8 +192,12 @@ class SyntheticNexus(
     /** Where the videos and audio files of posts come from. */
     val media = SyntheticMedia(latencyMillis, { isOffline }) { path -> fileAt(path)?.extension }
 
+    /** Where the previews of web links come from. */
+    val links = SyntheticLinks(latencyMillis) { isOffline }
+
     private val feed: List<NexusPost> = buildFeed().let { posts ->
-        val more = (if (withProtected) protectedPosts() else emptyList()) + if (withLongArticles) longArticles() else emptyList()
+        val more = (if (withProtected) protectedPosts() else emptyList()) + (if (withLongArticles) longArticles() else emptyList()) +
+            if (withLinks) linkPosts() else emptyList()
         if (more.isEmpty()) posts else (posts + more).sortedByDescending { it.details.indexedAt }
     }
 
@@ -843,6 +852,15 @@ class SyntheticNexus(
         },
     )
 
+    private fun linkPosts(): List<NexusPost> = after(
+        15,
+        listOf(
+            post(ADA, postId(LINK_TO_PAGE), 0, "An invented page: ${SyntheticLinks.PAGE}"),
+            post(BO, postId(LINK_TO_PICTURE), 0, "An invented picture: ${SyntheticLinks.PICTURE}"),
+            post(CY, postId(LINK_TO_NOTHING), 0, "A page nothing is known of: ${SyntheticLinks.UNKNOWN}"),
+        ),
+    )
+
     /** [posts] in order between post [number] of the feed and the next one. */
     private fun after(number: Int, posts: List<NexusPost>): List<NexusPost> = posts.mapIndexed { index, post ->
         post.copy(details = post.details.copy(indexedAt = base - number * STEP_MILLIS - (index + 1) * STEP_MILLIS / (posts.size + 1)))
@@ -1123,6 +1141,11 @@ class SyntheticNexus(
 
             Thanks for reading, #synthetic readers.
         """.trimIndent()
+
+        // The posts of [withLinks], for [postId].
+        const val LINK_TO_PAGE = 661
+        const val LINK_TO_PICTURE = 662
+        const val LINK_TO_NOTHING = 663
 
         // The posts of [withLongArticles], for [postId].
         const val LONG_TEXT = 651

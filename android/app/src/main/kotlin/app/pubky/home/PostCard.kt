@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.R
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.linkpreview.LinkPreviewCard
+import app.pubky.linkpreview.previewedLink
 import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.nexus.EmbeddedPost
@@ -101,6 +103,8 @@ fun PostCard(
  * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags opens and closes their panel ([PostTags]). Elsewhere all three are plain figures. The
  * save pill opens the "Save post" sheet ([app.pubky.bookmarks.SaveSheet]).
  *
+ * Its first web link has a card of its own under the rest ([LinkPreviewCard]). That link is among the actions its text brings, so the card adds none.
+ *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
  *
@@ -111,7 +115,7 @@ fun PostCard(
  * no opening of itself.
  *
  * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
- * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
+ * the date and time, the text, the reposted post (its author, date and time and text), the attachments, the link's card, each tag and the
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
@@ -251,6 +255,7 @@ private fun ShownPostCard(
             if (!blurred && article == null) {
                 if (post.attachments.isNotEmpty()) PostMedia(post.attachments, media, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
             }
+            previewedLink(post, protections, textCache)?.let { LinkPreviewCard(it, links) }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (target != null) {
@@ -505,7 +510,7 @@ internal fun RepostedPost(original: TimelinePost, mentionNames: MentionNames?, t
     val blurred = LocalProtections.current.isBlurred(original.id, original.post.tags)
     val body = if (blurred) null else shownBody(original.details, textCache)
     val embedded = remember(original) { EmbeddedPost(original.post, original.author, original.attachments) }
-    RepostPreview(embedded, now, open = null, reveal = if (blurred) ({}) else null) { PreviewBody(it, body, now, media = null, openOwner = null, mentionNames, INERT_LINKS) }
+    RepostPreview(embedded, now, open = null, reveal = if (blurred) ({}) else null) { PreviewBody(it, body, now, media = null, openOwner = null, mentionNames, INERT_LINKS, isInComposer = true) }
 }
 
 /** Draws links as links that lead nowhere. */
@@ -521,6 +526,7 @@ private fun PreviewBody(
     openOwner: (() -> Unit)?,
     mentionNames: MentionNames?,
     links: PostLinkHandler,
+    isInComposer: Boolean = false,
 ) {
     when (body) {
         is ShownBody.Collection -> CollectionCard(body.collection, post, now, openOwner)
@@ -529,6 +535,7 @@ private fun PreviewBody(
         null -> Unit
     }
     if (!body.isEnvelope && post.attachments.isNotEmpty()) PostMedia(post.attachments, media)
+    previewedLink(post, LocalProtections.current)?.let { LinkPreviewCard(it, links, isCompact = isInComposer) }
 }
 
 /** The muted surface a post inside or above another is drawn on. */
