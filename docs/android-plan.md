@@ -4,18 +4,23 @@ How the Android app gets built in this repository: eight milestones, M0 to M7, e
 depends on and what must be true before it is called done. The plan was peer reviewed on 17 December 2026 and approved
 by the maintainer on 21 December 2026.
 
-Status as of 22 December 2026: **M0 is done. M1 is in progress: M1a is merged
-([#84](https://github.com/pubky/pubky-native/pull/84)), and M1b is in progress (its slices
-[#88](https://github.com/pubky/pubky-native/pull/88), [#89](https://github.com/pubky/pubky-native/pull/89),
-[#90](https://github.com/pubky/pubky-native/pull/90), [#96](https://github.com/pubky/pubky-native/pull/96),
-[#98](https://github.com/pubky/pubky-native/pull/98) and [#101](https://github.com/pubky/pubky-native/pull/101) are
-merged; two pieces are outstanding: [#105](https://github.com/pubky/pubky-native/pull/105), open, for post bytes,
-media IDs, limits and typed errors, then a small PR for the production V1 media names and the check that Nexus decoding
-survives R8). M1 is not done when #105 merges. M2 is in progress: [#99](https://github.com/pubky/pubky-native/pull/99),
-[#100](https://github.com/pubky/pubky-native/pull/100) and [#102](https://github.com/pubky/pubky-native/pull/102) are
-merged, and the Home feed on synthetic data is in review ([#106](https://github.com/pubky/pubky-native/pull/106),
-[#107](https://github.com/pubky/pubky-native/pull/107)).** The instrumented tests run on an
-x86_64 emulator in CI and have run on an arm64-v8a emulator on a Mac
+Status as of 24 December 2026: **M0 and M1 are done. All planned code of M2 to M6 is merged, and none of the five is
+closed, because each has an exit criterion or a check by hand that is still open. M7 has begun.** What is open, all of
+it work by hand or a decision:
+
+- M2: performance budgets. The measurements exist and ran twice on 23 December 2026
+  ([#148](https://github.com/pubky/pubky-native/pull/148), [#197](https://github.com/pubky/pubky-native/pull/197),
+  [`android/README.md`](../android/README.md#performance-measurements)); no budget is set.
+- M3 and M4: Pubky Ring and Bitkit on an emulator, one at a time and together. Neither has been tried, nor the public
+  relay or a public homeserver. The checks are listed in [`android-wallet-contracts.md`](android-wallet-contracts.md).
+  M4 also repeats M2's measurements on the finished reader and composer.
+- M5: a sign-up with a real SMS code and a real wallet. Homegate is a stand-in in every test.
+- M6: a TalkBack run by hand and a second client against the real services; the parity rows without a milestone and the
+  crash reporting decision ("Still open", below).
+- For all of them: a look at the real account on an emulator, for which `android/README.md` lists the steps ("Real
+  account"), each marked not run.
+
+The instrumented tests run on an x86_64 emulator in CI, and the early ones have run on an arm64-v8a emulator on a Mac
 ([acceptance-android.md](acceptance-android.md)). Update the status table when a milestone or slice changes state.
 
 Related documents: [feature-parity.md](feature-parity.md) is the backlog (the row IDs below, such as R1 or W2, are its
@@ -42,13 +47,13 @@ wait for. [`android/README.md`](../android/README.md) has the Android layout, pi
 | Stage | What a tester can demonstrate | Depends on | Status |
 |---|---|---|---|
 | M0 · Foundation | A clean iOS build with passing checks, CI that routes by path, and a reviewed parity baseline | Approval | Done 21 December 2026 |
-| M1 · Native integration | Install on an Android emulator and exercise the shared Rust crate in a minified build | M0, a working emulator | In progress: M1a merged; M1b in progress, two pieces outstanding (#105, then V1 media names and Nexus decoding under R8) |
-| M2 · Reader preview | Browse, scroll, open threads and recover offline, including posts with older attachments | M1; fixture work can start earlier | In progress: #99, #100, #102 merged; Home feed in review (#106, #107) |
-| M3 · Returning accounts | Restore a session, migrate a legacy account and load viewer preferences safely | M1, Android wallet contract checks | Not started |
-| M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Not started |
-| M5 · New users and media | Onboard, follow, edit a profile, attach media and publish articles | M4 | Not started |
-| M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Not started |
-| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app; its features have not been tried under R8 |
+| M1 · Native integration | Install on an Android emulator and exercise the shared Rust crate in a minified build | M0, a working emulator | Done 22 December 2026 (last pieces #105 and #108) |
+| M2 · Reader preview | Browse, scroll, open threads and recover offline, including posts with older attachments | M1; fixture work can start earlier | Code merged. Open: performance budgets |
+| M3 · Returning accounts | Restore a session, migrate a legacy account and load viewer preferences safely | M1, Android wallet contract checks | Code merged; its testnet scenarios pass in CI (#139, #140). Open: both wallets on an emulator |
+| M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Code merged; writing passes against the testnet and a simulated Nexus (#168). Open: both real wallets, M2's measurements again |
+| M5 · New users and media | Onboard, follow, edit a profile, attach media and publish articles | M4 | Code merged. Open: a sign-up with a real SMS code and wallet |
+| M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Code merged and audited against the iPhone app (#234, #235). Open: TalkBack by hand, a second client, rows without a milestone, crash reporting |
+| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app, and CI runs its features after R8 in a test-only build. Open: signing, and every journey on a signed build |
 
 M2 and M3 can run in parallel and join at M4. Forecast dates from actual delivery after M2 and again after M4, not
 before.
@@ -80,7 +85,7 @@ Delivered:
 Exit criteria, met: iOS builds and its checks pass on `main`; CI routing is covered by the planner's tests. One UI test,
 `EditProfileUITests.testEditProfile`, fails intermittently on `main`; it predates this work and is not fixed.
 
-## M1 · An installable build with the shared crate (in progress)
+## M1 · An installable build with the shared crate (done)
 
 M1 is delivered in two slices so the build foundation can be reviewed without the Rust work.
 
@@ -101,7 +106,7 @@ Exit criteria, met: a clean clone builds with an empty Gradle cache (run on Linu
 planner routes Android paths to it and nowhere else. Not run when M1a closed: the Apple Silicon setup steps, and
 anything on an emulator, which was not part of M1a. Both were run later, in M1b (see below).
 
-### M1b · The Rust crate on Android (in progress)
+### M1b · The Rust crate on Android (merged)
 
 - Keep the versions pinned on `main`: Rust 1.99.1, `pubky` 0.20.0 (`pkarr` 9.0.0) and UniFFI 0.25.3. Build the crate
   for `arm64-v8a` and `x86_64` with target-scoped toolchains and generate the Kotlin bindings with the matching host
@@ -117,16 +122,15 @@ anything on an emulator, which was not part of M1a. Both were run later, in M1b 
 - Verify: ABI contents, 16 KiB ELF and APK alignment, post bytes, media IDs, limits, typed errors, cancellation and TLS
   against a controlled server.
 
-Merged so far: the crate built for both ABIs with Kotlin bindings (#88); `rust-adapter` calling it, with the TLS
-verifier initialised at start (#89); the CI emulator job (#90); symbolic links reported by `check-libs` (#96);
-coroutine cancellation bridged to `CancelToken` and UniFFI objects closed after in-flight calls (#98); real TLS
-handshakes and Rust-to-Kotlin callbacks through a test-only Rust library (#101). Still to come, in two pieces:
-#105 (open), for post bytes, media IDs, limits and typed errors; then a small PR for the production V1 media names and
-the check that Nexus decoding survives R8. M1 is done only after both. On 22 December 2026 the setup steps for Apple Silicon were run on a MacBook, and every
-instrumented test, the minified smoke test, the adapter's tests (debug and R8) and a minified cold start passed on an
-arm64-v8a emulator with 16 KiB pages (`acceptance-android.md`).
+Merged: the crate built for both ABIs with Kotlin bindings (#88); `rust-adapter` calling it, with the TLS verifier
+initialised at start (#89); the CI emulator job (#90); symbolic links reported by `check-libs` (#96); coroutine
+cancellation bridged to `CancelToken` and UniFFI objects closed after in-flight calls (#98); real TLS handshakes and
+Rust-to-Kotlin callbacks through a test-only Rust library (#101); post bytes, media IDs, limits and typed errors across
+the bindings (#105); the production V1 media names and Nexus decoding after R8 (#108). On 22 December 2026 the setup
+steps for Apple Silicon were run on a MacBook, and every instrumented test, the minified smoke test, the adapter's tests
+(debug and R8) and a minified cold start passed on an arm64-v8a emulator with 16 KiB pages (`acceptance-android.md`).
 
-Exit criteria for M1: a debug APK installs, and the minified build runs a smoke test that calls the crate, on an
+Exit criteria for M1, met: a debug APK installs, and the minified build runs a smoke test that calls the crate, on an
 Android emulator (`x86_64` in CI; `arm64-v8a` on a Mac). Where no ARM64 emulator is available, `arm64-v8a` is checked
 statically. The iOS regression checks still pass.
 
