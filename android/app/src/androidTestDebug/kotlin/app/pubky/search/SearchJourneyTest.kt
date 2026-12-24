@@ -40,6 +40,7 @@ import app.pubky.nexus.FeedReach
 import app.pubky.nexus.HotTimeframe
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -265,7 +266,7 @@ class SearchJourneyTest {
         val nexus = nexus()
         val container = container(nexus)
         val narrow = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f)
-        compose.setContent { DeviceConfigurationOverride(narrow) { PubkyTheme { PubkyApp(container = container) } } }
+        compose.setContent { DeviceConfigurationOverride(narrow) { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container = container) } } } }
         openSearch()
         val offered = TestTags.searchFoundTag(SyntheticHot.tags(null, HotTimeframe.ALL_TIME)[0].label)
         waitFor { exists(offered) }

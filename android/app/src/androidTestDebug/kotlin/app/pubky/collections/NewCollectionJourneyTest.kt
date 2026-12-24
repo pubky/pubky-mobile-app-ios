@@ -46,6 +46,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.assertTextsAreWhole
 import app.pubky.ui.assertTouchable
+import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -201,7 +202,7 @@ class NewCollectionJourneyTest {
     /** A picture of the MediaStore, a provider in another process. */
     private fun offer(bytes: ByteArray): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "cover")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "cover-${UUID.randomUUID()}")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered = it }
@@ -210,7 +211,7 @@ class NewCollectionJourneyTest {
     }
 
     private fun press(tag: String) {
-        node(tag).performScrollTo().performClick()
+        compose.tapInPlace(tag, scrollTo = true)
         compose.waitForIdle()
     }
 

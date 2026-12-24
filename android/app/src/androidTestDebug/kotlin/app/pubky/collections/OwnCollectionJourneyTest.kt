@@ -36,6 +36,7 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
 import app.pubky.post.ROW_POST
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -78,7 +79,7 @@ class OwnCollectionJourneyTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f)) {
-                PubkyTheme { PubkyApp(container, rememberNavController()) }
+                WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } }
             }
         }
         waitFor { exists(TestTags.HOME_LIST) }

@@ -50,6 +50,7 @@ import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.ArticleContent
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -291,7 +292,7 @@ class ArticleJourneyTest {
         writes.onUpload = { _, file -> uploaded += file.readBytes() }
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) }
+                WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) } }
             }
         }
         waitFor { exists(TestTags.HOME_COMPOSE) }
@@ -332,7 +333,7 @@ class ArticleJourneyTest {
 
     private fun photo(bytes: ByteArray = TestPictures.jpeg(TestPictures.marked(40, 30))): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "photo.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "photo-${UUID.randomUUID()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered += it }

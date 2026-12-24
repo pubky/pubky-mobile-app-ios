@@ -49,6 +49,7 @@ import app.pubky.post.ROW_POST
 import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -199,7 +200,7 @@ class TagJourneyTest {
     @Test
     fun aRotationWhileTheWriteIsOutLeavesItOnItsWay() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) } }
+        restoration.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) } } }
         waitFor { exists(TestTags.HOME_LIST) }
         tap(first, TestTags.POST_TAGS)
         waitFor { exists(TestTags.profileTagLabel("synthetic")) }
@@ -310,9 +311,9 @@ class TagJourneyTest {
             navigation = rememberNavController()
             view = LocalView.current
             if (size == null) {
-                PubkyTheme { PubkyApp(container, navigation) }
+                WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, navigation) } }
             } else {
-                DeviceConfigurationOverride(size) { PubkyTheme { PubkyApp(container, navigation) } }
+                DeviceConfigurationOverride(size) { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, navigation) } } }
             }
         }
         waitFor { exists(TestTags.HOME_LIST) }

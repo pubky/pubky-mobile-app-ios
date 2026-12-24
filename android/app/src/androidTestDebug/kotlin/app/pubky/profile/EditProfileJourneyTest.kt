@@ -377,7 +377,7 @@ class EditProfileJourneyTest {
     /** A picture of the MediaStore, a provider in another process. */
     private fun offer(bytes: ByteArray): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "avatar")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "avatar-${UUID.randomUUID()}")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered += it }
