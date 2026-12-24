@@ -16,16 +16,21 @@ import java.util.concurrent.atomic.AtomicInteger
 class ScriptedSupport(private val latencyMillis: Long = 600) : HomegateTransport {
     val toRefuse = AtomicInteger(0)
 
-    /** The address and the body of each message, in order, whatever came of it. */
-    val received: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
+    /** Each message, in order, whatever came of it. */
+    val received: MutableList<Message> = Collections.synchronizedList(mutableListOf())
 
     val service = SupportService(this, webUrl = "https://synthetic-web.invalid")
 
     override suspend fun execute(request: HomegateRequest): HomegateResponse {
-        received += request.url to request.body?.decodeToString().orEmpty()
+        received += Message(request.url, request.body?.decodeToString().orEmpty())
         delay(latencyMillis)
         val refuses = toRefuse.getAndUpdate { maxOf(it - 1, 0) } > 0
         return if (refuses) HomegateResponse(500, REFUSAL.encodeToByteArray()) else HomegateResponse(200, """{"message":"Success"}""".encodeToByteArray())
+    }
+
+    /** Prints nothing of who wrote what, as a failing test puts it in the log. */
+    data class Message(val url: String, val body: String) {
+        override fun toString(): String = "Message(<redacted>)"
     }
 
     private companion object {

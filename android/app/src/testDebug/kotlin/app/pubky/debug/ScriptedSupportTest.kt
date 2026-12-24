@@ -32,6 +32,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -109,8 +110,13 @@ class ScriptedSupportTest {
         form.submit()
         form.settle()
         assertTrue(form.isSent)
-        val message = "https://synthetic-web.invalid/api/feedback" to """{"pubky":"${SyntheticNexus.VIEWER.id}","comment":"Hello","name":"${SyntheticNexus.VIEWER.name}"}"""
+        val message = ScriptedSupport.Message(
+            "https://synthetic-web.invalid/api/feedback",
+            """{"pubky":"${SyntheticNexus.VIEWER.id}","comment":"Hello","name":"${SyntheticNexus.VIEWER.name}"}""",
+        )
         assertEquals(listOf(message, message), writes.support.received)
+        val printed = writes.support.received.toString()
+        for (secret in listOf("Hello", SyntheticNexus.VIEWER.id, SyntheticNexus.VIEWER.name)) assertFalse("what was sent is not printed", secret in printed)
         assertEquals(0, proxy.requestCount)
     }
 
