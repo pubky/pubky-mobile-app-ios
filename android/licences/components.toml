@@ -1,0 +1,133 @@
+# What generate.py cannot read from the inputs themselves (README.md, "Licence notices"). Everything here was read by a person
+# in the source named beside it, at the version it is pinned to: when a version moves, the generator fails until this is checked again.
+
+# Licences accepted besides those of scripts/licences/about.toml, which holds for the Rust crates and for the Gradle dependencies.
+# A dependency under any other licence fails the run.
+accept = [
+    "OFL-1.1",   # Inter Tight.
+    "BSL-1.0",   # A part of Kotlin's standard library.
+    "OLDAP-2.8", # LMDB, in the crate lmdb-master-sys.
+]
+
+# How the POMs name them. A name that is not here fails the run.
+[pom]
+"Apache-2.0" = "Apache-2.0"
+"Apache License, Version 2.0" = "Apache-2.0"
+"The Apache License, Version 2.0" = "Apache-2.0"
+"The Apache Software License, Version 2.0" = "Apache-2.0"
+"LGPL-2.1-or-later" = "LGPL-2.1-or-later"
+
+# The name shown for a Maven group. androidx groups are named after themselves; any other must be here.
+[titles]
+"com.google.guava" = "Guava"
+"com.googlecode.libphonenumber" = "libphonenumber"
+"com.squareup.okhttp3" = "OkHttp"
+"com.squareup.okio" = "Okio"
+"io.coil-kt.coil3" = "Coil"
+"net.java.dev.jna" = "Java Native Access (JNA)"
+"org.jetbrains" = "JetBrains Java Annotations"
+"org.jetbrains.kotlin" = "Kotlin"
+"org.jetbrains.kotlinx" = "Kotlin coroutines and serialization"
+"org.jspecify" = "JSpecify"
+"rustls" = "rustls-platform-verifier"
+
+# Modules of which something has to be said by hand:
+#   licence   the choice where the POM offers several, or the licence where it names none
+#   keep      licence files inside the artifact to show; drop: those not to. One that is in neither, and is not the plain Apache 2.0 text, fails.
+#   native    what the artifact's native libraries hold. An artifact with one and without this fails.
+#   parts     code or data of others inside it, with the text in texts/ that goes with it.
+
+[modules."net.java.dev.jna:jna"]
+version = "5.19.1"
+licence = "Apache-2.0" # "Apache-2.0 OR LGPL-2.1-or-later", at the user's choice (META-INF/LICENSE).
+keep = ["META-INF/LICENSE"]
+drop = ["META-INF/LGPL2.1"] # The licence not chosen.
+native = "JNA itself and libffi, linked statically."
+parts = [
+    # https://github.com/java-native-access/jna/blob/5.19.1/native/libffi/LICENSE
+    { licence = "MIT", text = "libffi.txt" },
+]
+
+[modules."androidx.graphics:graphics-path"]
+version = "1.1.0"
+native = "AndroidX's own code, Apache 2.0 like the rest (graphics/graphics-path/src/main/cpp in platform/frameworks/support)."
+
+[modules."com.squareup.okhttp3:okhttp-android"]
+version = "5.5.1"
+parts = [
+    # assets/PublicSuffixDatabase.list. The notice OkHttp keeps beside its source (okhttp/src/jvmTest/resources/okhttp3/internal/
+    # publicsuffix/NOTICE at parent-5.5.1), then https://www.mozilla.org/media/MPL/2.0/index.txt.
+    { licence = "MPL-2.0", text = "public-suffix-list.txt" },
+    # okhttp3.internal.idn's table, made from Unicode's. The head of okhttp-idna-mapping-table's IdnaMappingTable.txt at parent-5.5.1, then
+    # the Unicode License.
+    { licence = "Unicode-3.0", text = "unicode-idna.txt" },
+]
+
+[modules."org.jetbrains.kotlin:kotlin-stdlib"]
+version = "2.5.0"
+parts = [
+    # https://github.com/JetBrains/kotlin/blob/v2.5.0/license: NOTICE.txt, and what README.md lists under libraries/stdlib for the JVM besides
+    # Apache 2.0 code: kotlin.time and MathJVM.kt.
+    { licence = "Apache-2.0", text = "kotlin-NOTICE.txt" },
+    { licence = "BSD-3-Clause", text = "kotlin-threetenbp.txt" },
+    { licence = "BSL-1.0", text = "kotlin-boost.txt" },
+]
+
+[modules."org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm"]
+version = "1.11.0"
+parts = [
+    # https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/license/NOTICE.txt
+    { licence = "Apache-2.0", text = "kotlinx-coroutines-NOTICE.txt" },
+]
+
+[modules."org.jetbrains.kotlinx:kotlinx-serialization-core-jvm"]
+version = "1.13.0"
+parts = [
+    # https://github.com/Kotlin/kotlinx.serialization/blob/v1.13.0/license/NOTICE.txt
+    { licence = "Apache-2.0", text = "kotlinx-serialization-NOTICE.txt" },
+]
+
+[modules."rustls:rustls-platform-verifier"]
+version = "0.1.1"
+licence = "Apache-2.0" # Its POM names none; "MIT OR Apache-2.0" in rustls-platform-verifier's android-release-support.
+
+# Licence files below the top directory of a crate, where cargo-about does not look: code the crate bundles. One whose text the crates'
+# notices do not have already, and that is not the plain Apache 2.0 text, fails the run unless it is here.
+[crates.lmdb-master-sys]
+version = "0.2.6"
+title = "LMDB (in lmdb-master-sys)"
+licence = "OLDAP-2.8"
+files = ["lmdb/libraries/liblmdb/COPYRIGHT", "lmdb/libraries/liblmdb/LICENSE"]
+
+[crates.ring]
+version = "0.17.14"
+title = "fiat-crypto and once_cell (in ring)"
+licence = "Apache-2.0 AND MIT"
+files = ["third_party/fiat/LICENSE", "src/polyfill/once_cell/LICENSE-MIT"]
+
+[crates.aws-lc-sys]
+version = "0.45.0"
+title = "fiat-crypto (in aws-lc-sys)"
+licence = "MIT"
+files = ["aws-lc/third_party/fiat/LICENSE"]
+
+# What no lock file names: the parts of Rust's own library linked into the app's. texts/rust-standard-library.txt was put together by hand
+# from the toolchain's share/doc/rust/COPYRIGHT-library.html (its in-tree part), rust-lang/rust's LICENSE-MIT, library/compiler-builtins/LICENSE.txt
+# and libm/LICENSE.txt at this version, and the MIT licence of each published crate the Android targets' lib/rustlib/*/lib/*.rlib name, at the
+# version in library/Cargo.lock. libgetopts is left out: only the test harness uses it.
+[rust]
+version = "1.99.1" # The channel in rust/pubky-app-specs-ffi/rust-toolchain.toml.
+licences = ["MIT", "Unicode-3.0", "Apache-2.0 WITH LLVM-exception"]
+
+# The assets the app draws with. Their texts have been in the app's assets since before this generator; they must be the same as `same`.
+[[assets]]
+title = "Inter Tight"
+licence = "OFL-1.1"
+text = "InterTight-OFL.txt"
+same = "PubkyApp/Resources/Fonts/OFL.txt"
+
+[[assets]]
+title = "Lucide"
+licence = "ISC AND MIT" # MIT for the icons derived from Feather.
+text = "Lucide-LICENSE.txt"
+same = "scripts/licences/lucide-LICENSE.txt"

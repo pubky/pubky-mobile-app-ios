@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The licence notices, named as in the iPhone's settings app. The notices themselves are in assets/licenses/. -->
+<resources>
+    <string name="acknowledgements">Acknowledgements</string>
+</resources>
