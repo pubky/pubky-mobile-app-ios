@@ -64,7 +64,7 @@ class ScriptedWrites(
         /** The post is taken and none of its tags. */
         FAIL_TAGS("failTags"),
 
-        /** The next file, of a post or an avatar, is refused. */
+        /** The next file, of a post, an avatar or a collection, is refused. */
         FAIL_UPLOAD("failUpload"),
 
         /** The next post is refused for certain, after its files were taken. */
@@ -95,7 +95,7 @@ class ScriptedWrites(
     /** For tests: sees each file as it is uploaded. */
     @Volatile var onUpload: (url: String, file: File) -> Unit = { _, _ -> }
 
-    /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached, nor an avatar picked. */
+    /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached, nor an avatar or a cover picked. */
     fun composers(
         drafts: ComposerDraftStore,
         scope: CoroutineScope,
@@ -110,7 +110,7 @@ class ScriptedWrites(
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
             bookmarkStore = BookmarkService(holder, login, objects),
-            collectionWrites = CollectionWriteService(holder, login, objects),
+            collectionWrites = CollectionWriteService(holder, login, objects, tools?.let { it.publisher::uploadAlone }),
             support = support.service,
         )
     }

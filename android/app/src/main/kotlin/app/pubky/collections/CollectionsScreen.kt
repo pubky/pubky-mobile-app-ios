@@ -30,6 +30,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -52,6 +53,7 @@ import app.pubky.home.CountCapsule
 import app.pubky.home.HomeTimelineViewModel
 import app.pubky.home.LoadPhase
 import app.pubky.home.PostCard
+import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.RefreshableList
 import app.pubky.home.anchorOf
 import app.pubky.home.messageFor
@@ -99,7 +101,7 @@ internal fun CollectionsRoute(
         feeds.values.forEach { it.onAppear() }
     }
     val deleted = LocalOwnPosts.current?.deleted
-    val rows = collectionsRows(states) { state ->
+    val rows = collectionsRows(states, canCreate = curation != null) { state ->
         val hidden = bookmarks.hidden(state.filter, state.posts)
         if (state.filter == CollectionsSection.MINE.filter(reader.viewer) && curation != null) return@collectionsRows curation.collections
         val posts = bookmarks.onTop(state.filter, state.posts) + state.posts.filterNot { it.id in hidden }
@@ -120,11 +122,12 @@ internal fun CollectionsRoute(
             ) {
                 items(rows, key = { it.key }, contentType = { it.javaClass }) { row ->
                     when (row) {
-                        is CollectionsRow.Title -> SectionHeading(row.section, holder.profile?.details)
+                        is CollectionsRow.Title -> SectionHeading(row.section, holder.profile?.details, curation)
                         CollectionsRow.BookmarksCard -> BookmarksCard(bookmarks.count(holder.profile?.counts?.bookmarks), openBookmarks)
                         is CollectionsRow.Card ->
                             PostCard(row.post, reader.viewer, now, mentionNames = feeds.getValue(row.section).mentionNames, openPost = openPost, openProfile = openProfile)
                         is CollectionsRow.Status -> SectionStatus(row)
+                        CollectionsRow.New -> if (curation != null) NewCollectionCard(curation)
                         is CollectionsRow.Empty -> Text(
                             stringResource(R.string.collections_discover_empty),
                             style = BodyStyle,
@@ -164,17 +167,23 @@ private fun KeepPlace(holder: CollectionsViewModel, listState: LazyListState, ro
     }
 }
 
-/** A section's title, the viewer's with their picture. */
+/** A section's title, the viewer's with their picture and "New". */
 @Composable
-private fun SectionHeading(section: CollectionsSection, viewer: NexusUserDetails?) {
+private fun SectionHeading(section: CollectionsSection, viewer: NexusUserDetails?, curation: CollectionCuration?) {
     val isMine = section == CollectionsSection.MINE
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
-        modifier = Modifier.fillMaxWidth().padding(top = if (isMine) 0.dp else Spacing.s3),
-    ) {
-        SectionTitle(stringResource(section.title), Modifier.weight(1f, fill = false).testTag(section.tag))
-        if (isMine) Avatar(name = viewer?.name, size = 32.dp, user = viewer)
+    // Large letters leave the button no room beside them.
+    val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2), modifier = Modifier.padding(top = if (isMine) 0.dp else Spacing.s3)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SectionTitle(stringResource(section.title), Modifier.weight(1f, fill = false).testTag(section.tag))
+            if (isMine) Avatar(name = viewer?.name, size = 32.dp, user = viewer)
+            if (isMine && curation != null && !large) NewCollectionButton(curation)
+        }
+        if (isMine && curation != null && large) NewCollectionButton(curation)
     }
 }
 

@@ -9,6 +9,7 @@ import app.pubky.bookmarks.BookmarkStore
 import app.pubky.bookmarks.Bookmarks
 import app.pubky.collections.CollectionCuration
 import app.pubky.collections.CollectionWrites
+import app.pubky.collections.CoverPicker
 import app.pubky.home.COLLECTION
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
@@ -78,7 +79,11 @@ class Composers(
 
     /** What the viewer does to their collections. */
     val collections: CollectionCuration? = collectionWrites?.let { writer ->
-        bookmarks?.let { CollectionCuration(writer, writes::delete, reader, ownPosts, it, scope) }
+        bookmarks?.let {
+            CollectionCuration(writer, writes::delete, reader, ownPosts, it, scope, tools?.let(::CoverPicker)) {
+                if (!hasEnded) notice = PublishNotice(PublishNotice.Kind.COLLECTION, someTagsFailed = false, target = null)
+            }
+        }
     }
 
     /** What the viewer changes in their own profile. */

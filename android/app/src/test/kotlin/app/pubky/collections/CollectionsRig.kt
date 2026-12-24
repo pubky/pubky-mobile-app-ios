@@ -1,5 +1,12 @@
 package app.pubky.collections
 
+import app.pubky.attachments.AttachmentIntake
+import app.pubky.attachments.AttachmentPublisher
+import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.AttachmentUploadService
+import app.pubky.attachments.OriginalPicture
+import app.pubky.attachments.PreparationException
+import app.pubky.attachments.PreparedAttachment
 import app.pubky.bookmarks.BookmarkService
 import app.pubky.bookmarks.Bookmarks
 import app.pubky.compose.FRIEND
@@ -16,6 +23,8 @@ import app.pubky.nexus.NexusPost
 import app.pubky.nexus.TimelinePost
 import app.pubky.rustadapter.CollectionValue
 import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.MediaFileDescriptor
+import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.FakeSession
@@ -24,6 +33,7 @@ import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
@@ -31,6 +41,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -117,6 +128,9 @@ internal fun collectionOf(author: String, id: String, content: String = collecti
 internal fun member(id: String, collections: Long? = null): TimelinePost =
     nexusPost(id, author = FRIEND).let { it.copy(post = it.post.copy(counts = it.post.counts.copy(collections = collections))) }
 
+/** How a JPEG begins. */
+internal val JPEG = byteArrayOf(-1, 0xD8.toByte(), -1, 0xE0.toByte())
+
 /** One login's [CollectionCuration] over the service, a homeserver that lists what it stores, and the real cache in [directory]. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CollectionsRig(directory: File, test: TestScope, val nexus: FakeNexus) {
@@ -130,8 +144,41 @@ internal class CollectionsRig(directory: File, test: TestScope, val nexus: FakeN
     val login: SessionLogin = holder.install(session)
     val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(test.testScheduler))
     val bookmarks = Bookmarks(BookmarkService(holder, login, objects), own.reader, scope) { own.time }
-    val service = CollectionWriteService(holder, login, objects)
-    val curation = CollectionCuration(service, PostWriteService(holder, login, objects)::delete, own.reader, own.posts, bookmarks, scope)
+
+    /** Where the covers are, picked and sanitized. */
+    val covers = File(directory, "covers")
+    private val scratch = AttachmentScratch(covers)
+    var preparationFailure: PreparationException.Reason? = null
+
+    /** Holds up the sanitizing, also of a pick nobody waits for any more. */
+    var preparing: suspend () -> Unit = {}
+    private val posts = PostWriteService(holder, login, objects)
+
+    /** As v1 names a file: by what is in it. */
+    private val files = object : MediaFiles {
+        override suspend fun describe(author: String, filePath: String, mimeType: String): MediaFileDescriptor {
+            val id = File(filePath).readText().filter(Char::isLetterOrDigit)
+            return MediaFileDescriptor(id, "/$id", "pubky://$author/pub/social/v1/files/$id.jpg", 1, "hash")
+        }
+    }
+    private val publisher = AttachmentPublisher(posts, AttachmentUploadService(holder, login, files), ::sanitized)
+    val service = CollectionWriteService(holder, login, objects, publisher::uploadAlone)
+
+    /** Stands in for the device's look at a GIF. */
+    var isBroken: (ByteArray) -> Boolean = { false }
+    private val picker = UnconfinedTestDispatcher(test.testScheduler).let { CoverPicker(AttachmentIntake(scratch, it, it)::accept, ::sanitized, scratch) { file -> isBroken(file.readBytes()) } }
+    var createdNotices = 0
+    val curation = CollectionCuration(service, posts::delete, own.reader, own.posts, bookmarks, scope, picker) { createdNotices += 1 }
+
+    /** Stands in for the device's decoder: "clean" and what the original said after its first bytes. */
+    private suspend fun sanitized(original: OriginalPicture): PreparedAttachment {
+        withContext(NonCancellable) { preparing() }
+        preparationFailure?.let { throw PreparationException(it) }
+        val (file, output) = scratch.create(scratch.generation, "jpg")
+        output.use { it.write("clean${original.file.readBytes().drop(JPEG.size).toByteArray().decodeToString()}".encodeToByteArray()) }
+        scratch.remove(original.file)
+        return PreparedAttachment(file, file.name, "image/jpeg", file.length())
+    }
     val overlay get() = own.posts.collections
 
     /** Nexus lists these as the viewer's collections. */
@@ -151,6 +198,9 @@ internal class CollectionsRig(directory: File, test: TestScope, val nexus: FakeN
     val put: JsonObject get() = Json.parseToJsonElement(checkNotNull(session.writes.last().text)).jsonObject
     val putContent: JsonObject get() = Json.parseToJsonElement((put["content"] as JsonPrimitive).content).jsonObject
     val putItems: List<String> get() = checkNotNull(putContent["items"]).jsonArray.map { (it.jsonObject["uri"] as JsonPrimitive).content }
+
+    /** What is on the device of all covers that were picked. */
+    val coverFiles: List<String> get() = covers.listFiles().orEmpty().map { it.readText() }
 
     /** What the last press came to, in the sheet that has to be open for that. */
     val told get() = bookmarks.notice?.message

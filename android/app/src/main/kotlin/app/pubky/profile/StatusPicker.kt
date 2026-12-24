@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
@@ -40,6 +41,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +75,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.launch
 
 /**
  * The viewer's status at the end of their own header, and what it opens to choose another: iOS `StatusPickerButton` and
@@ -118,10 +121,10 @@ private fun StatusButton(line: ProfileStatus.Line, isOpen: Boolean, open: () -> 
     }
 }
 
-/** Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss. */
+/** Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss; none of them while it [stays]. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, stays: Boolean = false, content: @Composable () -> Unit) {
     val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var isShown by remember { mutableStateOf(isOpen) }
     LaunchedEffect(isOpen) {
@@ -133,9 +136,13 @@ internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, content: @Composab
         }
     }
     if (!isOpen && !isShown) return
+    val scope = rememberCoroutineScope()
     ModalBottomSheet(
-        onDismissRequest = close,
+        // One that slid away as it began to stay comes back.
+        onDismissRequest = { if (stays) scope.launch { sheet.show() } else close() },
         sheetState = sheet,
+        sheetGesturesEnabled = !stays,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !stays, shouldDismissOnClickOutside = !stays),
         containerColor = PubkyColors.Background,
         contentColor = PubkyColors.Foreground,
         // Another window than the app's, so it says again that tags double as resource IDs.

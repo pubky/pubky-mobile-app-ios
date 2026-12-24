@@ -156,6 +156,23 @@ object TestTags {
     const val COLLECTION_DELETE_CONFIRM = "collection.deleteConfirm"
     const val COLLECTION_DELETE_CANCEL = "collection.deleteCancel"
 
+    // New Collection: its two controls on the destination, the intro and the form.
+    const val COLLECTIONS_NEW = "collections.new"
+    const val COLLECTIONS_NEW_BUTTON = "collections.newButton"
+    const val COLLECTIONS_NEW_SHEET = "collections.newSheet"
+    const val COLLECTIONS_INTRO_CONTINUE = "collections.intro.continue"
+    const val COLLECTIONS_INTRO_CANCEL = "collections.intro.cancel"
+    const val COLLECTION_FORM_NAME = "collectionForm.name"
+    const val COLLECTION_FORM_DESCRIPTION = "collectionForm.description"
+    fun collectionFormLayout(wire: String): String = "collectionForm.layout.$wire"
+    const val COLLECTION_FORM_ADD_IMAGE = "collectionForm.addImage"
+    const val COLLECTION_FORM_REMOVE_IMAGE = "collectionForm.removeImage"
+    const val COLLECTION_FORM_COVER = "collectionForm.cover"
+    const val COLLECTION_FORM_COVER_ERROR = "collectionForm.coverError"
+    const val COLLECTION_FORM_ERROR = "collectionForm.error"
+    const val COLLECTION_FORM_SAVE = "collectionForm.save"
+    const val COLLECTION_FORM_CANCEL = "collectionForm.cancel"
+
     const val BOOKMARKS_CARD = "collections.bookmarks"
     const val SCREEN_BOOKMARKS = "screen.bookmarks"
     const val BOOKMARKS_BACK = "bookmarks.back"

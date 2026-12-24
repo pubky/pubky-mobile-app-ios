@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Collections (app.pubky.collections): the iPhone app's words (`CollectionsView`, `PostDetailView`, `CollectionHeroActions`, `BookmarkCopy.collection`, `PostSaveSheet`,
-     `CollectionRules`, `CollectionWriteError`). -->
+     `CollectionRules`, `CollectionWriteError`, `NewCollectionSheet`, `NewCollectionModel`). -->
 <resources>
     <!-- The destination's sections. -->
     <string name="collections_mine">My Collections</string>
@@ -31,6 +31,33 @@
     <string name="collection_post_added">Post added to collection.</string>
     <string name="collection_post_removed">Post removed from collection.</string>
     <string name="collection_created_saved">Collection created and post saved.</string>
+
+    <!-- New Collection: its button on the destination, the first-time intro and the form. -->
+    <string name="collection_new_short">New</string>
+    <string name="collection_intro_title">Welcome to Collections</string>
+    <string name="collection_intro_text">Save posts worth keeping. Collect the best content from your network. Curate ideas, filter signal from noise, and share what matters.</string>
+    <string name="collection_intro_a11y_illustration">Collections</string>
+    <string name="collection_intro_note">Please note: collections are public and discoverable.</string>
+    <string name="collection_intro_continue">Continue</string>
+    <string name="collection_form_cancel">Cancel</string>
+    <string name="collection_form_title">Title</string>
+    <string name="collection_form_title_hint">Name your collection</string>
+    <string name="collection_form_title_required">Collection title is required.</string>
+    <string name="collection_form_description">Description</string>
+    <string name="collection_form_description_hint">What will people find here?</string>
+    <string name="collection_form_layout">Layout</string>
+    <string name="collection_layout_grid">Cards</string>
+    <string name="collection_layout_list">List</string>
+    <string name="collection_layout_visual">Visual</string>
+    <string name="collection_form_background">Background</string>
+    <string name="collection_form_add_image">Add image</string>
+    <string name="collection_form_remove_image">Remove image</string>
+    <string name="collection_form_save">Save collection</string>
+    <string name="collection_form_saving">Saving…</string>
+    <string name="collection_created">Collection created</string>
+    <string name="collection_cover_invalid">Cover image must be an image file.</string>
+    <string name="collection_cover_too_large">Cover image is too large. Maximum size is 20MB.</string>
+    <string name="collection_cover_failed">Failed to upload collection cover image</string>
 
     <!-- Deleting the viewer's own on its page. -->
     <string name="collection_delete">Delete</string>

@@ -1375,7 +1375,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
   failOnce` makes the next post, deletion, or change of a follow, a mute, the settings, the profile or a saved feed fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
-  refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
+  refuses the next file, also a new avatar or a collection's cover, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with two [saved feeds](#saved-feeds), Bitcoin and Pubky, and the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
   Settings and mutes begin anew with each process.
@@ -1393,7 +1393,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2584,8 +2584,7 @@ and `CardActionsJourneyTest` (CI's emulator).
 ### Collections
 
 The Collections destination, a collection's own page and Follow: iOS's `CollectionsView`, the collection's part of `PostDetailView`, and `CollectionHeroActions`, with
-their words; and what the viewer does to their own: `LocalCollectionsModel` and `CollectionWriteService`. The New Collection form of the destination, with a description, a layout and a
-cover, comes in a later slice; until then a collection is made in the "Save post" sheet. As on iOS its name, description, cover, layout and order cannot be changed.
+their words; and what the viewer does to their own: `LocalCollectionsModel`, `CollectionWriteService`, `NewCollectionModel` and `NewCollectionSheet`. As on iOS a collection's name, description, cover, layout and order cannot be changed.
 
 - **The destination** has three sections, each a list of its own with Home's holder and paging rules: My Collections, under the [Bookmarks](#bookmarks) card and with the
   viewer's picture; Followed Collections, the bookmarks that are collections; and Discover Collections, everybody's by popularity. A section loads, fails and shows ten more
@@ -2600,6 +2599,15 @@ cover, comes in a later slice; until then a collection is made in the "Save post
 - **The "Save post" sheet** lists the viewer's collections under Bookmarks: a check box each, "Load more" while Nexus has more, and what went wrong when they cannot be loaded;
   each opening asks again until they are there. The field under them makes a collection of that name, shown as Cards, that holds the post. What was typed survives a rotation
   and goes with the sheet.
+- **New Collection** (`NewCollectionSheet`, `NewCollectionModel`) opens from "New" beside My Collections and the dashed card under them, once it is known whether the viewer has any: who
+  has none sees the intro first. The form has a title, a description, the layout and a background image, with the specs' limits in code points. A save sends the cover first, then the
+  collection, whose page then opens; the banner says "Collection created". The sheet cannot be closed meanwhile. A failure keeps the form and the cover. A cover that was stored
+  before its collection was refused stays on the homeserver, as on iOS: the next try finds it there. The form is the login's (`CollectionCuration.form`): a rotation keeps it, and
+  the end of the process does not, as on iOS. Nor does it write a draft.
+- **Its cover** (`CoverPicker`) is one picture from the system's photo picker, taken in as an [attachment](#attachments): copied, prepared, and the copy deleted.
+  A photo is drawn anew without metadata. A GIF goes up byte for byte, its comments included, as on iOS and as an attachment does, but unlike an attachment only when its first
+  picture can be decoded. Only the prepared file is shown in the form and uploaded. A newer pick, "Remove image" and closing beat one still being prepared, whose file goes. Once the collection is
+  stored its card draws the cover from the device for as long as `OwnPosts` keeps it.
 - **A change of the members** (`CollectionWriteService.setMembership`) reads the newest version from the homeserver first, whatever Nexus or the app knows, and stores the next one
   with that member put in front or taken out. Everything else stays as it was read: what another client put in meanwhile, notes, a lock, and fields the app does not know. When
   the homeserver has the change already nothing is sent. A post is the same one under its 0.x and its v1 address. The specs' limits (`CollectionRules`: 100 members, a name of
@@ -2614,12 +2622,13 @@ cover, comes in a later slice; until then a collection is made in the "Save post
   app's banner says so. Its cover stays on the homeserver, as on iOS.
 
 Where it departs from iOS: when a collection's refreshed post names other posts than the cached one did, they are asked for at once, where iOS shows the cached ones until
-they are stale. A failure of a section is read out by TalkBack. A write whose login has ended changes nothing, and what still waited for its turn is not sent.
+they are stale. The cover is prepared when it is picked, not when the form is saved, so a photo's original never waits on the disk, and a GIF over 5 MB or a picture that cannot be made small
+enough is refused in iOS's words at once. It has to be a PNG, JPEG, GIF, WebP or HEIC, as an attachment. The form's buttons scroll with its fields, where iOS pins them over the keyboard. A failure of a section is read out by TalkBack. A write whose login has ended changes nothing, and what still waited for its turn is not sent.
 
-Where nothing can be written there is no Follow and no Delete, and Collections stays "Coming soon".
+Where nothing can be written there is no Follow, no Delete and no New Collection, and Collections stays "Coming soon".
 
-Tests: `CollectionRulesTest`, `CollectionCurationTest`, `CollectionPageTest`, `OwnCollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
-`SocialObjectsContractTest`, `CollectionsJourneyTest` and `OwnCollectionJourneyTest` (CI's emulator).
+Tests: `CollectionRulesTest`, `CollectionCurationTest`, `NewCollectionModelTest`, `CollectionPageTest`, `OwnCollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
+`SocialObjectsContractTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest` and `CoverPickerTest` (CI's emulator).
 
 ### What Nexus does not know yet
 
