@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home's top bar (app.pubky.home). -->
+<resources>
+    <!-- What activating the app's name does, for TalkBack. -->
+    <string name="home_title_scroll_to_top">Scroll to top</string>
+</resources>

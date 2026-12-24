@@ -32,6 +32,9 @@ object TestTags {
     val HOME_PAGING_ERROR = HOME.pagingError
     val HOME_PAGING_RETRY = HOME.pagingRetry
 
+    /** The app's name in Home's top bar, a button there, and in Hot's. */
+    const val TOP_BAR_TITLE = "topBar.title"
+
     // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
     const val HOME_FILTERS_BUTTON = "home.filters"
     const val HOME_COMPOSE = "home.compose"
@@ -513,6 +516,10 @@ object TestTags {
     const val TAB_COLLECTIONS = "bottomBar.collections"
     const val TAB_SETTINGS = "bottomBar.settings"
     const val TAB_PROFILE = "bottomBar.profile"
+
+    /** The viewer's picture on Profile's item, and the ring around it while Profile is selected. */
+    const val TAB_PROFILE_AVATAR = "bottomBar.profile.avatar"
+    const val TAB_PROFILE_RING = "bottomBar.profile.ring"
 
     // The first screen of each destination.
     const val SCREEN_HOME = "screen.home"

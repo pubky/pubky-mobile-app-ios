@@ -37,7 +37,7 @@ enum class TopLevelDestination(
         TestTags.SCREEN_SETTINGS,
     ),
 
-    // iOS shows the viewer's avatar here. With no account yet, the user-round outline stands in for it.
+    // The bar shows the viewer's picture, as iOS does; the user-round outline is for a build without an account.
     Profile(
         "profile",
         R.string.destination_profile,

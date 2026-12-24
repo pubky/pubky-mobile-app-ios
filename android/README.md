@@ -10,7 +10,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
-  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, one `NavHost` with a saved back stack per destination, system back and state restored
+  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, with the viewer's picture for Profile's icon where there is an account (see [The picture on Profile](#the-picture-on-profile)), one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#collections) in the debug build only;
   elsewhere these five show one shared "Coming soon" screen. Only the debug build
@@ -824,7 +824,9 @@ and release builds show the app's name on Home, as before, until they get sign-i
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures. Where the viewer can write, [tags are chips](#tagging), the counts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)) and a
   ["More" menu](#the-more-menu-editing-and-deleting) stands beside them.
-- Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
+- The app's name in the top bar, where iOS has the logo, scrolls the list that is shown, a saved feed's too, to its first row, without a refresh. The scroll is animated over the last
+  three rows; from further down the list jumps to those first, so the way up takes no longer and asks for no page. A touch on the list stops it. Hot has the same bar, where the name does nothing, as on iOS.
+- Accessibility: Home's title and the empty state's are headings, and Home's title is a button too, "Scroll to top". Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
   (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open profile of …" for the author
@@ -856,6 +858,20 @@ What survives what:
   reader was further down), that post is no longer listed and the list cannot keep it in place; the pages after the
   first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
   that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
+
+### The picture on Profile
+
+The bottom bar's Profile shows the viewer's `Avatar` (`ProfileTabAvatar`): their picture, else the initial, else the outline, with a 2 dp ring while Profile is selected. A name
+or picture saved in Edit profile shows at once. A build without an account keeps the icon.
+
+- It is 24 dp, Material's icon size, where iOS's is 48 pt: Android's six items have labels under their icons, and the widths, the pill and the badge stay as they are.
+- A flagged picture is covered, and a tap on it opens the profile like any other on the item. It never shows the picture there, where iOS's covered
+  picture, by its code, takes the tap to show itself; the profile's header can.
+- The profile comes from the account's cache or Nexus when the shell first shows. When neither has it, it is asked for again at the next destination chosen, where iOS waits for
+  the own profile's Retry.
+- For TalkBack nothing changes: the item says its label, or the badge's words.
+
+Covered by `ProfileTabJourneyTest` and `EditProfileJourneyTest` (emulator).
 
 ### Filters
 
@@ -1478,7 +1494,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1607,7 +1623,7 @@ over the synthetic feed and for the [real account](#real-account-debug); elsewhe
 - **The tab** (`NotificationsTab`) is the first on the viewer's own profile: the title with how many are loaded, the type filter, and a card with a row for
   each. A row leads where iOS's does; a deleted post and an unknown type lead nowhere and are disabled.
 - **The badge** on the bottom bar's Profile counts what is new among what is loaded, "99+" at most. Showing the tab clears it; the rows that were new
-  keep their dot for the rest of the login.
+  keep their dot for the rest of the login. Its figures do not grow past the default font size, as the picture under them does not: at twice the size they covered the whole item.
 - The tab and the filter outlive rotation and the process. The list is then read again, from the cache or Nexus.
 - **For TalkBack** a row is one button that says its text and ", new", as iOS's does; like there, its time is not said. While there are new ones Profile says
   "Your profile, 4 new notifications". At 1.5 times the font size and above a row's time goes under its text, which is then shown whole.
