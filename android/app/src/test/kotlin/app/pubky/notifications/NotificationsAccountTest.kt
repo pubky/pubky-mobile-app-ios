@@ -3,6 +3,7 @@ package app.pubky.notifications
 import app.pubky.Feed
 import app.pubky.account.AccountFeed
 import app.pubky.account.AccountGraph
+import app.pubky.account.AccountState
 import app.pubky.account.FakeClock
 import app.pubky.account.FakeGrantClient
 import app.pubky.account.FakeWallets
@@ -142,15 +143,23 @@ class NotificationsAccountTest {
     }
 
     @Test
-    fun aRefusedGrantRemovesTheMarkToo() = onProcess { process ->
+    fun aRefusedGrantLeavesTheMarkAndTheNextLoginGoesOnFromIt() = onProcess { process ->
         val session = restore(process)
         val ended = process.read()
         session.text = { throw GrantException.AuthRejected() }
         ended.syncLastRead()
         runCurrent()
         assertNull(process.feed)
-        assertEquals(emptyList<String>(), marks)
+        assertEquals(listOf("$VIEWER.json"), marks)
         assertEquals(NotificationsState(), ended.state.value)
+
+        // The homeserver never got it.
+        home.mark = null
+        signIn(process)
+        val next = checkNotNull(process.feed?.notifications)
+        next.onAppear()
+        runCurrent()
+        assertEquals("what this account read before", 0, next.state.value.unreadCount)
     }
 
     @Test
@@ -174,11 +183,12 @@ class NotificationsAccountTest {
     }
 
     @Test
-    fun aLaunchWithoutASessionLeavesNoMark() = onProcess { process ->
+    fun aLaunchWithoutASessionIsNoSignOutAndLeavesTheMark() = onProcess { process ->
         disk.root.resolve("marks").mkdirs()
         disk.root.resolve("marks/$VIEWER.json").writeText("""{"pubky":"$VIEWER","lastSeen":1}""")
         process.graph.engine.start()
         runCurrent()
-        assertEquals(emptyList<String>(), marks)
+        assertEquals(AccountState.SignedOut(), process.graph.engine.state.value)
+        assertEquals(listOf("$VIEWER.json"), marks)
     }
 }

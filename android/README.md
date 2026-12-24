@@ -1518,8 +1518,9 @@ over the synthetic feed and for the [real account](#real-account-debug); elsewhe
   0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
   whatever order answers come in. Showing the list writes the newest notification's time, one write after the other, each only after the
   homeserver's mark was read and is older. When that read or the write fails, this device keeps its mark and the next one carries it.
-- **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. The end of a session, by
-  a sign-out or a refused grant, and a launch without one remove every account's.
+- **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. As on iOS only an
+  explicit sign-out removes them, every account's, and so does the deletion of an account, which ends in one. A refused grant and a launch without a
+  session leave them, so what was read here stays read after the next sign-in. A login that has ended writes no mark any more.
 - **When.** The shell (`NotificationsHost`) loads them once it shows, for the badge. A pull loads them again. Both, and each return to the front, ask for
   the homeserver's mark.
 - **The tab** (`NotificationsTab`) is the first on the viewer's own profile: the title with how many are loaded, the type filter, and a card with a row for
@@ -1747,7 +1748,7 @@ to. The engine must be given a scope on the main thread, one per process.
   Wallet callbacks change nothing meanwhile. Once it has passed, a secret that changed is saved again *before* the
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
-- **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
+- **Sign-out.** The holder and the state first, then the migration's records, the profile marks and the notifications' read marks, both other records and
   the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, the [drafts](#drafts), the files [picked](#attachments) for them, and the real feed's cache and pictures),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in

@@ -7,6 +7,7 @@ import app.pubky.auth.WalletOpener
 import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.notifications.LastReadStore
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesState.Known
 import app.pubky.preferences.ViewerPreferencesState.NotKnown
@@ -64,6 +65,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         val publicReads = mutableListOf<String>()
         val attachments = AttachmentScratch(disk.root.resolve("attachments"))
         val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
+        val lastReads = LastReadStore(disk.root.resolve("notifications-last-seen"), io)
         val searches = RecentSearchStore(disk.root.resolve("recent-searches"), io)
         val graph = AccountGraph(
             scope = scope,
@@ -80,6 +82,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
             drafts = drafts,
             attachments = attachments,
             recentSearches = searches,
+            lastReads = lastReads,
             getPublic = {
                 publicReads += it
                 if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound()
@@ -324,6 +327,41 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         process.graph.engine.signOut()
         runCurrent()
         assertEquals(emptyList<String>() to emptyList<String>(), saved(PUBKY) to saved(OTHER))
+    }
+
+    /** iOS's `sessionRejected` and `removeAccountDefaultsAndMedia`: only an explicit sign-out removes the read marks, and then everybody's. */
+    @Test
+    fun readMarksStayWhenALoginEndsByItselfAndGoWithASignOut() = onProcess { process ->
+        suspend fun saved(pubky: String) = process.lastReads.of(pubky).read()
+        val refused = restore(process, session())
+        process.lastReads.of(PUBKY).write(1)
+        process.lastReads.of(OTHER).write(2)
+        refused.text = { throw GrantException.AuthRejected() }
+        process.graph.onReturn()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.state)
+        assertEquals("refused", 1L to 2L, saved(PUBKY) to saved(OTHER))
+
+        // One that has passed no gate here yet.
+        signIn(process, FakeSession("synthetic-third").apply { flag = { throw GrantException.AuthRejected() } })
+        assertEquals(AccountState.SignedOut(SignInNotice.InsufficientPermissions), process.state)
+        assertEquals("refused at the gate", 1L to 2L, saved(PUBKY) to saved(OTHER))
+
+        signIn(process, session(OTHER))
+        assertEquals("another account", 1L to 2L, saved(PUBKY) to saved(OTHER))
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertEquals("signed out", null to null, saved(PUBKY) to saved(OTHER))
+    }
+
+    @Test
+    fun aSavedSessionThatIsRefusedAtTheStartLeavesTheReadMarks() = onProcess { process ->
+        process.lastReads.of(PUBKY).write(1)
+        process.client.restoreFailure = GrantException.AuthRejected()
+        restore(process, session())
+        assertEquals(AccountState.SignedOut(), process.state)
+        assertEquals(1L, process.lastReads.of(PUBKY).read())
     }
 
     @Test
