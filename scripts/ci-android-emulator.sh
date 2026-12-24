@@ -9,9 +9,11 @@
 #   scripts/ci-android-emulator.sh instrument APP_APK TEST_APK PACKAGE [CLASS]
 #                                               # install both, run PACKAGE's tests (only CLASS if given); fail unless
 #                                               # the runner reports them all passed
-#   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE
-#                                               # the same for a library's test APK, which holds the library and
-#                                               # instruments itself: PACKAGE is the test APK's own
+#   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE [CLASS]
+#                                               # the same for an APK that instruments itself: a library's test APK,
+#                                               # which holds the library, or the app's shrunk build. PACKAGE is its own
+#   scripts/ci-android-emulator.sh features SHRUNK_APK      # the app's features after release's R8: FEATURE_TESTS
+#                                               # against the shrunk build (android/README.md, "The features under R8")
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check that it shows its signed-out
 #                                               # screen and stays alive, take a screenshot
 #   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
@@ -166,10 +168,10 @@ cmd_instrument() {
 }
 
 cmd_instrument_self() {
-  [[ $# -eq 2 ]] || die "instrument-self needs TEST_APK PACKAGE"
-  local test_apk="$1" package="$2"
+  [[ $# -eq 2 || $# -eq 3 ]] || die "instrument-self needs TEST_APK PACKAGE [CLASS]"
+  local test_apk="$1" package="$2" class="${3:-}"
   "$adb" install -r -t "$test_apk" > /dev/null
-  run_instrumentation "$package" "$package" "" "instrument-$package-$(basename "$test_apk" .apk)"
+  run_instrumentation "$package" "$package" "$class" "instrument-$package-$(basename "$test_apk" .apk)"
 }
 
 # Runs TESTS's instrumentation, which the device must list as targeting TARGET, and only CLASS when it is not empty;
@@ -239,6 +241,22 @@ cmd_launch() {
   fi
   [[ -n "$shown" ]] || die "$package does not show $SIGNED_OUT_SCREEN (see $out/launch-$package.png and -window.xml)"
   log "$package is running (pid $pid) and shows $SIGNED_OUT_SCREEN; screenshot $out/launch-$package.png"
+}
+
+# --- The features under R8 -----------------------------------------------------------------------------------------
+
+SHRUNK_APP="app.pubky.mobile.shrunk"
+# CLASS or CLASS#METHOD of src/androidTest and src/androidTestDebug, without the leading "app.pubky.".
+FEATURE_TESTS=(
+  session.EncryptedStoresKeystoreTest
+  signup.SignupJourneyTest#aNewUserSignsUpWithRingAfterOneWrongCode
+)
+
+cmd_features() {
+  [[ $# -eq 1 ]] || die "features needs SHRUNK_APK"
+  local tests
+  tests="$(printf ',app.pubky.%s' "${FEATURE_TESTS[@]}")"
+  cmd_instrument_self "$1" "$SHRUNK_APP" "${tests#,}"
 }
 
 # --- The account against a testnet ---------------------------------------------------------------------------------
@@ -451,7 +469,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -459,6 +477,7 @@ case "$command" in
   start) cmd_start "$@" ;;
   instrument) cmd_instrument "$@" ;;
   instrument-self) cmd_instrument_self "$@" ;;
+  features) cmd_features "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
   shows) cmd_shows "$@" ;;
@@ -466,6 +485,6 @@ case "$command" in
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

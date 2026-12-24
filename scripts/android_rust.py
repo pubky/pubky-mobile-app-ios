@@ -541,6 +541,7 @@ FRAMEWORK_PREFIXES = (
     "Ljavax/net/",
     "Ljavax/security/",
     "Ljavax/sql/",
+    "Lorg/xmlpull/",
     "Ljavax/xml/",
     "Lorg/apache/http/",
     "Lorg/json/",
@@ -750,7 +751,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"android_rust: {problem}", file=sys.stderr)
         if problems:
-            print(f"android_rust: {len(problems)} problem(s); keep what is missing in app/proguard-minified.pro",
+            print(f"android_rust: {len(problems)} problem(s); keep what is missing in its build type's R8 rules",
                   file=sys.stderr)
             return 1
         print(f"android_rust: {test_apk.name}: every reference from {', '.join(prefixes)} resolves", file=sys.stderr)

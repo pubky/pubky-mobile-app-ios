@@ -67,6 +67,7 @@ case "$*" in
 esac
 """
 RUNNER = "androidx.test.runner.AndroidJUnitRunner"
+SHRUNK_APP = "app.pubky.mobile.shrunk"
 ADAPTER_TESTS = "app.pubky.rustadapter.test"
 
 
@@ -140,6 +141,28 @@ class InstrumentTests(unittest.TestCase):
         )
 
 
+    def test_the_features_run_in_the_shrunk_build_by_names_that_exist(self) -> None:
+        completed, calls = self.run_script(
+            ["features", "app-shrunk.apk"],
+            f"instrumentation:{SHRUNK_APP}/{RUNNER} (target={SHRUNK_APP})",
+            "OK (100 tests)",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(calls[0], "install -r -t app-shrunk.apk")
+        command, end = "shell am instrument -w -e class ", f" {SHRUNK_APP}/{RUNNER}"
+        self.assertTrue(calls[-1].startswith(command) and calls[-1].endswith(end), calls[-1])
+        names = calls[-1].removeprefix(command).removesuffix(end).split(",")
+        self.assertEqual(len(names), len(set(names)))
+        # The runner passes over a method that does not exist without a word.
+        for name in names:
+            with self.subTest(name):
+                test_class, _, method = name.partition("#")
+                found = [path for path in APP_SOURCES.glob(f"androidTest*/kotlin/{test_class.replace('.', '/')}.kt")]
+                self.assertEqual(len(found), 1)
+                self.assertRegex(found[0].read_text(), rf"@Test\n    fun {method or '.*'}\(")
+
+
+APP_SOURCES = SCRIPT.parent.parent / "android/app/src"
 TEST_TAGS = SCRIPT.parent.parent / "android/app/src/main/kotlin/app/pubky/ui/TestTags.kt"
 # Stands in for adb at a launch: the app runs, and $FAKE_WINDOW is on the screen.
 FAKE_LAUNCH_ADB = """#!/usr/bin/env bash
