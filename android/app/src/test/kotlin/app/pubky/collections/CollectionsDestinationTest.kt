@@ -72,8 +72,9 @@ class CollectionsDestinationTest {
     fun nothingOfAFollowedCollectionIsInAText() {
         val states = mapOf(CollectionsSection.FOLLOWED to state(reachedEnd = false))
         val rows = collectionsRows(states) { it.posts }
-        assertTrue(rows.any { it is CollectionsRow.Card })
-        for (text in listOf(rows, states, ScrollAnchor(rows.last().key, 0)).map { it.toString() }) {
+        val card = rows.filterIsInstance<CollectionsRow.Card>().single()
+        assertTrue(AUTHOR in card.key && "C1" in card.key)
+        for (text in listOf(rows, states, ScrollAnchor(card.key, 0)).map { it.toString() }) {
             assertFalse(text, AUTHOR in text || "C1" in text)
         }
     }
