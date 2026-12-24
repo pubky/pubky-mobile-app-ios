@@ -34,6 +34,7 @@ import app.pubky.ui.IconTab
 import app.pubky.ui.IconTabBar
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.Spacing
 
 /** The tabs of Settings, iOS's `SettingsSection` in its order. */
@@ -76,8 +77,9 @@ fun SettingsRoute(
     val context = LocalContext.current
     val wallets = remember(context) { WalletOpener(AndroidWalletPlatform(context)) }
     val openPage: (SettingsPage) -> Unit = { page -> WebUrl.parse(page.url)?.let(context::openInBrowser) }
-    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_SETTINGS)) {
-        ScreenTopBar(stringResource(R.string.destination_settings), back = null, backTag = "")
+    val title = stringResource(R.string.destination_settings)
+    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_SETTINGS).pane(title)) {
+        ScreenTopBar(title, back = null, backTag = "")
         val tabs = SettingsSection.entries.map { IconTab(it.icon, stringResource(it.title), SettingsTags.tab(it)) }
         IconTabBar(tabs, section.ordinal) { section = SettingsSection.entries[it] }
         key(section) {

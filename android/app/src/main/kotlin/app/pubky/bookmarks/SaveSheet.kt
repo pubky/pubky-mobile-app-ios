@@ -68,7 +68,7 @@ internal fun SaveSheet(bookmarks: Bookmarks, collections: CollectionCuration? = 
     // Stays drawn while the sheet slides away.
     var last by remember { mutableStateOf(post) }
     LaunchedEffect(post) { if (post != null) last = post }
-    ProfileSheet(isOpen = post != null, close = bookmarks::closeSheet) { (post ?: last)?.let { SaveTargets(it, bookmarks, collections) } }
+    ProfileSheet(stringResource(R.string.save_title), isOpen = post != null, close = bookmarks::closeSheet) { (post ?: last)?.let { SaveTargets(it, bookmarks, collections) } }
 }
 
 /** What the sheet holds. Split from it so a test can size it: a sheet is a window of its own and ignores a test's size. */

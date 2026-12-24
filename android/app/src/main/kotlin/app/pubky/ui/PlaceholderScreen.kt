@@ -33,7 +33,7 @@ import app.pubky.ui.theme.Spacing
 @Composable
 fun PlaceholderScreen(@StringRes titleRes: Int, testTag: String, modifier: Modifier = Modifier) {
     // A scrolling column has no height to centre in, so it is given at least the screen's.
-    BoxWithConstraints(modifier = modifier.fillMaxSize().testTag(testTag)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().testTag(testTag).pane(stringResource(titleRes))) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())

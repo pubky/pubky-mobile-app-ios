@@ -72,6 +72,7 @@ import app.pubky.home.NameStyle
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.ui.SectionLabel
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -92,7 +93,7 @@ internal fun StatusPicker(model: ProfileStatusModel, details: NexusUserDetails) 
         if (!isOpen) openings++
         isOpen = true
     }
-    ProfileSheet(isOpen, close = { isOpen = false }) {
+    ProfileSheet(stringResource(R.string.profile_status_title), isOpen, close = { isOpen = false }) {
         StatusChoices(status, typed, model.maxLength) { choice ->
             isOpen = false
             model.set(choice, details.indexedAt)
@@ -123,11 +124,11 @@ private fun StatusButton(line: ProfileStatus.Line, isOpen: Boolean, open: () -> 
 
 /**
  * Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss. None of them
- * while it [stays].
+ * while it [stays]. TalkBack says [title] when it opens.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, stays: Boolean = false, content: @Composable () -> Unit) {
+internal fun ProfileSheet(title: String, isOpen: Boolean, close: () -> Unit, stays: Boolean = false, content: @Composable () -> Unit) {
     val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var isShown by remember { mutableStateOf(isOpen) }
     LaunchedEffect(isOpen) {
@@ -153,8 +154,8 @@ internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, stays: Boolean = f
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !stays, shouldDismissOnClickOutside = !stays),
         containerColor = PubkyColors.Background,
         contentColor = PubkyColors.Foreground,
-        // Another window than the app's, so it says again that tags double as resource IDs.
-        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        // Another window than the app's, so it says again that tags double as resource IDs. Without the title Material calls it "Bottom Sheet".
+        modifier = Modifier.semantics { testTagsAsResourceId = true }.pane(title),
     ) { content() }
 }
 

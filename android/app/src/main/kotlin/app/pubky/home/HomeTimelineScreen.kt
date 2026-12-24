@@ -90,6 +90,7 @@ import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 import kotlinx.coroutines.channels.BufferOverflow
@@ -166,7 +167,7 @@ internal fun HomeTimelineHost(
     val filtersButton = remember { FocusRequester() }
     // iOS's `scrollToTopRequest`. Kept for nobody: a tap while no post is shown is not made up for later.
     val toTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
-    Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
+    Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME).pane(stringResource(R.string.destination_home))) {
         HomeTopBar(openFilters = { showsFilters = true }, filtersButton, scrollToTop = { toTop.tryEmit(Unit) })
         FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, edit = savedFeeds?.takeIf { canEditFeeds }?.let { it::edit }, holder::select)
         Box(Modifier.fillMaxSize()) {

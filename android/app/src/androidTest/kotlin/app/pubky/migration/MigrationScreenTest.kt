@@ -85,6 +85,9 @@ class MigrationScreenTest {
     fun checkingAndRunningOfferNothingToPress() {
         show()
         assertSays(R.string.migration_checking_title, text(R.string.migration_checking_body))
+        // The stages after the first are said by their title, a live region, and not by the pane too.
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, text(R.string.migration_checking_title))
+        compose.onNodeWithTag(TestTags.SCREEN_MIGRATION).assert(pane)
         val buttons = arrayOf(
             TestTags.MIGRATION_START, TestTags.MIGRATION_RETRY, TestTags.MIGRATION_CONTINUE, TestTags.MIGRATION_SIGN_OUT,
         )
@@ -92,6 +95,7 @@ class MigrationScreenTest {
         go(running(MigrationStep.POSTS, 1, 3))
         assertSays(R.string.migration_running_title, text(R.string.migration_running_body))
         assertAbsent(*buttons)
+        compose.onNodeWithTag(TestTags.SCREEN_MIGRATION).assert(pane)
     }
 
     @Test

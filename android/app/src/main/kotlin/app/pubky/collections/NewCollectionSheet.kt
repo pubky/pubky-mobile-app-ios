@@ -139,8 +139,10 @@ internal fun NewCollectionSheet(curation: CollectionCuration, open: (PostLink.Po
     // Stays drawn while the sheet slides away.
     var last by remember { mutableStateOf(form) }
     LaunchedEffect(form) { if (form != null) last = form }
-    ProfileSheet(isOpen = form != null, close = curation::closeForm, stays = form?.isSaving == true) {
-        (form ?: last)?.let { NewCollectionSteps(it, choose, cancel = curation::closeForm) }
+    val drawn = form ?: last
+    val title = stringResource(if (drawn?.showsIntro == true) R.string.collection_intro_title else R.string.collection_new)
+    ProfileSheet(title, isOpen = form != null, close = curation::closeForm, stays = form?.isSaving == true) {
+        drawn?.let { NewCollectionSteps(it, choose, cancel = curation::closeForm) }
     }
 }
 

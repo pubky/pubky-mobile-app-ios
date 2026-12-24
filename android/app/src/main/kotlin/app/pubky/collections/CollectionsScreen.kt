@@ -67,6 +67,7 @@ import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -110,8 +111,9 @@ internal fun CollectionsRoute(
     val listState = rememberLazyListState()
     KeepPlace(holder, listState, rows, isLoaded = states.values.none { it.phase == LoadPhase.Idle || it.phase == LoadPhase.Loading })
 
-    Column(Modifier.fillMaxSize().testTag(TestTags.SCREEN_COLLECTIONS)) {
-        ScreenTopBar(stringResource(R.string.destination_collections), back = null, backTag = "")
+    val title = stringResource(R.string.destination_collections)
+    Column(Modifier.fillMaxSize().testTag(TestTags.SCREEN_COLLECTIONS).pane(title)) {
+        ScreenTopBar(title, back = null, backTag = "")
         RefreshableList(refresh = { (feeds.values.map { it.refresh() } + holder.refresh()).joinAll() }) { refreshAction ->
             val now = remember(states.values.map { it.generation to it.posts.size }) { System.currentTimeMillis() }
             LazyColumn(
