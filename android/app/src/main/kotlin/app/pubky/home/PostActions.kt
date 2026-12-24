@@ -21,6 +21,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composers
 import app.pubky.compose.OwnPosts
@@ -110,15 +112,25 @@ class ComposerActions(
 /** Null where nothing can be written: cards then show their counts as plain figures, and a post's screen has no reply bar. */
 val LocalPostActions = staticCompositionLocalOf<PostActions?> { null }
 
-/** What the pills of one card do. */
-internal class CardPills(val reply: () -> Unit, val repost: () -> Unit)
+/** What the pills of one card do. [save] opens the "Save post" sheet; null leaves its pill out. */
+internal class CardPills(val reply: () -> Unit, val repost: () -> Unit, val save: (() -> Unit)?, val isSaved: Boolean)
 
-/** For the card of [loaded], which has a post to answer; null where nothing can be written. */
+/**
+ * For the card of [loaded], which has a post to answer; null where nothing can be written. What it saves is the card's own post, also when the
+ * other pills act on another, as on iOS.
+ */
 @Composable
 internal fun rememberCardPills(loaded: TimelinePost): CardPills? {
     val actions = LocalPostActions.current ?: return null
-    return remember(actions, loaded) { CardPills(reply = { actions.reply(loaded) }, repost = { actions.repost(loaded) }) }
+    val bookmarks = LocalBookmarks.current
+    val isSaved = bookmarks?.isSaved(loaded) == true
+    return remember(actions, loaded, bookmarks, isSaved) {
+        CardPills(reply = { actions.reply(loaded) }, repost = { actions.repost(loaded) }, save = bookmarks?.let { { it.openSheet(loaded) } }, isSaved)
+    }
 }
+
+/** The save pill's action comes out of those the card's links and files share, as the tag pill's does ([MAX_LINK_ACTIONS]). */
+internal val CardPills?.savingActionCount: Int get() = if (this?.save == null) 0 else 1
 
 /** The pills as actions of the card's one accessibility item, in iOS's words. */
 @Composable
@@ -126,11 +138,13 @@ internal fun pillActions(pills: CardPills?, tagging: PostTagging?): List<CustomA
     val tags = tagging.actionLabel()
     val reply = stringResource(R.string.post_a11y_reply)
     val repost = stringResource(R.string.post_a11y_repost)
+    val save = stringResource(R.string.save_title)
     return buildList {
         if (tagging != null && tags != null) add(CustomAccessibilityAction(tags) { tagging.toggle(); true })
         if (pills != null) {
             add(CustomAccessibilityAction(reply) { pills.reply(); true })
             add(CustomAccessibilityAction(repost) { pills.repost(); true })
+            if (pills.save != null) add(CustomAccessibilityAction(save) { pills.save(); true })
         }
     }
 }
@@ -140,7 +154,7 @@ internal fun pillActions(pills: CardPills?, tagging: PostTagging?): List<CustomA
  * inside a card, except what is [spoken] in its place; the card says the count and offers the action ([pillActions]).
  */
 @Composable
-internal fun PostPill(icon: Int, count: Long?, tag: String, spoken: String? = null, act: () -> Unit) {
+internal fun PostPill(icon: Int, count: Long?, tag: String, spoken: String? = null, tint: Color = PubkyColors.MutedForeground, act: () -> Unit) {
     val interactions = remember { MutableInteractionSource() }
     Box(Modifier.testTag(tag).clearAndSetSemantics { if (spoken != null) text = AnnotatedString(spoken) }) {
         Box(
@@ -159,7 +173,7 @@ internal fun PostPill(icon: Int, count: Long?, tag: String, spoken: String? = nu
                     .heightIn(min = 32.dp)
                     .padding(horizontal = 14.dp, vertical = Spacing.s1),
             ) {
-                Icon(painterResource(icon), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
+                Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
                 if (count != null) Text(count.toString(), style = CountStyle, color = PubkyColors.MutedForeground, maxLines = 1)
             }
         }

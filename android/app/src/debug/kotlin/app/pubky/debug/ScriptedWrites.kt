@@ -2,6 +2,7 @@ package app.pubky.debug
 
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.attachments.AttachmentTools
+import app.pubky.bookmarks.BookmarkService
 import app.pubky.compose.ComposeRules
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
@@ -95,6 +96,7 @@ class ScriptedWrites(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, RustSocialObjects), ProfileWriteService(holder, login, RustSocialObjects), tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
+            bookmarkStore = BookmarkService(holder, login, RustSocialObjects),
         )
     }
 

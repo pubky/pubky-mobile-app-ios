@@ -88,7 +88,12 @@ internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, n
 
 /** "3 POSTS" with the note icon, in a capsule. */
 @Composable
-private fun PostCount(count: Int) {
+private fun PostCount(count: Int) =
+    CountCapsule(pluralStringResource(R.plurals.collection_posts, count, count), pluralStringResource(R.plurals.collection_a11y_posts, count, count))
+
+/** [shown], which a listener hears as [spoken]. */
+@Composable
+internal fun CountCapsule(shown: String, spoken: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s1),
@@ -96,10 +101,10 @@ private fun PostCount(count: Int) {
             .defaultMinSize(minHeight = 24.dp)
             .background(PubkyColors.Background, CircleShape)
             .padding(horizontal = Spacing.s2, vertical = 2.dp)
-            .spokenText(pluralStringResource(R.plurals.collection_a11y_posts, count, count)),
+            .spokenText(spoken),
     ) {
         Icon(painterResource(R.drawable.ic_sticky_note), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
-        Text(pluralStringResource(R.plurals.collection_posts, count, count), style = LabelStyle, color = PubkyColors.MutedForeground, maxLines = 1)
+        Text(shown, style = LabelStyle, color = PubkyColors.MutedForeground, maxLines = 1)
     }
 }
 

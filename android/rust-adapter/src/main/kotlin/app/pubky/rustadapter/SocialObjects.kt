@@ -7,7 +7,10 @@ import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
 import app.pubky.rustadapter.ffi.postUri
 import app.pubky.rustadapter.ffi.userUri
+import app.pubky.rustadapter.ffi.v1BookmarkFilename
+import app.pubky.rustadapter.ffi.v1BookmarkTarget
 import app.pubky.rustadapter.ffi.v1CreateArticle
+import app.pubky.rustadapter.ffi.v1CreateBookmark
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreateMute
 import app.pubky.rustadapter.ffi.v1CreatePost
@@ -62,6 +65,11 @@ data class FollowObject(val url: String, val json: String) {
 /** A mute, ready to store: [json], which holds the time it was made, goes to [url], a private file only the muted pubky decides. */
 data class MuteObject(val url: String, val json: String) {
     override fun toString(): String = "MuteObject(<redacted>)"
+}
+
+/** A bookmark, ready to store: [json], which holds the time it was made, goes to [url], a private file only the saved post decides. */
+data class BookmarkObject(val url: String, val json: String) {
+    override fun toString(): String = "BookmarkObject(<redacted>)"
 }
 
 /** A link of a profile, as `profile.json` holds it. */
@@ -168,6 +176,18 @@ interface SocialObjects {
     /** As [followDeletion], for [author] to mute [mutee] no longer. */
     fun muteDeletion(author: String, mutee: String): List<String>
 
+    /** [author] saves the post at [target], a [postUrl]. Throws [InvalidObjectException] when that is no public address. */
+    fun createBookmark(author: String, target: String): BookmarkObject
+
+    /** What to delete, one after the other, for [author] to have [target] saved no longer. Throws as [createBookmark]. */
+    fun bookmarkDeletion(author: String, target: String): List<String>
+
+    /**
+     * The address that the bookmark file [filename], without its `.json`, saves; null when it saves none. Most names hold the address
+     * themselves and need no [json]; one that starts with `~` is a hash, and only its [json] says.
+     */
+    fun bookmarkTarget(filename: String, json: String? = null): String?
+
     /** [author]'s first `profile.json`, trimmed as [editProfile] does it. The same [profile] makes the same JSON. Throws [InvalidObjectException]. */
     fun createProfile(author: String, profile: ProfileValue): ProfileObject
 
@@ -253,6 +273,14 @@ object RustSocialObjects : SocialObjects {
     override fun muteDeletion(author: String, mutee: String): List<String> =
         built { v1DeletionPaths("mute", mutee, listings = emptyList()) }.map { "pubky://$author$it" }
 
+    override fun createBookmark(author: String, target: String): BookmarkObject =
+        built { v1CreateBookmark(author, target).let { BookmarkObject(it.url, it.json) } }
+
+    override fun bookmarkDeletion(author: String, target: String): List<String> =
+        built { v1DeletionPaths("bookmark", v1BookmarkFilename(target), listings = emptyList()) }.map { "pubky://$author$it" }
+
+    override fun bookmarkTarget(filename: String, json: String?): String? = orNull { v1BookmarkTarget(filename, json ?: NAMED_BOOKMARK) }
+
     override fun createProfile(author: String, profile: ProfileValue): ProfileObject = profileObject(author, storedJson = null, profile)
 
     override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject = profileObject(author, storedJson, profile)
@@ -283,6 +311,9 @@ object RustSocialObjects : SocialObjects {
         }
         return plan.deletes.map { owner + it }
     }
+
+    /** The least the crate takes for a bookmark's content. The time is not looked at. */
+    private const val NAMED_BOOKMARK = """{"created_at":0}"""
 
     private fun V1PostObject.toVersion() = PostVersion(id, editId, url, versionUrl, json)
 

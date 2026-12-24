@@ -64,6 +64,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.compose.COMPOSE_BUTTON
 import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
@@ -205,7 +206,7 @@ private val FeedReach.emptyDetailRes: Int
 /**
  * The posts of [holder], Home's or a profile's tab (iOS `PostListView`), and their states: loading on first show, the
  * return to a saved position after process death, and the recording of the position for the next one. Posts by authors the viewer
- * muted are left out, and what the viewer has just published or deleted is as they left it ([VisibleFeed]).
+ * muted are left out, and what the viewer has just published, deleted, saved or removed is as they left it ([VisibleFeed]).
  */
 @Composable
 internal fun TimelineList(
@@ -245,8 +246,9 @@ private fun ShownList(
     val listState = rememberLazyListState()
     val muted = LocalProtections.current.mutedAuthors
     val own = LocalOwnPosts.current
-    val onTop = own?.published?.onTop(filter, state.posts).orEmpty()
-    val removed = own?.deleted?.removedIds.orEmpty()
+    val bookmarks = LocalBookmarks.current
+    val onTop = (if (filter.bookmarks) bookmarks?.onTop(filter, state.posts) else own?.published?.onTop(filter, state.posts)).orEmpty()
+    val removed = own?.deleted?.removedIds.orEmpty() + bookmarks?.hidden(filter, state.posts).orEmpty()
     val visible = remember(state, muted, onTop, removed) { VisibleFeed(state, muted, onTop, removed) }
     LaunchedEffect(own, state.posts) { own?.reconcile(state.posts) }
 

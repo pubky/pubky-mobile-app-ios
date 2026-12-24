@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.pubky.attachments.AttachmentTools
 import app.pubky.attachments.LegacyFileDeletion
+import app.pubky.bookmarks.BookmarkStore
+import app.pubky.bookmarks.Bookmarks
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.onboarding.Arrival
@@ -25,9 +27,9 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows], the [tagging] and the changes to
- * the viewer's own [profile]. iOS's `ComposePresenter`,
- * `PublishNoticeCenter`, `FollowModel`, `TagModel`, `ProfileStatusModel` and what starts `DeletedPostsModel.delete`. Part of the
+ * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows], the [tagging], the [bookmarks] and the
+ * changes to the viewer's own [profile]. iOS's `ComposePresenter`,
+ * `PublishNoticeCenter`, `FollowModel`, `TagModel`, `BookmarkModel`, `ProfileStatusModel` and what starts `DeletedPostsModel.delete`. Part of the
  * login's [app.pubky.Feed], and over with it ([end]).
  *
  * It lives in [scope], which outlives the activity: a rebuilt activity finds the composer as it was, also one that is publishing, so
@@ -48,6 +50,8 @@ class Composers(
     avatars: AvatarTools? = null,
     /** Null leaves the files of a deleted post. */
     private val files: LegacyFileDeletion? = null,
+    /** Null saves nothing. */
+    bookmarkStore: BookmarkStore? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
@@ -59,6 +63,9 @@ class Composers(
 
     /** The viewer's tags on posts and profiles. */
     val tagging = Tagging(ownPosts.tags, reader, social, scope, writes::storedLabel)
+
+    /** What the viewer saved, privately. */
+    val bookmarks: Bookmarks? = bookmarkStore?.let { Bookmarks(it, reader, scope) }
 
     /** What the viewer changes in their own profile. */
     val profile = OwnProfile(profileWrites, reader, ownPosts.profile, scope, avatars) {
@@ -171,6 +178,7 @@ class Composers(
         notice = null
         deletion = null
         profile.end()
+        bookmarks?.end()
         ownPosts.deleteFiles()
         ownPosts.profile.end()
     }

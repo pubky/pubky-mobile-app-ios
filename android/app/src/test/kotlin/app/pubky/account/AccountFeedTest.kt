@@ -14,6 +14,7 @@ import app.pubky.attachments.withFiles
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.bookmarks.Bookmarks
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
@@ -25,6 +26,7 @@ import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.nexusPost
 import app.pubky.home.AUTHOR
+import app.pubky.home.Answer
 import app.pubky.home.FakeNexus
 import app.pubky.home.ids
 import app.pubky.home.queryValue
@@ -38,6 +40,7 @@ import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUser
@@ -303,6 +306,97 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         runCurrent()
         assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
         assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+    }
+
+    /** Bookmarks are private: the list the account's cache kept is gone, what was in memory too, and a list on its way is not kept either. */
+    @Test
+    fun nothingOfTheBookmarksIsLeftAfterASignOut() = onProcess { process ->
+        val session = restore(process, session())
+        val url = FakeSocialObjects().bookmarkUrl(PUBKY, "pubky://$AUTHOR/pub/social/v1/posts/SAVED")
+        session.listing = { directory -> listOf(url).filter { it.startsWith(directory) } }
+        nexus.postsById = { asked -> Answer.Body(asked.joinToString(",", "[", "]") { Fixtures.postJson(AUTHOR, it.substringAfter(':'), indexedAt = 1) }) }
+        val feed = checkNotNull(process.feed)
+        val bookmarks = checkNotNull(feed.composers?.bookmarks)
+        val post = nexusPost("SAVED", author = AUTHOR)
+        suspend fun list() = feed.reader.read { repository, epoch ->
+            repository.fetchBookmarked(Bookmarks.bookmarksFilter(), bookmarks.addresses(), PUBKY, epoch = epoch)
+        }
+        fun kept() = directory.walk().filter { it.isFile && "SAVED" in it.readText() }.toList()
+        assertEquals(listOf(post.id), list().posts.map { it.id })
+        assertTrue(kept().isNotEmpty())
+        assertTrue(bookmarks.isSaved(post))
+        bookmarks.toggle(nexusPost("NEW", author = AUTHOR))
+        nexus.hold { true }
+        val late = process.scope.async { runCatching { list() } }
+        runCurrent()
+
+        process.graph.engine.signOut()
+        runCurrent()
+        nexus.releaseHeld()
+        runCurrent()
+        assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+        assertEquals(emptyList<File>(), kept())
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        assertFalse(bookmarks.isSaved(post))
+        assertNull(bookmarks.count(reported = 1))
+        assertEquals(emptyList<TimelinePost>(), bookmarks.onTop(Bookmarks.bookmarksFilter(), emptyList()))
+    }
+
+    /**
+     * The sign-out comes while the homeserver still lists what is saved, or during any of the requests that load it: two for the saved posts,
+     * then their authors and 0.x files, then the originals of the reposts among them with their authors and files.
+     */
+    @Test
+    fun nothingOfTheBookmarksIsAskedOfNexusAfterASignOut() {
+        val steps = listOf("posts", "posts", "users", "files", "posts", "users", "files")
+        val friend = Fixtures.AUTHOR_B
+        fun file(author: String) = "pubky://$author/pub/pubky.app/files/0034A0X7NJ52G"
+        nexus.knowsFiles = true
+        nexus.postsById = { asked ->
+            Answer.Body(
+                asked.joinToString(",", "[", "]") {
+                    val (author, id) = it.split(':')
+                    val reposted = if (id == "SAVED1") "pubky://$friend/pub/social/v1/posts/ORIGINAL" else null
+                    Fixtures.postJson(author, id, indexedAt = 1, attachments = listOf(file(author)), reposted = reposted)
+                },
+            )
+        }
+        for (step in 0..steps.size + 1) {
+            onProcess { process ->
+                val session = restore(process, session())
+                val urls = (1..NexusPolicy.BY_IDS_CHUNK + 1).map { FakeSocialObjects().bookmarkUrl(PUBKY, "pubky://$AUTHOR/pub/social/v1/posts/SAVED$it") }
+                val listing = CompletableDeferred<Unit>()
+                session.listing = { directory -> listing.await().let { urls.filter { it.startsWith(directory) } } }
+                val feed = checkNotNull(process.feed)
+                val bookmarks = checkNotNull(feed.composers?.bookmarks)
+                nexus.requests.clear()
+                fun asked() = nexus.requests.map { it.url.substringBefore("/by_ids").substringAfterLast('/') }
+                nexus.hold { nexus.requests.size == step }
+                val load = process.scope.async {
+                    runCatching {
+                        feed.reader.read { repository, epoch ->
+                            repository.fetchBookmarked(Bookmarks.bookmarksFilter(), bookmarks.addresses(), PUBKY, epoch = epoch)
+                        }
+                    }
+                }
+                if (step > 0) listing.complete(Unit)
+                runCurrent()
+                if (step > steps.size) {
+                    assertEquals("all of them, when nobody signs out", steps, asked())
+                    assertTrue("${load.await()}", load.await().isSuccess)
+                    return@onProcess
+                }
+                assertEquals(steps.take(step), asked())
+
+                process.graph.engine.signOut()
+                runCurrent()
+                listing.complete(Unit)
+                nexus.releaseHeld()
+                runCurrent()
+                assertTrue("${load.await()}", load.await().exceptionOrNull() is NexusException.Cancelled)
+                assertEquals("nothing more is asked after request $step", steps.take(step), asked())
+            }
+        }
     }
 
     /** After a refused grant, so that nothing but the end of the login separates the two: the cache stays the account's. */

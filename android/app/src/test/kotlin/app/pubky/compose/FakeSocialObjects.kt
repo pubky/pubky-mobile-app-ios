@@ -1,6 +1,7 @@
 package app.pubky.compose
 
 import app.pubky.posttext.ArticleContent
+import app.pubky.rustadapter.BookmarkObject
 import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.MuteObject
@@ -133,6 +134,24 @@ internal class FakeSocialObjects : SocialObjects {
         return listOf("fake://$author/old/mute/$mutee", "fake://$author/mute/$mutee")
     }
 
+    override fun createBookmark(author: String, target: String): BookmarkObject {
+        if (NO_PUBKY in target) throw InvalidObjectException()
+        return BookmarkObject(bookmarkUrl(author, target), """{"made":${++built}}""")
+    }
+
+    override fun bookmarkDeletion(author: String, target: String): List<String> {
+        if (NO_PUBKY in target) throw InvalidObjectException()
+        return listOf(bookmarkUrl(author, target))
+    }
+
+    /** As the crate's: a name holds the address, in hexadecimal here, or starts with "~" and leaves it to the content. */
+    override fun bookmarkTarget(filename: String, json: String?): String? {
+        if (filename.startsWith("~")) return json?.removePrefix("target=")?.takeIf { it != json }
+        return if (HEX.matches(filename)) filename.hexToByteArray().decodeToString() else null
+    }
+
+    fun bookmarkUrl(author: String, target: String) = "pubky://$author/priv/social/v1/bookmarks/${target.encodeToByteArray().toHexString()}.json"
+
     override fun createProfile(author: String, profile: ProfileValue): ProfileObject = editProfile(author, "{}", profile)
 
     /** As the crate does: the known members are written, and what else the stored file has stays. */
@@ -161,5 +180,7 @@ internal class FakeSocialObjects : SocialObjects {
     companion object {
         /** What the crate would refuse to follow. */
         const val NO_PUBKY = "not-a-pubky"
+
+        private val HEX = Regex("([0-9a-f]{2})+")
     }
 }

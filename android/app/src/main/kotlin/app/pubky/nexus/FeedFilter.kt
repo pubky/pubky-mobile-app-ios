@@ -30,8 +30,7 @@ enum class FeedKind(val kind: String?, val rawValue: String) {
 }
 
 /**
- * The filter drawer's state plus an optional tag scope, or an author's posts or replies (iOS `FeedFilter`, without the
- * bookmarks feed, which reads the viewer's homeserver and comes with sign-in).
+ * The filter drawer's state plus an optional tag scope, or an author's posts or replies, or what the viewer saved (iOS `FeedFilter`).
  */
 data class FeedFilter(
     val reach: FeedReach = FeedReach.NETWORK,
@@ -42,18 +41,21 @@ data class FeedFilter(
     val author: String? = null,
     /** With [author]: their replies (`source=author_replies`) instead of their posts. */
     val authorReplies: Boolean = false,
+    /** What the viewer saved, of [kind], whatever [reach] is. The list is on their homeserver: Nexus has none and is never asked for one ([query]). */
+    val bookmarks: Boolean = false,
 ) {
     override fun toString(): String = "FeedFilter(<redacted>)"
 
-    /** Popularity streams page by offset; timeline streams by `indexed_at` cursor. */
-    val pagesByOffset: Boolean get() = sort == FeedSort.POPULARITY
+    /** Popularity streams and the viewer's bookmarks page by offset; timeline streams by `indexed_at` cursor. */
+    val pagesByOffset: Boolean get() = bookmarks || sort == FeedSort.POPULARITY
 
     /** This filter's part of the timeline cache key: iOS `cacheKeyComponent`, character for character. */
     val cacheKeyComponent: String
-        get() = (author ?: reach.rawValue) + (if (authorReplies) ":replies" else "") +
+        get() = (if (bookmarks) "bookmarks" else author ?: reach.rawValue) + (if (authorReplies) ":replies" else "") +
             ":${sort.rawValue}:${kind.rawValue}:${tags.joinToString(",")}"
 
     fun query(viewer: String): PostStreamQuery {
+        check(!bookmarks) { "Bookmarks are no stream of Nexus's" }
         val source = when {
             author == null -> reach.source
             authorReplies -> StreamSource.AUTHOR_REPLIES

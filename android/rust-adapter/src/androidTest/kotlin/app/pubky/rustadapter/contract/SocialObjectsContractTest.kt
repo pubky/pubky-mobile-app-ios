@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Base64
 
 /** [RustSocialObjects], the app's way to the crate's builders: each argument arrives where it belongs, and so does each answer. */
 @RunWith(AndroidJUnit4::class)
@@ -233,6 +234,28 @@ class SocialObjectsContractTest {
         assertEquals(listOf("pubky://$AUTHOR/pub/pubky.app/mutes/$OTHER", url), objects.muteDeletion(AUTHOR, OTHER))
         assertInvalid("a mute of nobody") { objects.createMute(AUTHOR, "not-a-pubky") }
         assertInvalid("the end of a mute of nobody") { objects.muteDeletion(AUTHOR, "not-a-pubky") }
+    }
+
+    @Test
+    fun aBookmarkIsOnePrivateFileThatNamesThePostOrHoldsALongAddress() {
+        val bookmark = objects.createBookmark(AUTHOR, PARENT)
+        val named = Base64.getUrlEncoder().withoutPadding().encodeToString(PARENT.toByteArray())
+        val url = "pubky://$AUTHOR/priv/social/v1/bookmarks/$named.json"
+        assertEquals(url, bookmark.url)
+        assertTrue("another bookmark than expected", Regex("""\{"created_at":[0-9]+\}""").matches(bookmark.json))
+        assertEquals("nothing of the old layout, which was public", listOf(url), objects.bookmarkDeletion(AUTHOR, PARENT))
+        assertEquals("its name is enough", PARENT, objects.bookmarkTarget(named))
+        assertNull(objects.bookmarkTarget("no name"))
+
+        val address = "https://example.org/" + "a".repeat(400)
+        val long = objects.createBookmark(AUTHOR, address)
+        val hashed = long.url.substringAfterLast('/').removeSuffix(".json")
+        assertTrue("the name is a hash", hashed.startsWith("~"))
+        assertEquals(address, objects.bookmarkTarget(hashed, long.json))
+        assertNull("a hash alone says nothing", objects.bookmarkTarget(hashed))
+        assertFalse("what is saved is not printed", named in bookmark.toString())
+        assertInvalid("a bookmark of nothing") { objects.createBookmark(AUTHOR, "not a uri") }
+        assertInvalid("the end of a bookmark of nothing") { objects.bookmarkDeletion(AUTHOR, "not a uri") }
     }
 
     @Test

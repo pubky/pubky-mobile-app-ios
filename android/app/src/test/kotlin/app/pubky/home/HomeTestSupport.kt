@@ -50,6 +50,10 @@ internal class FakeNexus(
 ) : NexusTransport {
     /** Asked first, once the request is let go: the answer for this stream request, or null for [firstPage] or [olderPage]. */
     var stream: (NexusHttpRequest) -> Answer? = { null }
+    /** The answer for posts asked for by these ids; null answers nothing is there. */
+    var postsById: ((List<String>) -> Answer)? = null
+    /** Answers 0.x files asked for by their addresses: it has none of them. */
+    var knowsFiles = false
     val requests = mutableListOf<NexusHttpRequest>()
     private var holding: ((NexusHttpRequest) -> Boolean)? = null
     private val held = mutableListOf<CompletableDeferred<Unit>>()
@@ -87,8 +91,14 @@ internal class FakeNexus(
                     Answer.Failure -> throw IOException("no route to host")
                 }
             }
+            "/v1/stream/posts/by_ids" -> when (val answer = postsById?.invoke(request.bodyStrings("post_ids"))) {
+                is Answer.Body -> ok(answer.json)
+                Answer.Failure -> throw IOException("no route to host")
+                null -> notFound
+            }
             "/v1/stream/users/by_ids" ->
                 ok(request.bodyStrings("user_ids").joinToString(",", "[", "]") { Fixtures.userJson(it, "Author ${it.take(4)}") })
+            "/v0/files/by_ids" -> if (knowsFiles) ok("[]") else notFound
             else -> notFound
         }
     }

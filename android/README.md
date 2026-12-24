@@ -12,8 +12,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) in the debug build only; Collections,
-  and these four elsewhere, show one shared "Coming soon" screen. Only the debug build
+  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#bookmarks) in the debug build only;
+  elsewhere these five show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
@@ -35,6 +35,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
+- The viewer's bookmarks (`app.pubky.bookmarks`), in the debug build only, on the same synthetic data: saving a post from its card, and the list of
+  what is saved, opened from Collections (see [Bookmarks](#bookmarks)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -52,7 +54,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
   [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
-  `SocialObjects` (the crate's builders of posts, tags, follows and mutes; see [Writing posts](#writing-posts)), which only the debug build uses.
+  `SocialObjects` (the crate's builders of posts, tags, follows, mutes and bookmarks; see [Writing posts](#writing-posts)), which only the debug build uses.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -778,7 +780,7 @@ and release builds show the app's name on Home, as before, until they get sign-i
   link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
   text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
-  offers its first 24 links and files, at most 12 of them files, one less where its tag pill is an action, so 31 actions at most with its author, the reposted post, the
+  offers its first 24 links and files, at most 12 of them files, one less for each of its tag and save pills that is an action, so 31 actions at most with its author, the reposted post, the
   pictures of the two, the three pills and the menu: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
   screen, and in each block of an article there, "More links" is offered after 23 links and puts the next ones in their place, starting over
   after the last; files after the twelfth can only be tapped there too. Errors are polite live regions. Buttons keep their design height (Try again's capsule
@@ -932,8 +934,6 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 
 Where it departs from iOS:
 
-- No bookmark: it writes, and comes with a later slice. [Tagging](#tagging), the [pills and the reply bar](#replies-reposts-and-quotes) and the
-  ["More" menu](#the-more-menu-editing-and-deleting) are there.
 - iOS's detail does not show what a reply answers, and stops at 50 replies. The parent and the later pages are additions,
   asked for by R3's acceptance scenario and this slice. The web shows the ancestors as a breadcrumb and the replies as a
   tree; here each level is its own screen.
@@ -1336,7 +1336,7 @@ Where Android departs from iOS, and why:
 
 - No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
   [above](#filters).
-- The card has no collect pill. It is one accessibility item that opens the post and
+- The card is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
@@ -1344,7 +1344,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1355,7 +1355,7 @@ app's activity).
 ([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
 transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
 makes a Nexus request.
-The bootstrap and bookmarks come in later slices.
+The bootstrap comes in a later slice. Nexus is never asked what the viewer saved: that is private, and on their homeserver ([Bookmarks](#bookmarks)).
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -2482,6 +2482,44 @@ goes back to Nexus's word and can show a tag the viewer has just removed. A coll
 
 Tests: `OwnTagsTest`, `DeletedPostsTest`, `ComposerModelTest`, `ProfileViewModelsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and
 `TagJourneyTest` (CI's emulator).
+
+### Bookmarks
+
+A post is saved from the last pill of its card, which opens the "Save post" sheet, and found again under Collections, in Bookmarks: iOS's `BookmarkModel`,
+`PostSaveSheet`, `BookmarksCard` and `BookmarksScreen`, with their words. The sheet has its Bookmarks row; the viewer's collections, the rows below it on iOS, and the
+collections in the Collections destination come in later slices. A shell that cannot write has no pill, and its Collections stays "Coming soon".
+
+- **Bookmarks are private.** They are read and written only through the signed-in session, under `/priv/social/v1/bookmarks/`, and Nexus is never asked for a list of
+  them. The app reads the whole directory, turns it into addresses and asks Nexus for those posts by id (`NexusRepository.fetchBookmarked`), newest post first, ten to a
+  page. Nothing of them is in a log, an exception or a text of the app's own objects.
+- **What stays on the device** is what iOS keeps: the first page of the list, in the account's [cache](#nexus-cache). An explicit sign-out
+  wipes it with the rest of the cache (`AccountFeed.removeAll`). Everything else is in memory and ends with the login.
+- **`BookmarkService`** writes the crate's object, one file per post, so sending it again is safe, and deletes that file; already gone counts as deleted. Nearly
+  every file's name holds the address it saves, so the listing is enough; one named after a hash (`~…`) is read. A file that names nothing or cannot be read is left
+  out and hides no other.
+- **`Bookmarks`** is the state, part of the login's `Composers` (`LocalBookmarks`). A press shows at once wherever the post is drawn, one write per post is on its way at a
+  time, a refused one, or one whose answer is lost, is taken back, and an accepted one holds for the rest of the login and drops the cached post, the viewer's profile and
+  the lists of what they saved.
+- **The list** has what was just saved on top for 15 minutes, unless Nexus's answer has it already. A post removed there stays until its sheet closes, so that nothing
+  moves under the finger. Collections are left out: one that is saved is one that is followed. It pages, keeps its place and shows its states as Home does.
+- **The sheet** belongs to the shell and the login: a rotation keeps it. It says how a press ended, for four seconds, or five for a failure, or longer when an accessibility service asks for that.
+- **The count** on the card in Collections is that of the homeserver's list with the presses still on their way.
+- **For TalkBack** "Save post" is one more action of the card, out of those its links and files share, and a saved post's card says "Saved". The row in the sheet is a check box.
+
+Where it departs from iOS:
+
+- iOS reads every file of the directory. Here only the names are, but for hashes.
+- **The count after a press.** Both apps count the homeserver's list once it is known, followed collections included, which the list of bookmarks leaves out. For 15 minutes
+  after a press iOS shows the cached count of Nexus from before it plus the presses instead, when it has one; Nexus does not count private bookmarks, so with 5 saved and a
+  cached count of 0, one more shows 1. Here the homeserver's list counts then too.
+- The homeserver's list, read once for the pills, is read again whenever the Bookmarks list loads.
+- Nothing is shown, sent or dropped once the login has ended.
+
+As on iOS, a refusal that arrives after the sheet was closed is taken back without a word, and a post removed while the list is paged can make the next page skip one until
+the list is refreshed.
+
+Tests: `BookmarksTest`, `BookmarksListTest`, `BookmarkServiceTest`, `FeedFilterTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and `BookmarksJourneyTest`
+and `CardActionsJourneyTest` (CI's emulator).
 
 ### What Nexus does not know yet
 

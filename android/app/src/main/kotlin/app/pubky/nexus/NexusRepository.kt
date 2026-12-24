@@ -102,7 +102,7 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
 
 /**
  * Reads from Nexus with a local-first cache in front: the iPhone app's `NexusRepository`
- * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks
+ * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap
  * or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
  * one after another, as on iOS. Errors are [NexusException]s; cancellation stays a `CancellationException`.
  *
@@ -176,9 +176,10 @@ class NexusRepository(
      * one its caller's ownership was checked at ([NexusReader]); a commit after the cache moved on from it (another
      * owner, a wipe) is dropped. [users] are the details this fetch has decoded so
      * far: iOS stores them on arrival and its next hydration pass finds them fresh in the cache, so a later pass here
-     * looks in [users] before asking Nexus again.
+     * looks in [users] before asking Nexus again. With [isPrivate], what the fetch asks for says what only the viewer may
+     * know, and it asks for nothing more once the cache has moved on ([beforeRequest]); any other fetch goes on to its end.
      */
-    private inner class Pending(val epoch: Long = cache.epoch()) {
+    private inner class Pending(val epoch: Long = cache.epoch(), private val isPrivate: Boolean = false) {
         private val writes = mutableListOf<CacheWrite<*>>()
         val users = HashMap<String, NexusUserDetails>()
         private val flags = HashMap<String, Boolean>()
@@ -195,6 +196,11 @@ class NexusRepository(
                 this.users.putIfAbsent(user.details.id, user.details)
                 flags.putIfAbsent(user.details.id, moderationRules.isModerated(user.tags))
             }
+        }
+
+        /** Right before each request of the fetch: ends one that [isPrivate] once the cache has moved on from [epoch]. */
+        fun beforeRequest() {
+            if (isPrivate && cache.epoch() != epoch) throw NexusException.Cancelled()
         }
 
         /**
@@ -257,6 +263,30 @@ class NexusRepository(
         }
         val pending = epoch?.let { Pending(it) } ?: Pending()
         val page = streamPage(query, viewer, pending)
+        pending.commit()
+        return page
+    }
+
+    /**
+     * The posts at [uris], the viewer's own list of what they saved, newest first, from the [skip]th on (iOS `fetchBookmarkedTimeline`):
+     * the collections among them for [FeedKind.COLLECTIONS], else the rest, as a collection is followed and not saved.
+     *
+     * Nexus is asked for the posts alone, by id, and for all of them each time, as only they say when they were indexed. The first page is
+     * stored under [epoch] as [fetchTimeline] stores. [TimelinePage.returned] is counted after what Nexus does not know, answers malformed
+     * or repeats is out, so none of that makes a page short, which would end the list.
+     *
+     * The ids say what the viewer saved, and so do the authors, files and originals of those posts: once the login has ended ([epoch]),
+     * nothing more is asked for, and it ends with [NexusException.Cancelled].
+     */
+    suspend fun fetchBookmarked(filter: FeedFilter, uris: List<String>, viewer: String, skip: Int = 0, epoch: Long? = null): TimelinePage {
+        val pending = Pending(epoch ?: cache.epoch(), isPrivate = true)
+        val listed = postsByIds(compositeIds(uris), viewer, pending)
+            .distinctBy { it.details.compositeId }
+            .filter { (it.details.kind == FeedKind.COLLECTIONS.kind) == (filter.kind == FeedKind.COLLECTIONS) }
+            .sortedByDescending { it.details.indexedAt }
+            .drop(skip).take(NexusPolicy.POSTS_PER_PAGE)
+        val page = TimelinePage(hydrate(listed, viewer, pending), returned = listed.size)
+        if (skip == 0) pending.store(Key.timeline(filter, viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
     }
@@ -391,7 +421,7 @@ class NexusRepository(
         val ids = compositeIds.distinct()
         val pending = epoch?.let { Pending(it) } ?: Pending()
         // The first of a repeated post wins, as on iOS; associateBy alone would keep the last.
-        val found = postsByIds(ids, viewer).distinctBy { it.details.compositeId }.associateBy { it.details.compositeId }
+        val found = postsByIds(ids, viewer, pending).distinctBy { it.details.compositeId }.associateBy { it.details.compositeId }
         val page = TimelinePage(hydrate(ids.mapNotNull { found[it] }, viewer, pending))
         pending.commit()
         return page
@@ -607,7 +637,7 @@ class NexusRepository(
             val known = knownPosts[id]
             if (known != null) originalPosts += known else missingOriginalIds += id
         }
-        originalPosts += postsByIds(missingOriginalIds, viewer)
+        originalPosts += postsByIds(missingOriginalIds, viewer, pending)
         val originals = hydrateShallow(originalPosts.distinctBy { it.details.compositeId }, viewer, pending, knownUsers, knownFiles)
             .associate { it.id to EmbeddedPost(it.post, it.author, it.attachments) }
         return hydrated.map { item ->
@@ -635,6 +665,7 @@ class NexusRepository(
             if (known != null) authors[pubky] = known else missingAuthors += pubky
         }
         if (missingAuthors.isNotEmpty()) {
+            pending.beforeRequest()
             val users = usersByIds(missingAuthors.sorted(), viewer)
             for (user in users) authors[user.details.id] = user.details
             pending.rememberUsers(users)
@@ -647,6 +678,7 @@ class NexusRepository(
             .sorted()
         val files = HashMap(knownFiles)
         if (uris.isNotEmpty()) {
+            pending.beforeRequest()
             val fetched = client.postLossy(
                 NexusSerializers.file,
                 endpoints.filesByIds,
@@ -685,10 +717,11 @@ class NexusRepository(
             NexusUsersByIdsBody(userIds = ids, viewerId = viewer, depth = 0),
         ).distinctBy { it.details.id }
 
-    /** `posts/by_ids` in chunks; within the result the first of a repeated post wins. */
-    private suspend fun postsByIds(ids: List<String>, viewer: String?): List<NexusPost> {
+    /** `posts/by_ids` in chunks, each a request of [fetch]; within the result the first of a repeated post wins. */
+    private suspend fun postsByIds(ids: List<String>, viewer: String?, fetch: Pending): List<NexusPost> {
         val posts = mutableListOf<NexusPost>()
         for (chunk in ids.chunked(NexusPolicy.BY_IDS_CHUNK)) {
+            fetch.beforeRequest()
             posts += client.postLossy(
                 NexusSerializers.post,
                 endpoints.postsByIds,

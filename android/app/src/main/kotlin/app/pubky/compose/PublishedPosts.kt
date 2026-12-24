@@ -135,7 +135,7 @@ class PublishedPosts internal constructor(
      * whichever reach, posts of the kinds it lists, and never replies; the viewer's own profile, posts on Posts and replies on Replies.
      */
     fun onTop(filter: FeedFilter, loaded: List<TimelinePost>): List<TimelinePost> {
-        if (entries.isEmpty() || filter.sort != FeedSort.RECENT || filter.tags.isNotEmpty()) return emptyList()
+        if (entries.isEmpty() || filter.bookmarks || filter.sort != FeedSort.RECENT || filter.tags.isNotEmpty()) return emptyList()
         if (if (filter.author == null) filter.authorReplies else filter.author != reader.viewer) return emptyList()
         return listed(loaded) { (it.parentCompositeId != null) == filter.authorReplies && filter.kind.admits(it.post.details.kind) }.asReversed()
     }

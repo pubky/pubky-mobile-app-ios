@@ -47,9 +47,9 @@ private val NavHostController.topPost: PostLink.Post? get() = currentBackStackEn
 internal val NavBackStackEntry.openPost: PostLink.Post?
     get() = if (OPENERS.any { destination.route == PostRoute.patternIn(it) }) PostRoute.post(arguments) else null
 
-/** The destinations a post, a profile or a tag can be opened on top of; from the screens of any other it opens on Home's back stack. */
+/** The destinations a post, a profile or a tag can be opened on top of: all of them. */
 internal val OPENERS =
-    listOf(TopLevelDestination.Home, TopLevelDestination.Search, TopLevelDestination.Hot, TopLevelDestination.Settings, TopLevelDestination.Profile)
+    listOf(TopLevelDestination.Home, TopLevelDestination.Search, TopLevelDestination.Hot, TopLevelDestination.Collections, TopLevelDestination.Settings, TopLevelDestination.Profile)
 
 /** The destination on whose back stack a screen opens now: the one shown, so that Back and the bottom bar stay as they are. */
 internal val NavHostController.opener: TopLevelDestination
