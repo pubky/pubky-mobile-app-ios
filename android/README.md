@@ -46,8 +46,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The read-only Nexus client (`app.pubky.nexus`), which only the debug build's Home calls, through a synthetic
-  transport: the iPhone app's Nexus v1 transport, its
+- The read-only Nexus client (`app.pubky.nexus`), behind the screens that read Nexus in the debug and benchmark builds, over a synthetic
+  transport or, for the debug build's real account, the real one: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
   tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
@@ -93,7 +93,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
-- The real account in the debug build, on request, with the real Nexus behind Home and the other screens (see [Real account](#real-account-debug)). It has not
+- The real account in the debug build, on request, with the real Nexus behind Home and the other screens that read it (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
   [The account against a testnet](#the-account-against-a-testnet)).
@@ -1504,10 +1504,10 @@ app's activity).
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
-([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
-transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
-makes a Nexus request.
-The bootstrap comes in a later slice. Nexus is never asked what the viewer saved: that is private, and on their homeserver ([Bookmarks](#bookmarks)).
+([Nexus cache](#nexus-cache)). Only the debug and benchmark builds build it: both in `AppContainer` over the synthetic
+transport ([Home feed](#home-feed)); the debug build also in `ScriptedNexus` over that transport, for a [scripted account](#scripted-account-debug) without a
+profile, and in `RealNexus` over the real one for the [real account](#real-account-debug), the only one whose requests leave the app.
+Android does not use Nexus's `v1/bootstrap` yet. Nexus is never asked what the viewer saved: that is private, and on their homeserver ([Bookmarks](#bookmarks)).
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -1534,8 +1534,8 @@ The bootstrap comes in a later slice. Nexus is never asked what the viewer saved
 - `NexusDecodingTest` (on the device, debug and minified) runs `NexusRepository` over the JVM tests' synthetic fixtures
   with the crate's rules, to show the models still decode after R8.
 - R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none for the release build. The minified
-  build keeps `app.pubky.nexus`'s public API (`proguard-minified.pro`), because only the debug build's Home uses it and
-  its tests run against the app's copy.
+  build keeps `app.pubky.nexus`'s public API (`proguard-minified.pro`), because two of its tests call the app's copy there
+  (`NexusDecodingTest`, `CrateV1MediaNamesTest`), and R8 may remove or rename what the app itself does not need by name.
 
 ### Nexus cache
 
@@ -1572,20 +1572,21 @@ The bootstrap comes in a later slice. Nexus is never asked what the viewer saved
   asks it. iOS records its uploads there too; Android's are all v1 files, which that never deletes.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
-- What that lets a reader see offline: the first page of each list of posts read before, whatever its filter, and of each list of people on a profile, each post opened (with its
-  parent and the first page of its replies), the posts of each collection opened, each profile opened, the tags and people of each Hot filter read, Search's hot tags,
-  the newest notifications, and the pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
-  A post Home lists opens from Home's page without its replies. Not kept: later pages and a profile's tags. A mention or a tagger looked
-  up more than ten minutes ago shows its short key offline.
+- What that lets a reader see offline: the first page of the lists of posts read before in Home (by filter or saved feed), Hot, a profile, Collections,
+  Bookmarks and under tags chosen in Search, and of a profile's lists of people; a post opened, with its parent and the first page of its replies; a collection opened, with
+  its posts and not its replies; a profile opened; the tags and people of a Hot filter read; the newest page of notifications; Search's hot tags, for ten minutes; and the
+  pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
+  A post Home lists opens from Home's page without its replies. Not kept: later pages, a profile's tags, what Search finds for a text, and the people and
+  collections it finds for tags. A mention, a tagger or a person in a notification looked up more than ten minutes ago shows its short key offline.
 - Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
   A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so. An empty
   one does not: a cached page of Home, or of a post's replies, without a post turns into the error, as there is nothing to keep.
 - A real account is restored with its homeserver, as on iOS: opened offline, it shows "Couldn't restore your session" and none of
   this until Retry works.
-- `AppContainer` builds the one instance over the synthetic feed's directory and `RealNexus` the one over `nexus-cache/`, each once per
-  process, and only in the debug build. When
+- `AppContainer` builds the instance over the synthetic feed's directory, in the debug and benchmark builds. The debug build alone has two more: `RealNexus`'s over
+  `nexus-cache/`, and `ScriptedNexus`'s in a directory of its own. Each is built at most once per process. When
   Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
-  `RUNNING_LOW` and `RUNNING_CRITICAL`), `PubkyApplication` has it run `trimMemory()`, as iOS does on a memory warning.
+  `RUNNING_LOW` and `RUNNING_CRITICAL`), the application has them run `trimMemory()`, as iOS does on a memory warning.
 
 Where Android departs from iOS, and why:
 
@@ -2036,8 +2037,8 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.MainActivity --es pubk
 It is the real engine, records and Keystore encryption over `ScriptedAccount` (`src/debug/`), which stands in for the
 relay, the homeserver, the wallets, Homegate and the profile read. It makes no request and opens no wallet or store. Its records are in
 `noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account-debug), and a
-fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. The
-shell has no sign-out yet. A script without a profile has a feed and a homeserver of its own instead (`ScriptedNexus`, `ScriptedHomeserver`): what its
+fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. With an
+ordinary script that shell has no control to sign out. A script without a profile has a feed and a homeserver of its own instead (`ScriptedNexus`, `ScriptedHomeserver`): what its
 onboarding and then its shell write is there until the next fresh launch, and its Profile tab signs out. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
 use; an unknown name shows the feed too, with a warning in the log that lists the names.
 
