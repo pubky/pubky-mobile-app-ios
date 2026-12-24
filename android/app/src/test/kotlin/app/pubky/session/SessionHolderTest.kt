@@ -118,4 +118,7 @@ class SessionHolderTest {
         holder.install(FakeSession())
         assertTrue(second.closed)
     }
+
+    @Test
+    fun aPrintedLoginNamesNobody() = assertEquals("SessionLogin(<redacted>)", SessionLogin("synthetic-pubky", 1).toString())
 }

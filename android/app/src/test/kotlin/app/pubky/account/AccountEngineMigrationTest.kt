@@ -541,4 +541,8 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
         assertTrue("Summary" in text)
         assertFalse(text, SECRET in text)
     }
+
+    @Test
+    fun aPrintedMigrationNamesNobody() =
+        assertEquals("Migrating(<redacted>, Confirm)", AccountState.Migrating("synthetic-pubky", MigrationStage.Confirm).toString())
 }
