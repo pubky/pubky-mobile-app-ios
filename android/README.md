@@ -11,22 +11,22 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, with the viewer's picture for Profile's icon where there is an account (see [The picture on Profile](#the-picture-on-profile)), one `NavHost` with a saved back stack per destination, system back and state restored
-  after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
+  after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug and benchmark builds only (below) and
   the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#collections) in the debug build only;
   elsewhere these five show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
-- Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
+- Home's feed, in the debug and benchmark builds only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures, which open in a full-screen viewer, its videos and audio, which play, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
-  its reading view (see [Articles and collections](#articles-and-collections)). The same screens show the real
+  its reading view (see [Articles and collections](#articles-and-collections)). In the debug build the same screens show the real
   feed of a [real account](#real-account-debug), under its own mutes and blur setting. A post's
   first web link has a card (see [Link previews](#link-previews)); players for YouTube and Vimeo, and X posts, are missing.
-  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
+  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or, in the debug build, one of their saved feeds
   in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
 - Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
@@ -38,15 +38,15 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
 - The viewer's bookmarks (`app.pubky.bookmarks`), in the debug build only, on the same synthetic data: saving a post from its card, and the list of
   what is saved, opened from Collections (see [Bookmarks](#bookmarks)).
-- The Collections destination (`app.pubky.collections`), in the debug build only, a collection's own page with its posts and Follow, and the
-  viewer's own collections made, filled and deleted (see [Collections](#collections)).
+- The Collections destination (`app.pubky.collections`), in the debug build only, as are Follow and the viewer's own collections made,
+  filled and deleted; and a collection's own page with its posts, wherever there is a feed (see [Collections](#collections)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The read-only Nexus client (`app.pubky.nexus`), behind the screens that read Nexus in the debug and benchmark builds, over a synthetic
+- The Nexus client (`app.pubky.nexus`), which reads, and asks Nexus to index the viewer after their first profile or when it does not know them, behind the screens that read Nexus in the debug and benchmark builds, over a synthetic
   transport or, for the debug build's real account, the real one: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
@@ -111,7 +111,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/linkpreview/` | The cards of web links: what they are asked of, what is remembered, and the card. Only the debug and benchmark builds have a source for them. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
-| `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
+| `app/src/main/kotlin/app/pubky/nexus/` | The Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/notifications/` | The viewer's notifications and the read mark they share with web and the iPhone. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
@@ -124,7 +124,7 @@ Not yet: signing and a launcher icon.
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/` and `app/src/synthetic/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
-| `app/src/androidTestDebug/` | Compose UI tests of Home's feed and of threads, which only the debug build has; the minified test APK leaves them out. |
+| `app/src/androidTestDebug/` | Compose UI tests of what the minified and release builds do not have, such as Home's feed and threads; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
@@ -153,7 +153,7 @@ synthetic feed (`src/synthetic/`, which the benchmark build shares) and the scri
 [Scripted account](#scripted-account-debug)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
-manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
+manifest for strings the minified and release builds must not hold (the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
 secret, the address of the relay the account engine signs in through, and the directory of the real account's pictures). Finding no relay address shows only that the
 string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
@@ -789,8 +789,8 @@ The texts are shown as they stand, a paragraph at a time in a lazy list. No buil
 
 `app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
 and iOS default) and lists what its [filters](#filters) or a [saved feed](#saved-feeds) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
-states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
-and release builds show the app's name on Home, as before, until they get sign-in.
+states, and `PostCard` is `PostCardView`. Only the debug and benchmark builds have a feed to show, the benchmark build the [synthetic](#synthetic-feed-debug) one alone; the minified
+and release builds show the app's name on Home until they get sign-in.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
@@ -1013,7 +1013,7 @@ Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJo
 ### Post detail
 
 `app.pubky.post` is the iPhone app's `PostDetailView` and `PostDetailModel`: `PostDetailViewModel` loads the
-thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as only its Home has cards.
+thread and `PostDetailScreen.kt` draws it. Only the debug and benchmark builds can reach it, as only they have a feed.
 
 - What it shows: under "Replying to", the post a reply answers, drawn as a reposted post is; the post with all its text and
   its full date and time under it; then "Replies · N", N being the replies loaded, oldest first, or "No replies yet.". A
@@ -1061,7 +1061,7 @@ and `PostCardSemanticsTest` (emulator).
 `app.pubky.profile` is a user's profile, where only [following](#following), muting and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status) and [edit](#edit-profile): the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
-Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
+Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug and benchmark builds can reach it.
 
 - The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count (under the pubky where both do not fit on a line), "Follows you", the bio
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
@@ -1405,7 +1405,7 @@ and by `ProtectionsJourneyTest` and `ProfilePictureJourneyTest` (emulator).
 
 ### Synthetic feed (debug)
 
-`app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
+`app/src/debug/` swaps the application for `DebugPubkyApplication`, and `app/src/benchmark/` for `BenchmarkPubkyApplication`; the container of either reads Home through
 `SyntheticNexus` (`app/src/synthetic/`): a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
 screen run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
 is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
@@ -1524,7 +1524,7 @@ Android does not use Nexus's `v1/bootstrap` yet. Nexus is never asked what the v
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`. In the app
   that is `CrateV1MediaNames`, over `rust-adapter`'s `V1MediaRules` (which turns the one failure the bindings raise
   for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). The debug
-  build's synthetic feed, the only one so far, uses it too. The JVM tests cannot load the crate and
+  and benchmark builds' feeds use it, the synthetic one included. The JVM tests cannot load the crate and
   use `CrateRulesV1MediaNames` (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character
   z-base32 owner ending in `y` or `o`, a 26-character Crockford hash whose two padding bits are zero, no query or
   fragment.
@@ -1576,8 +1576,8 @@ Android does not use Nexus's `v1/bootstrap` yet. Nexus is never asked what the v
   Bookmarks and under tags chosen in Search, and of a profile's lists of people; a post opened, with its parent and the first page of its replies; a collection opened, with
   its posts and not its replies; a profile opened; the tags and people of a Hot filter read; the newest page of notifications; Search's hot tags, for ten minutes; and the
   pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
-  A post Home lists opens from Home's page without its replies. Not kept: later pages, a profile's tags, what Search finds for a text, and the people and
-  collections it finds for tags. A mention, a tagger or a person in a notification looked up more than ten minutes ago shows its short key offline.
+  A post Home lists opens from Home's page without its replies. Not kept: later pages, a profile's tags, the lists Search finds for a text, and its list of
+  people for tags. The first page of the collections it finds for tags is stored, but Search asks for it anew each time and does not show the stored one. A mention, a tagger or a person in a notification looked up more than ten minutes ago shows its short key offline.
 - Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
   A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so. An empty
   one does not: a cached page of Home, or of a post's replies, without a post turns into the error, as there is nothing to keep.
@@ -1781,7 +1781,7 @@ What is left: a flood that began before Ring's callback, while the launch is und
 costs navigation only, as above.
 
 `singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
-launcher or by a callback. A post's web link (`PostText.kt`, the debug build's feed only) opens the browser without
+launcher or by a callback. A post's web link (`PostText.kt`, only in a build with a feed) opens the browser without
 `FLAG_ACTIVITY_NEW_TASK`, so a browser that stays in this app's task is closed that way; one with a task of its own is
 not. A later in-task picker or browser tab has to allow for it too.
 
