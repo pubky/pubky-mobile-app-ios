@@ -1,3 +1,9 @@
+The source code of these crates:
+
+https://github.com/mozilla/uniffi-rs/tree/afb29ebdc1d9edf15021b1c5332fc9f285bbe13b
+
+----------------------------------------
+
 Mozilla Public License 2.0 (MPL-2.0)
 
 ----------------------------------------

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
@@ -45,6 +46,7 @@ import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,7 +131,14 @@ class AcknowledgementsJourneyTest {
                 PubkyTheme { PubkyApp(container) }
             }
         }
-        openList()
+        openLegal()
+        // The end of the legal card, which does not fit here.
+        node(AcknowledgementTags.OPEN).performScrollTo()
+        compose.waitForIdle()
+        val place = node(AcknowledgementTags.OPEN).fetchSemanticsNode().boundsInRoot
+        val scrolled = settingsScroll()
+        assertTrue("the card is scrolled", scrolled > 0f)
+        openFromLegal()
         assertTouchable(AcknowledgementTags.BACK)
         assertTextsAreWhole(AcknowledgementTags.LIST)
         for (entry in listOf(notices.entries.maxBy { it.title.length }, notices.entries.maxBy { it.licences.size })) {
@@ -143,9 +152,19 @@ class AcknowledgementsJourneyTest {
             node(AcknowledgementTags.BACK).performClick()
             waitFor { exists(AcknowledgementTags.LIST) }
         }
+        node(AcknowledgementTags.BACK).performClick()
+        waitFor { exists(AcknowledgementTags.OPEN) }
+        compose.waitForIdle()
+        assertEquals("the settings page is where it was", scrolled, settingsScroll(), 1f)
+        assertEquals(place, node(AcknowledgementTags.OPEN).fetchSemanticsNode().boundsInRoot)
     }
 
     private fun openList() {
+        openLegal()
+        openFromLegal()
+    }
+
+    private fun openLegal() {
         waitFor { exists(TestTags.HOME_LIST) }
         compose.waitForIdle()
         node(TestTags.TAB_SETTINGS).performClick()
@@ -153,8 +172,16 @@ class AcknowledgementsJourneyTest {
         compose.waitForIdle()
         node(SettingsTags.tab(SettingsSection.LEGAL)).performScrollTo().performClick()
         waitFor { exists(SettingsTags.section(SettingsSection.LEGAL)) }
+    }
+
+    private fun openFromLegal() {
         compose.tapInPlace(AcknowledgementTags.OPEN, scrollTo = true)
         waitFor { exists(AcknowledgementTags.LIST) }
+    }
+
+    private fun settingsScroll(): Float {
+        val page = hasAnyDescendant(hasTestTag(AcknowledgementTags.OPEN)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        return compose.onNode(page).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
     }
 
     private fun open(entry: LicenceEntry) {

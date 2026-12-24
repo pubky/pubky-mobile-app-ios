@@ -4,6 +4,9 @@ https://publicsuffix.org/list/public_suffix_list.dat
 It is subject to the terms of the Mozilla Public License, v. 2.0:
 https://mozilla.org/MPL/2.0/
 
+The source of the list in this app is the copy OkHttp 5.5.1 was built with:
+https://github.com/square/okhttp/blob/parent-5.5.1/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat
+
 
 Mozilla Public License Version 2.0
 ==================================

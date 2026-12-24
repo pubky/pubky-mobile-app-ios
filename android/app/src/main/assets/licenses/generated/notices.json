@@ -408,6 +408,39 @@
    ]
   },
   {
+   "title": "AWS-LC, fiat-crypto and jitterentropy (in aws-lc-sys)",
+   "licences": [
+    "ISC",
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause"
+   ],
+   "texts": [
+    "generated/aws-lc-sys.txt",
+    "generated/aws-lc-sys-sources.txt",
+    "generated/Apache-2.0.txt"
+   ],
+   "crates": [
+    "aws-lc-sys 0.45.0"
+   ]
+  },
+  {
+   "title": "BoringSSL, fiat-crypto and once_cell (in ring)",
+   "licences": [
+    "Apache-2.0",
+    "MIT",
+    "ISC"
+   ],
+   "texts": [
+    "generated/ring.txt",
+    "generated/ring-sources.txt",
+    "generated/Apache-2.0.txt"
+   ],
+   "crates": [
+    "ring 0.17.14"
+   ]
+  },
+  {
    "title": "Coil",
    "licences": [
     "Apache-2.0"
@@ -419,32 +452,6 @@
     "io.coil-kt.coil3:coil-core-android:3.7.0",
     "io.coil-kt.coil3:coil-network-core-android:3.7.0",
     "io.coil-kt.coil3:coil-network-okhttp-android:3.7.0"
-   ]
-  },
-  {
-   "title": "fiat-crypto (in aws-lc-sys)",
-   "licences": [
-    "MIT"
-   ],
-   "texts": [
-    "generated/aws-lc-sys.txt"
-   ],
-   "crates": [
-    "aws-lc-sys 0.45.0"
-   ]
-  },
-  {
-   "title": "fiat-crypto and once_cell (in ring)",
-   "licences": [
-    "Apache-2.0",
-    "MIT"
-   ],
-   "texts": [
-    "generated/ring.txt",
-    "generated/Apache-2.0.txt"
-   ],
-   "crates": [
-    "ring 0.17.14"
    ]
   },
   {
@@ -558,10 +565,12 @@
   {
    "title": "LMDB (in lmdb-master-sys)",
    "licences": [
-    "OLDAP-2.8"
+    "OLDAP-2.8",
+    "ISC"
    ],
    "texts": [
-    "generated/lmdb-master-sys.txt"
+    "generated/lmdb-master-sys.txt",
+    "generated/lmdb-master-sys-sources.txt"
    ],
    "crates": [
     "lmdb-master-sys 0.2.6"

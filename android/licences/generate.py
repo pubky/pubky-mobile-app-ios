@@ -10,7 +10,8 @@ Inputs:
     about.hbs, the iPhone's, of which only the targets are replaced, in a copy.
   - Inter Tight and Lucide, and what components.toml says by hand.
 
-Anything without a known licence, and any licence file or native library nobody has looked at, stops the run.
+Anything without a known licence, any licence file or native library nobody has looked at, any licence text with a placeholder for its
+copyright line and any MPL component without the address of its source stops the run.
 
 Requirements: Python 3.11, the Android setup of android/AGENTS.md with the Rust library built, cargo and
 `cargo install --locked cargo-about --version 0.9.2 --features cli`. The network, for what is not in Gradle's and Cargo's caches.
@@ -45,6 +46,8 @@ ABOUT_VERSION = "0.9.2"
 APACHE = "Apache-2.0.txt"
 RULE = "\n----------------------------------------\n\n"
 LICENCE_FILE = re.compile(r"(^|[^a-z])(licen[cs]es?|notices?|copying|copyright|unlicense|al2\.0|a?l?gpl[\d.]*)([^a-z]|$)", re.IGNORECASE)
+# In the bare licence texts of SPDX. The Apache licence's own "[yyyy] [name of copyright owner]" is part of it.
+PLACEHOLDER = re.compile(r"(?i)copyright.*(<(year|owner|copyright holders?|name[^>@]*)>|\[(year|fullname)\])")
 POM = "{http://maven.apache.org/POM/4.0.0}"
 
 
@@ -57,22 +60,18 @@ def words(text: str) -> str:
     return re.sub(r"\W+", " ", text.replace("https:", "http:")).strip().lower()
 
 
-def terms(text: str) -> str:
-    """The Apache licence's terms, without the title and the appendix, which its copies differ in."""
-    found = re.search(r"terms and conditions for use.*end of terms and conditions", words(text))
-    return found[0] if found else ""
-
-
 class Notices:
     def __init__(self, config: dict):
         self.accepted = set(tomllib.loads(ABOUT.read_text())["accepted"]) | set(config["accept"])
-        self.apache = terms((HERE / "texts" / APACHE).read_text())
+        whole = words((HERE / "texts" / APACHE).read_text())
+        end = "end of terms and conditions"
+        self.apache = {whole, whole[: whole.index(end) + len(end)]}
         self.entries: list[dict] = []
         self.texts: dict[str, str] = {}
 
     def is_apache(self, text: str) -> bool:
-        """Whether [text] is the Apache licence, with no copyright line of its own."""
-        return terms(text) == self.apache and "copyright (c)" not in text.lower()
+        """Whether [text] is the Apache licence and nothing else, with its appendix or, as in AndroidX's artifacts, without."""
+        return words(text) in self.apache
 
     def accept(self, licence: str, whose: str) -> str:
         if licence not in self.accepted:
@@ -89,6 +88,11 @@ class Notices:
     def by_hand(self, name: str) -> str:
         return self.text(name, (HERE / "texts" / name).read_text())
 
+    def with_source(self, licence: str, name: str, address: str | None, whose: str):
+        """Fails for the MPL unless the text [name] says at [address] where the source is, as its section 3.2 asks."""
+        if licence == "MPL-2.0" and (not address or address not in self.texts[name]):
+            fail(f"{whose}: the MPL asks for the address of its source; put it in components.toml and in the text")
+
     def add(self, title: str, licences: list[str], texts: list[str], modules=(), crates=()):
         entry = {"title": title, "licences": list(dict.fromkeys(licences)), "texts": list(dict.fromkeys(texts))}
         if modules:
@@ -101,6 +105,9 @@ class Notices:
         titles = [entry["title"] for entry in self.entries]
         if len(set(titles)) != len(titles):
             fail("two entries have the same title")
+        for name, content in self.texts.items():
+            if left := PLACEHOLDER.search(content):
+                fail(f"{name} has the placeholder '{left[0]}' where a copyright line belongs")
         self.entries.sort(key=lambda entry: entry["title"].lower())
         shutil.rmtree(OUT, ignore_errors=True)
         OUT.mkdir(parents=True)
@@ -186,11 +193,11 @@ def add_modules(notices: Notices, config: dict, modules: list[str]):
         artifacts = files_of(group, name, version, (".jar", ".aar"))
         if not artifacts:
             fail(f"no artifact of {module} in Gradle's cache")
-        looked_at = set()
+        looked_at, native = set(), set()
         for artifact in artifacts:
             for path, archive in contents(zipfile.ZipFile(artifact)):
-                if path.endswith(".so") and "native" not in by_hand:
-                    fail(f"{module} has the native library {path}: say in components.toml what is in it")
+                if path.endswith(".so"):
+                    native.add(path.rsplit("/", 1)[-1])
                 if not LICENCE_FILE.search(path.rsplit("/", 1)[-1]):
                     continue
                 text = archive.read(path).decode()
@@ -204,9 +211,12 @@ def add_modules(notices: Notices, config: dict, modules: list[str]):
         missing = {*by_hand.get("keep", ()), *by_hand.get("drop", ())} - looked_at
         if missing:
             fail(f"{module} has no {', '.join(sorted(missing))}")
+        if native != set(by_hand.get("native", ())):
+            fail(f"{module} has the native libraries {sorted(native)}, components.toml {by_hand.get('native', [])}: look at what is in them")
         for part in by_hand.get("parts", ()):
             entry["licences"].append(notices.accept(part["licence"], module))
             entry["texts"].append(notices.by_hand(part["text"]))
+            notices.with_source(part["licence"], part["text"], part.get("source"), module)
     if unused:
         fail(f"components.toml has modules the app does not ship: {', '.join(sorted(unused))}")
 
@@ -249,20 +259,63 @@ def about(scratch: Path) -> str:
     return (scratch / "about.txt").read_text().replace("\r\n", "\n")
 
 
+def with_notices(config: dict, text: str, packages: dict[str, dict], unused: set[str]) -> str:
+    """cargo-about's [text] of one licence, with what components.toml has under `bare` in place of a text with a placeholder."""
+    blocks = []
+    for block in text.split(RULE):
+        if not PLACEHOLDER.search(block):
+            blocks.append(block)
+            continue
+        used, bare = block.split("\n\n", 1)
+        terms = "\n".join(line for line in bare.split("\n") if not PLACEHOLDER.search(line)).strip("\n")
+        shown: dict[str, list[str]] = {}
+        for crate in used.removeprefix("Used by: ").split(", "):
+            by_hand = config["bare"].get(crate)
+            if by_hand is None:
+                fail(f"{crate} comes with a bare licence text and no copyright line: say what to show in components.toml")
+            unused.discard(crate)
+            if by_hand.get("shown"):
+                continue
+            package = packages[crate]
+            pieces = [(Path(package["manifest_path"]).parent / path).read_text().strip("\n") for path in by_hand.get("files", ())]
+            if "text" in by_hand:
+                pieces.append((HERE / "texts" / by_hand["text"]).read_text().strip("\n"))
+            if by_hand.get("authors"):
+                names = ", ".join(re.sub(r"\s*<.*>", "", author) for author in package["authors"])
+                pieces.append(f"Authors, according to its Cargo.toml: {names}")
+            if by_hand.get("terms"):
+                pieces.append(terms)
+            shown.setdefault("\n\n".join(pieces), []).append(crate)
+        blocks += [f"Used by: {', '.join(crates)}\n\n{notice}\n" for notice, crates in shown.items()]
+    return RULE.join(blocks)
+
+
 def add_crates(notices: Notices, config: dict, output: str) -> int:
     head, *sections = re.split(r"(?m)^%%licence%% ", output)
+    metadata = json.loads(subprocess.run(
+        ["cargo", "metadata", "--frozen", "--format-version", "1"], cwd=CRATE, stdout=subprocess.PIPE, check=True).stdout)
+    packages = {f"{package['name']} {package['version']}": package for package in metadata["packages"]}
+    addresses = {crate: address for address, crates in config["sources"].items() for crate in crates}
     crates = set()
+    bare = set(config["bare"])
     for section in sections:
         licence, text = section.split("\n", 1)
         used = {crate for line in re.findall(r"(?m)^Used by: (.*)$", text) for crate in line.split(", ")}
         crates |= used
-        name = notices.text(f"rust-crates-{licence}.txt", text)
-        notices.add(f"Rust crates ({licence})", [notices.accept(licence, "the crates")], [name], crates=used)
+        text = with_notices(config, text, packages, bare)
+        name = f"rust-crates-{licence}.txt"
+        if licence == "MPL-2.0":
+            source = "".join(f"\n{address}\n" for address in dict.fromkeys(addresses[crate] for crate in sorted(used & addresses.keys())))
+            text = f"The source code of these crates:\n{source}{RULE}{text}"
+        notices.text(name, text)
+        for crate in used:
+            notices.with_source(licence, name, addresses.pop(crate, None), crate)
+        notices.add(f"Rust crates ({licence})", [notices.accept(licence, "the crates")], [f"generated/{name}"], crates=used)
+    if bare or addresses:
+        fail(f"components.toml has crates that need no notice or no source address: {', '.join(sorted({*bare, *addresses}))}")
     if len(crates) != int(re.search(r"(?m)^%%crates%% (\d+)$", head)[1]):
         fail("cargo-about counts another number of crates than its texts name")
 
-    metadata = json.loads(subprocess.run(
-        ["cargo", "metadata", "--frozen", "--format-version", "1"], cwd=CRATE, stdout=subprocess.PIPE, check=True).stdout)
     known = words(output)
     unused = set(config["crates"])
     for package in metadata["packages"]:
@@ -284,7 +337,9 @@ def add_crates(notices: Notices, config: dict, output: str) -> int:
         pinned("crate", package["name"], package["version"], by_hand)
         text = notices.text(f"{package['name']}.txt", RULE.join((root / path).read_text() for path in by_hand["files"]))
         licences = [notices.accept(licence, package["name"]) for licence in by_hand["licence"].split(" AND ")]
-        texts = [text, notices.by_hand(APACHE)] if "Apache-2.0" in licences else [text]
+        texts = [text] + ([notices.by_hand(by_hand["sources"])] if "sources" in by_hand else [])
+        if "Apache-2.0" in licences:
+            texts.append(notices.by_hand(APACHE))
         notices.add(by_hand["title"], licences, texts, crates=[f"{package['name']} {package['version']}"])
     if unused:
         fail(f"components.toml has crates the app does not ship: {', '.join(sorted(unused))}")

@@ -66,6 +66,8 @@ fun SettingsRoute(
 ) {
     var section by rememberSaveable { mutableStateOf(SettingsSection.ACCOUNT) }
     var showsAcknowledgements by rememberSaveable { mutableStateOf(false) }
+    // Above the way out to the acknowledgements, which leaves the page: back from them it is where it was. Another section starts at its top.
+    val scroll = key(section) { rememberScrollState() }
     if (showsAcknowledgements) {
         Box(modifier.fillMaxSize().testTag(TestTags.SCREEN_SETTINGS)) { AcknowledgementsScreen(close = { showsAcknowledgements = false }) }
         return
@@ -79,7 +81,7 @@ fun SettingsRoute(
         val tabs = SettingsSection.entries.map { IconTab(it.icon, stringResource(it.title), SettingsTags.tab(it)) }
         IconTabBar(tabs, section.ordinal) { section = SettingsSection.entries[it] }
         key(section) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Spacing.s4, vertical = Spacing.s6)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Spacing.s4, vertical = Spacing.s6)) {
                 // Known as long as there is a shell, but for the moment it takes the synthetic feed to read them.
                 val known = state as? ViewerPreferencesState.Known
                 when (section) {

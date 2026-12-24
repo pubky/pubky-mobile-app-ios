@@ -1,0 +1,163 @@
+The copyright lines at the top of the C and assembly files of the crate aws-lc-sys that are built into this app, where the crate's own licence files do not have them.
+
+----------------------------------------
+
+Under the ISC licence:
+
+Copyright (c) 2020, Arm Ltd.
+Copyright 2016 Brian Smith.
+Copyright (c) 2014, Google Inc.
+Copyright (c) 2015, Google Inc.
+Copyright (c) 2016 Google Inc.
+Copyright (c) 2016, Google Inc.
+Copyright (c) 2017, Google Inc.
+Copyright (c) 2018, Google Inc.
+Copyright (c) 2019, Google Inc.
+Copyright (c) 2020, Google Inc.
+Copyright (c) 2021, Google Inc.
+Copyright (c) 2022, Google Inc.
+Copyright (c) 2023, Google Inc.
+Copyright (c) 2024, Google Inc.
+Copyright (c) 2022, Robert Nagy <robert@openbsd.org>
+Copyright (c) 2017, the HRSS authors.
+
+Under the Apache License, Version 2.0, or the ISC licence, some also under the MIT licence; used here under the ISC licence:
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Modifications Copyright Amazon.com, Inc. or its affiliates.
+Copyright (c) 2023 Amin Abdulrahman, Matthias Kannwischer
+Copyright (c) 2021-2022 Arm Limited
+Copyright (c) 2022 Arm Limited
+Copyright (c) 2022 Hanno Becker
+Copyright (c) 2022 Matthias Kannwischer
+Copyright (c) The mldsa-native project authors
+Copyright (c) 2024 The mlkem-native project authors
+Copyright (c) The mlkem-native project authors
+
+The ISC licence:
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+----------------------------------------
+
+Under the Apache License, Version 2.0:
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Modifications Copyright Amazon.com, Inc. or its affiliates.
+Copyright (C) 1995-1997 Eric Young (eay@cryptsoft.com)
+Copyright (C) 1995-1997 Eric Young (eay@cryptsoft.com) All rights reserved.
+Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
+Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com) All rights reserved.
+Copyright (c) 2012, Intel Corporation. All Rights Reserved.
+Copyright (c) 2014, Intel Corporation. All Rights Reserved.
+Copyright (c) 2020-2021, Intel Corporation. All Rights Reserved.
+Copyright (c) 2015, Intel Inc.
+Copyright 2002 Sun Microsystems, Inc. ALL RIGHTS RESERVED.
+
+Copyright (c) 1998-2000 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2001 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2002 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2003 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2004 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2005 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2006 The OpenSSL Project. All rights reserved.
+Copyright (c) 1998-2007 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999-2002 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999-2003 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999-2004 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999-2007 The OpenSSL Project. All rights reserved.
+Copyright (c) 1999-2008 The OpenSSL Project. All rights reserved.
+Copyright (c) 2000 The OpenSSL Project. All rights reserved.
+Copyright (c) 2000-2002 The OpenSSL Project. All rights reserved.
+Copyright (c) 2000-2003 The OpenSSL Project. All rights reserved.
+Copyright (c) 2000-2005 The OpenSSL Project. All rights reserved.
+Copyright (c) 2001 The OpenSSL Project. All rights reserved.
+Copyright (c) 2001-2011 The OpenSSL Project. All rights reserved.
+Copyright (c) 2002-2006 The OpenSSL Project. All rights reserved.
+Copyright (c) 2003 The OpenSSL Project. All rights reserved.
+Copyright (c) 2004 The OpenSSL Project. All rights reserved.
+Copyright (c) 2005 The OpenSSL Project. All rights reserved.
+Copyright (c) 2006 The OpenSSL Project. All rights reserved.
+Copyright (c) 2006,2007 The OpenSSL Project. All rights reserved.
+Copyright (c) 2007 The OpenSSL Project. All rights reserved.
+Copyright (c) 2008 The OpenSSL Project. All rights reserved.
+Copyright (c) 2008-2016 The OpenSSL Project. All rights reserved.
+Copyright (c) 2010 The OpenSSL Project. All rights reserved.
+Copyright (c) 2011 The OpenSSL Project. All rights reserved.
+Copyright (c) 2012 The OpenSSL Project. All rights reserved.
+Copyright (c) 2013 The OpenSSL Project. All rights reserved.
+
+Copyright (c) 2017-2024 The OpenSSL Project Authors
+Copyright 2000-2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2001-2017 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2006-2017 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2006-2019 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2006-2021 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2011-2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2013-2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2014-2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2014-2020 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2015-2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2015-2021 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2016 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2017-2020 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2018-2022 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2020-2021 The OpenSSL Project Authors. All Rights Reserved.
+
+----------------------------------------
+
+CPU Jitter Random Number Generator (jitterentropy), used here under the first of its two licences:
+
+Copyright (C) 2021 - 2025, Joshua E. Hill <josh@keypair.us>
+Copyright (C) 2021 - 2025, Stephan Mueller <smueller@chronox.de>
+Copyright Stephan Mueller <smueller@chronox.de>, 2013 - 2025
+
+Non-physical true random number generator based on timing jitter.
+
+Copyright Stephan Mueller <smueller@chronox.de>, 2014 - 2025
+
+License
+=======
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, and the entire permission notice in its entirety,
+   including the disclaimer of warranties.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. The name of the author may not be used to endorse or promote
+   products derived from this software without specific prior
+   written permission.
+
+ALTERNATIVELY, this product may be distributed under the terms of
+the GNU General Public License, in which case the provisions of the GPL are
+required INSTEAD OF the above restrictions.  (This clause is
+necessary due to a potential bad interaction between the GPL and
+the restrictions contained in a BSD-style copyright.)
+
+THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE, ALL OF
+WHICH ARE HEREBY DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF NOT ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.

@@ -763,18 +763,23 @@ git diff android/app/src/main/assets/licenses
 What it reads:
 
 - **The Gradle modules** with a file on `:app`'s release runtime classpath, each with the licence its POM names. It opens every artifact and stops at a
-  licence file or a native library it has not been told about.
+  native library it has not been told the name of, and at a licence file it has not been told about unless that is the Apache licence and nothing else.
 - **The Rust crates** of both Android targets, with the iPhone's `scripts/licences/about.toml` (its list of accepted licences holds for the
-  Gradle modules too) in a copy that names other targets. It stops at a licence file further down in a crate whose text cargo-about did not keep.
+  Gradle modules too) in a copy that names other targets. It stops at a licence file further down in a crate whose text cargo-about did not keep,
+  and at a bare licence text (`<year> <copyright holders>`), which cargo-about shows for a crate without a licence file, unless it was told what to
+  show instead.
 - **`licences/components.toml`**: what nobody can read from those. The licences accepted besides, the choice where a library offers two (JNA:
   Apache 2.0), the code and data inside a library that have notices of their own (libffi in JNA, the Public Suffix List and Unicode's table in OkHttp,
-  parts of Kotlin's library, LMDB), Rust's own library, Inter Tight and Lucide. Each is pinned to the version it was read at, with its source beside it, and
+  parts of Kotlin's library, LMDB), the copyright lines that stand only at the top of the C and assembly files of ring, aws-lc-sys and LMDB, the
+  notices of crates whose package has none, from their repositories, where the source of the parts under the MPL is (one without stops the run),
+  Rust's own library, Inter Tight and Lucide. Each is pinned to the version it was read at, with its source beside it, and
   the texts are in `licences/texts/`. A new version of one stops the run until someone has read it again.
 
 What the test proves: every module Gradle resolves for the release APK has an entry and no entry is left over; every crate named is in the lock
 file, and that file and the Rust release are those the notices were made from; every text exists and is used. It does not prove which crates reach
 Android (only Cargo knows: any change of the lock file asks for a new run, but one of `Cargo.toml` alone, such as a dev-dependency that becomes a
-dependency, does not), nor that a library bundles nothing the generator could not see. None of this is legal advice.
+dependency, does not), nor that a library bundles nothing the generator could not see: it does not read the heads of source files, so a new crate that compiles C has to be
+looked at by hand. None of this is legal advice.
 
 The texts are shown as they stand, a paragraph at a time in a lazy list. No build but the debug one shows Settings yet; the files are in every APK.
 

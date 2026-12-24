@@ -34,15 +34,16 @@ accept = [
 # Modules of which something has to be said by hand:
 #   licence   the choice where the POM offers several, or the licence where it names none
 #   keep      licence files inside the artifact to show; drop: those not to. One that is in neither, and is not the plain Apache 2.0 text, fails.
-#   native    what the artifact's native libraries hold. An artifact with one and without this fails.
-#   parts     code or data of others inside it, with the text in texts/ that goes with it.
+#   native    the file names of the artifact's native libraries, whatever the ABI. One that is not here, or is here and not there, fails.
+#   parts     code or data of others inside it, with the text in texts/ that goes with it; under the MPL also the address of its source, which
+#             the text has to name.
 
 [modules."net.java.dev.jna:jna"]
 version = "5.19.1"
 licence = "Apache-2.0" # "Apache-2.0 OR LGPL-2.1-or-later", at the user's choice (META-INF/LICENSE).
 keep = ["META-INF/LICENSE"]
 drop = ["META-INF/LGPL2.1"] # The licence not chosen.
-native = "JNA itself and libffi, linked statically."
+native = ["libjnidispatch.so"] # JNA itself and libffi, linked statically.
 parts = [
     # https://github.com/java-native-access/jna/blob/5.19.1/native/libffi/LICENSE
     { licence = "MIT", text = "libffi.txt" },
@@ -50,14 +51,15 @@ parts = [
 
 [modules."androidx.graphics:graphics-path"]
 version = "1.1.0"
-native = "AndroidX's own code, Apache 2.0 like the rest (graphics/graphics-path/src/main/cpp in platform/frameworks/support)."
+# AndroidX's own code, Apache 2.0 like the rest (graphics/graphics-path/src/main/cpp in platform/frameworks/support).
+native = ["libandroidx.graphics.path.so"]
 
 [modules."com.squareup.okhttp3:okhttp-android"]
 version = "5.5.1"
 parts = [
     # assets/PublicSuffixDatabase.list. The notice OkHttp keeps beside its source (okhttp/src/jvmTest/resources/okhttp3/internal/
     # publicsuffix/NOTICE at parent-5.5.1), then https://www.mozilla.org/media/MPL/2.0/index.txt.
-    { licence = "MPL-2.0", text = "public-suffix-list.txt" },
+    { licence = "MPL-2.0", text = "public-suffix-list.txt", source = "https://github.com/square/okhttp/blob/parent-5.5.1/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat" },
     # okhttp3.internal.idn's table, made from Unicode's. The head of okhttp-idna-mapping-table's IdnaMappingTable.txt at parent-5.5.1, then
     # the Unicode License.
     { licence = "Unicode-3.0", text = "unicode-idna.txt" },
@@ -91,24 +93,109 @@ parts = [
 version = "0.1.1"
 licence = "Apache-2.0" # Its POM names none; "MIT OR Apache-2.0" in rustls-platform-verifier's android-release-support.
 
-# Licence files below the top directory of a crate, where cargo-about does not look: code the crate bundles. One whose text the crates'
-# notices do not have already, and that is not the plain Apache 2.0 text, fails the run unless it is here.
+# Crates whose package has no licence file cargo-about recognises: it shows the licence's bare text for them, "<year> <copyright holders>"
+# included. Each says here what is shown instead, and any such text left over fails the run. A new version of the crate is a new name here.
+#   files     files of the package
+#   text      the licence file of its repository, at the revision the package was made from (.cargo_vcs_info.json), in texts/
+#   authors   true where neither has a notice, or one without a name: those its Cargo.toml names
+#   terms     true where what is shown does not have the licence's terms: they follow
+#   shown     true where the package's whole licence file is in the notices already
+[bare."aws-lc-sys 0.45.0"]
+shown = true # Its LICENSE, under ISC.
+
+[bare."genawaiter 0.99.1"] # No licence file at whatisaphone/genawaiter b7e93c2d444a5c63e94e14f6809c8dc27785c1c7 either.
+authors = true
+terms = true
+
+[bare."genawaiter-macro 0.99.1"] # Nor at f48046a9f66fbd2e535d5614fa7fe0d0b1a6a046.
+authors = true
+terms = true
+
+[bare."heed 0.22.0"] # https://github.com/meilisearch/heed/blob/bc9cf18f6c3543fd492920c9c84bdebb4cdfb057/LICENSE
+text = "heed-MIT.txt"
+
+[bare."heed-traits 0.20.0"] # https://github.com/meilisearch/heed/blob/9de8469341cafcd5f239317fff85db955103fcd9/LICENSE
+text = "heed-types-traits-MIT.txt"
+
+[bare."heed-types 0.21.0"] # https://github.com/meilisearch/heed/blob/178c53261595880bb89554bc7f1b55dcda45ae50/LICENSE
+text = "heed-types-traits-MIT.txt"
+
+[bare."jni 0.22.4"] # https://github.com/jni-rs/jni-rs/blob/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT
+text = "jni-MIT.txt"
+
+[bare."jni-macros 0.22.4"] # https://github.com/jni-rs/jni-rs/blob/33045a124105c939d1e2cbdcb5a39e5d868ffa03/LICENSE-MIT
+text = "jni-MIT.txt"
+
+[bare."jni-sys-macros 0.4.1"] # https://github.com/jni-rs/jni-sys/blob/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT
+text = "jni-sys-macros-MIT.txt"
+
+[bare."oneshot-uniffi 0.1.6"] # No licence file at faern/oneshot eb8f8ebacb9c38861d88923830a53715ef733fa4 either.
+authors = true
+terms = true
+
+# https://github.com/pubky/pubky-homeserver/blob/c00a5cd51c5874e4994f482fb21607cea62572c1/LICENSE, whose copyright line names nobody.
+[bare."pubky 0.20.0"]
+text = "pubky-homeserver-MIT.txt"
+authors = true
+
+[bare."pubky-common 0.20.0"]
+text = "pubky-homeserver-MIT.txt"
+authors = true
+
+# https://github.com/rustls/rustls-platform-verifier/blob/v/0.7.0/LICENSE-MIT, a release whose android-release-support is 0.1.1; the package
+# names no revision.
+[bare."rustls-platform-verifier-android 0.1.1"]
+text = "rustls-platform-verifier-MIT.txt"
+
+[bare."sha1_smol 1.0.1"]
+files = ["LICENSE", "AUTHORS"]
+
+[bare."siphasher 0.3.11"]
+files = ["COPYING"]
+terms = true
+
+[bare."sse-core 0.2.3"] # https://github.com/PizzasBear/sse-rs/blob/aad868a4d388af83d0b93b6ba6a83fc54ec74f12/LICENSE-MIT
+text = "sse-rs-MIT.txt"
+
+# Where the source of the crates under the MPL is. One that is not here fails the run.
+[sources]
+"https://github.com/mozilla/uniffi-rs/tree/afb29ebdc1d9edf15021b1c5332fc9f285bbe13b" = [
+    "uniffi 0.25.3",
+    "uniffi_bindgen 0.25.3",
+    "uniffi_build 0.25.3",
+    "uniffi_checksum_derive 0.25.3",
+    "uniffi_core 0.25.3",
+    "uniffi_macros 0.25.3",
+    "uniffi_meta 0.25.3",
+    "uniffi_testing 0.25.3",
+    "uniffi_udl 0.25.3",
+]
+
+# Code of others a crate bundles:
+#   files     licence files below its top directory, where cargo-about does not look. One whose text the crates' notices do not have already,
+#             and that is not the plain Apache 2.0 text, fails the run unless it is here.
+#   sources   a text in texts/ with the notices at the top of its C and assembly files that are in none of its licence files. Put together by
+#             hand from the files its build script compiles for the Android targets and those they include. Of the app's crates only these three
+#             and blake3 (whose C and assembly files have no notices) compile any.
 [crates.lmdb-master-sys]
 version = "0.2.6"
+sources = "lmdb-master-sys-sources.txt"
 title = "LMDB (in lmdb-master-sys)"
-licence = "OLDAP-2.8"
+licence = "OLDAP-2.8 AND ISC"
 files = ["lmdb/libraries/liblmdb/COPYRIGHT", "lmdb/libraries/liblmdb/LICENSE"]
 
 [crates.ring]
 version = "0.17.14"
-title = "fiat-crypto and once_cell (in ring)"
-licence = "Apache-2.0 AND MIT"
+sources = "ring-sources.txt"
+title = "BoringSSL, fiat-crypto and once_cell (in ring)"
+licence = "Apache-2.0 AND MIT AND ISC"
 files = ["third_party/fiat/LICENSE", "src/polyfill/once_cell/LICENSE-MIT"]
 
 [crates.aws-lc-sys]
 version = "0.45.0"
-title = "fiat-crypto (in aws-lc-sys)"
-licence = "MIT"
+sources = "aws-lc-sys-sources.txt"
+title = "AWS-LC, fiat-crypto and jitterentropy (in aws-lc-sys)"
+licence = "ISC AND Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["aws-lc/third_party/fiat/LICENSE"]
 
 # What no lock file names: the parts of Rust's own library linked into the app's. texts/rust-standard-library.txt was put together by hand
