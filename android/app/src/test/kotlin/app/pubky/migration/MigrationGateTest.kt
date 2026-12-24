@@ -83,6 +83,9 @@ class MigrationGateTest(private val dispatching: String) {
         migrate = { left.removeFirstOrNull() ?: report() }
     }
 
+    /** The ways in of an account that was there before, which the gate looks at before any run. */
+    private val existingAccounts = listOf(MigrationEntry.RESTORE, MigrationEntry.SIGN_IN)
+
     private fun blocked(reason: MigrationBlock) = MigrationStage.Blocked(reason)
 
     // Before any run
@@ -90,7 +93,7 @@ class MigrationGateTest(private val dispatching: String) {
     @Test
     fun aTrustedRecordPassesWithoutARequest() = runTest {
         run(FakeSession()).records.update(PUBKY) { it.migrated(REVISION) }
-        for (entry in MigrationEntry.entries) {
+        for (entry in existingAccounts) {
             val run = run(unmigrated(), entry)
             assertEnded(MigrationGateResult.Passed, run)
             assertTrue(run.session.migrationCalls.isEmpty())
@@ -100,7 +103,7 @@ class MigrationGateTest(private val dispatching: String) {
 
     @Test
     fun aCurrentFlagPassesAndIsRemembered() = runTest {
-        for (entry in MigrationEntry.entries) {
+        for (entry in existingAccounts) {
             disk.root.listFiles()?.forEach { it.delete() }
             val run = run(FakeSession(), entry)
             assertEnded(MigrationGateResult.Passed, run)
@@ -147,7 +150,7 @@ class MigrationGateTest(private val dispatching: String) {
 
     @Test
     fun aLookForOldDataThatFailsAsksBeforeAnythingIsCopied() = runTest {
-        for (entry in MigrationEntry.entries) {
+        for (entry in existingAccounts) {
             disk.root.listFiles()?.forEach { it.delete() }
             val run = run(unmigrated().apply { legacyData = { throw GrantException.Unauthorized() } }, entry)
             assertEquals(MigrationStage.Confirm, run.stage)
@@ -195,11 +198,78 @@ class MigrationGateTest(private val dispatching: String) {
         assertTrue(run.stage is MigrationStage.Running)
     }
 
+    // A sign-up
+
+    /** Where neither the flag nor the look for old data can be read, and whose runs end as [outcomes] say and then cleanly. */
+    private fun signedUp(vararg outcomes: MigrationOutcome) = unmigrated(*outcomes).apply {
+        flag = { throw GrantException.Network() }
+        legacyData = { throw GrantException.Network() }
+    }
+
+    @Test
+    fun aSignUpIsOnlyMarkedByARunThatStopsAtOldData() = runTest {
+        // A trusted record is no shortcut for it, as on iOS.
+        for (record in listOf(MigrationRecord(), MigrationRecord(migratedRev = REVISION))) {
+            val session = signedUp().apply { migrate = { report(skipped = 1) } }
+            val run = Run(this, session, MigrationEntry.SIGN_UP)
+            run.records.update(PUBKY) { record }
+            assertEnded(MigrationGateResult.Passed, run)
+            assertEquals(listOf("run if empty"), session.migrationCalls)
+            assertTrue(run.stages.isEmpty())
+            assertEquals(MigrationRecord(migratedRev = REVISION), run.records.read(PUBKY))
+        }
+    }
+
+    @Test
+    fun aSignUpWhoseRunFindsOldDataIsAskedAsAnyAccount() = runTest {
+        val run = run(signedUp(MigrationOutcome.LegacyDataFound), MigrationEntry.SIGN_UP)
+        assertEquals(listOf<MigrationStage>(MigrationStage.Confirm), run.stages)
+        assertFalse(run.records.read(PUBKY).confirmedRun)
+        act(run.gate::startUpdate)
+        assertEnded(MigrationGateResult.Passed, run)
+        assertEquals(listOf("run if empty", "run"), run.session.migrationCalls)
+    }
+
+    @Test
+    fun aSignUpWhoseRunIsStuckIsRetriedAndThenBlockedButNeverAsked() = runTest {
+        val run = run(signedUp(*Array(4) { MigrationOutcome.Incomplete }), MigrationEntry.SIGN_UP)
+        advanceTimeBy(21_000)
+        assertTrue(run.stages.isEmpty())
+        advanceTimeBy(1_001)
+        assertEquals(listOf<MigrationStage>(blocked(MigrationBlock.Incomplete)), run.stages)
+        act(run.gate::retry)
+        assertEnded(MigrationGateResult.Passed, run)
+        assertEquals(List(5) { "run if empty" }, run.session.migrationCalls)
+    }
+
+    @Test
+    fun aSignUpWhoseGrantIsRefusedInItsRunEndsTheGate() = runTest {
+        val cases = mapOf(
+            MigrationOutcome.SessionExpired to SignInNotice.Expired,
+            MigrationOutcome.CapabilitiesMissing to SignInNotice.InsufficientPermissions,
+        )
+        for ((outcome, notice) in cases) {
+            val run = run(signedUp(outcome), MigrationEntry.SIGN_UP)
+            assertEnded(MigrationGateResult.Refused(notice), run)
+            assertEquals(listOf("run if empty"), run.session.migrationCalls)
+            assertTrue(run.stages.isEmpty())
+        }
+    }
+
+    @Test
+    fun aSignUpWithAnUpdateAgreedToEarlierGoesOnWithItWithoutAScreen() = runTest {
+        val run = Run(this, signedUp(), MigrationEntry.SIGN_UP)
+        run.records.update(PUBKY) { it.copy(confirmedRun = true) }
+        assertEnded(MigrationGateResult.Passed, run)
+        assertEquals(listOf("run"), run.session.migrationCalls)
+        assertTrue(run.stages.isEmpty())
+    }
+
     // An account with old data
 
     @Test
     fun nothingIsWrittenBeforeTheUserAgrees() = runTest {
-        for (entry in MigrationEntry.entries) {
+        for (entry in existingAccounts) {
             disk.root.listFiles()?.forEach { it.delete() }
             val run = run(unmigrated(), entry)
             assertEquals(listOf(MigrationStage.Checking, MigrationStage.Confirm), run.stages)

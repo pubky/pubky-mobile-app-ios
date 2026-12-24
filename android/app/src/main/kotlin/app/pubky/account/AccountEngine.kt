@@ -101,6 +101,7 @@ class AccountEngine(
     /** The cached feed's, beside [accountData]; null without one. */
     private val feedData: () -> AccountData? = { null },
 ) {
+    /** [isSignUp] is saved with the pending sign-in, so it holds in a process that only finds that one. */
     private class Attempt(val id: UUID, val isSignUp: Boolean, val flow: GrantFlow, val deadline: Long) {
         var timer: Job? = null
 
@@ -457,7 +458,7 @@ class AccountEngine(
             revoke(session)
             return
         }
-        passGate(session, secret, MigrationEntry.SIGN_IN)
+        passGate(session, secret, if (attempt.isSignUp) MigrationEntry.SIGN_UP else MigrationEntry.SIGN_IN)
     }
 
     // The migration gate

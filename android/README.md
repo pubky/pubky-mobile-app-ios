@@ -2884,6 +2884,11 @@ An account whose data is still in the 0.x layout is migrated to social v1 before
 decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build
 does yet.
 
+A sign-up skips steps 1 to 4, as on iOS: the account is only marked, without a screen, by the run of step 3 that stops at old data. Only if that run
+finds some is the user asked. The run reads the flag itself, so a flag or old data that cannot be read is a run to retry (step 5), never a question. If an
+update of this account was agreed to on this device before, the run goes on with it. The engine knows a sign-up from the attempt, which the saved
+sign-in names too, so it still does after the app was killed while the wallet was open. Killed in the gate, the next launch is a restore as any other.
+
 1. A record on this device that says "migrated" passes without a request.
 2. The account's flag is read. A current one passes and is recorded. A refused grant ends the session. Any other
    failure is "not checked" on a restore; on a sign-in the gate goes on, and asks the user, because the run reads the
