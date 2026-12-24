@@ -267,23 +267,67 @@ class SavedFeedWritesTest {
         failing.scope.cancel()
     }
 
-    /** The cached list is fresh, so without the write nothing would be asked. */
+    /** Else the new feed would pass for the only one, or the older list for all there is, until the cache expires. */
     @Test
-    fun aFeedWrittenWhileTheCacheIsLookedUpIsNotReplacedByTheOlderList() = onRig { first ->
+    fun aFeedWrittenWhileTheCacheIsLookedUpComesOnTopOfWhatIsThere() = onRig { first ->
         assertEquals(listOf(MINING, BITCOIN), first.cached()?.map { it.id })
         val rig = SavedFeedsRig(this, disk.root)
+        rig.session.listing = { throw GrantException.Network() }
         rig.disk.isHeld = true
         rig.saved.onAppear()
         runCurrent()
         assertEquals("the lookup waits", 1, rig.disk.heldCount)
-        val feed = save(rig, rig.newForm("Early", "early"))
-        assertEquals(emptyList<String>(), rig.session.reads)
+        rig.newForm("Early", "early").save()
+        runCurrent()
+        assertEquals("the homeserver has it", listOf("PUT"), rig.methods)
         rig.disk.release()
         runCurrent()
-        assertEquals(Phase.LOADED, rig.state.phase)
+        val restored = SavedFeedsRig(this, disk.root, rig.session)
+        restored.saved.onAppear()
+        runCurrent()
+        assertEquals("the next process", listOf("Mining", "Bitcoin", "Early"), restored.names)
+        assertEquals(restored.state.feeds, rig.state.feeds)
+        assertEquals(PublishNotice.Kind.FEED_CREATED, rig.saved.notice?.kind)
+        assertNull(rig.saved.form)
+        listOf(rig, restored).forEach { it.scope.cancel() }
+    }
+
+    @Test
+    fun aFeedWrittenBeforeAnythingWasLookedUpComesOnTopToo() = onRig { _ ->
+        val rig = SavedFeedsRig(this, disk.root)
+        val feed = save(rig, rig.newForm("Early", "early"))
+        assertEquals(listOf(MINING, BITCOIN, feed.id), rig.ids)
+        rig.saved.onAppear()
+        runCurrent()
         assertEquals(listOf(MINING, BITCOIN, feed.id), rig.ids)
         assertEquals(rig.state.feeds, rig.cached())
         rig.scope.cancel()
+    }
+
+    @Test
+    fun aWriteThatWaitsForTheLookupWhenTheLoginEndsChangesNothing() = onRig { first ->
+        val ends = listOf<Pair<String, (SavedFeedsRig) -> Unit>>(
+            "session dropped" to { it.holder.drop() },
+            "reader closed" to { it.reading.reader.close() },
+            "ended" to { it.saved.end() },
+        )
+        for ((name, end) in ends) {
+            val rig = SavedFeedsRig(this, disk.root)
+            rig.disk.isHeld = true
+            rig.saved.onAppear()
+            val form = rig.newForm("Early", "early")
+            form.save()
+            runCurrent()
+            assertEquals(name, listOf("PUT"), rig.methods)
+            end(rig)
+            rig.disk.release()
+            runCurrent()
+            assertFalse("$name: nothing hangs", form.isWorking)
+            assertEquals(name, SavedFeedsState(), rig.state)
+            assertNull(name, rig.saved.notice)
+            assertEquals(name, listOf(MINING, BITCOIN), first.cached()?.map { it.id })
+            rig.scope.cancel()
+        }
     }
 
     // One tab for one file

@@ -12,8 +12,10 @@ import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusReader
 import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,26 +100,32 @@ class SavedFeeds(private val store: SavedFeedsStore, private val reader: NexusRe
         if (!isOver) mutableState.update(change)
     }
 
-    /** Loads them, once; else does nothing. */
-    fun onAppear() {
-        if (state.value.phase == SavedFeedsState.Phase.IDLE && loading?.isActive != true) loading = own.launch { load() }
-    }
-
-    private suspend fun load() {
-        val before = writes
-        val known = try {
+    /**
+     * The cached feeds, looked up once and shown. Null when the login has ended. [record] waits for it, and starts it if need be, so that what is
+     * written comes on top of them.
+     */
+    private val lookup = own.async(start = CoroutineStart.LAZY) {
+        val cached = try {
             reader.read { repository, _ -> repository.cache.localFirst(key, FEEDS, NexusPolicy.USER_TTL) }
         } catch (_: NexusException) {
-            // The login has ended.
-            return
+            return@async null
         }
-        // What was written while they were looked up is not in them, so the homeserver is asked.
-        val cached = if (writes == before) known else LocalFirstRead.Miss
         when (cached) {
-            is LocalFirstRead.Fresh -> return change { SavedFeedsState(cached.value, SavedFeedsState.Phase.LOADED) }
+            is LocalFirstRead.Fresh -> change { SavedFeedsState(cached.value, SavedFeedsState.Phase.LOADED) }
             is LocalFirstRead.Stale -> change { SavedFeedsState(cached.value, SavedFeedsState.Phase.LOADED) }
             LocalFirstRead.Miss -> change { it.copy(phase = SavedFeedsState.Phase.LOADING) }
         }
+        cached
+    }
+
+    /** Loads them, once; else does nothing. */
+    fun onAppear() {
+        if (loading == null) loading = own.launch { load() }
+    }
+
+    private suspend fun load() {
+        val cached = lookup.await()
+        if (cached == null || cached is LocalFirstRead.Fresh) return
         val listed = try {
             listAsWritten()
         } catch (_: WriteException) {
@@ -178,6 +186,7 @@ class SavedFeeds(private val store: SavedFeedsStore, private val reader: NexusRe
     }
 
     private suspend fun record(kind: PublishNotice.Kind, written: (SavedFeedsState) -> SavedFeedsState) {
+        lookup.join()
         if (isOver) return
         writes += 1
         change(written)
