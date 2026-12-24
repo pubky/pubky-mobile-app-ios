@@ -316,7 +316,8 @@ class AttachmentIntakeTest {
                 reached.await()
                 assertTrue(files().isNotEmpty())
                 caller.cancel()
-                goOn.complete(Unit)
+                // Only for the case that waits for it: completed by an earlier one, it would let the caller end before it is cancelled.
+                if (by === finished) goOn.complete(Unit)
                 caller.join()
                 assertTrue(caller.isCancelled)
                 assertEquals(emptyList<File>(), files())
@@ -324,6 +325,8 @@ class AttachmentIntakeTest {
         } finally {
             // Its thread is one of all tests'.
             hangs.countDown()
+            // Its cleaner cannot be cancelled: without this a failure above would end as a timeout.
+            goOn.complete(Unit)
         }
         delay(200)
         assertEquals("nor does the copy left behind add one", emptyList<File>(), files())
