@@ -388,6 +388,18 @@ class CollectionCurationTest {
         assertEquals(1, rig.session.writes.size)
     }
 
+    /** U+0085 is one the specs trim and Kotlin's own `isBlank` does not. */
+    @Test
+    fun aNameOfTheSpecsWhiteSpaceAloneIsNone() = test { rig ->
+        val item = member("A")
+        rig.curation.sheetOpened(item)
+        rig.type("\u0085 \u0085")
+        assertFalse(rig.curation.canCreate || rig.curation.createWith(item))
+        rig.type("\u0085One")
+        assertTrue(rig.curation.canCreate)
+        assertEquals(emptyList<SentWrite>(), rig.session.writes)
+    }
+
     @Test
     fun aRefusedCollectionKeepsItsNameAndSaysWhy() = test { rig ->
         val item = member("A")

@@ -103,7 +103,6 @@ private fun LoadMore(isBusy: Boolean, load: () -> Unit) = Row(
 private fun NewCollection(post: TimelinePost, curation: CollectionCuration, resizes: Int) {
     val field = curation.newName
     val isCreating = curation.isCreating
-    val canCreate = !isCreating && field.text.isNotBlank()
     // As in the sheet of the statuses: the whole frame stays over a keyboard that opens.
     val frame = remember { BringIntoViewRequester() }
     var isTyping by remember { mutableStateOf(false) }
@@ -142,7 +141,7 @@ private fun NewCollection(post: TimelinePost, curation: CollectionCuration, resi
                     .onFocusChanged { isTyping = it.isFocused }
                     .semantics { contentDescription = label },
             )
-            CreateButton(canCreate, isCreating) { curation.createWith(post) }
+            CreateButton(curation.canCreate, isCreating) { curation.createWith(post) }
         }
     }
 }

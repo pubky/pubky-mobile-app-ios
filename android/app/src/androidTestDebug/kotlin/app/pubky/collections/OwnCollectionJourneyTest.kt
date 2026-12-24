@@ -127,8 +127,14 @@ class OwnCollectionJourneyTest {
         assertTrue(compose.onAllNodes(hasText(context.getString(R.string.collection_delete_message, NAME))).fetchSemanticsNodes().isNotEmpty())
         node(TestTags.COLLECTION_DELETE_CONFIRM).performClick()
         waitFor { exists(TestTags.COLLECTIONS_LIST) && !hasRow(TestTags.COLLECTIONS_LIST, "${TestTags.COLLECTIONS_MINE}:$collection") }
-        waitFor { writes.deleted.isNotEmpty() }
-        assertTrue("every version of it", writes.deleted.all { "/posts/$id/" in it })
+        val versions = writes.sent.map { it.first }.filter { "/posts/$id/" in it }
+        assertEquals("made, taken out of and put back into", 3, versions.size)
+        waitFor { writes.deleted.size > versions.size }
+        assertEquals(
+            "its old address, whether or not anything is there, then every version from the oldest, and nothing else",
+            listOf("pubky://${SyntheticNexus.VIEWER.id}/pub/pubky.app/posts/$id") + versions,
+            writes.deleted.toList(),
+        )
     }
 
     /** Presses what [tag] names in the sheet, and waits for the sheet to say [outcome]. */

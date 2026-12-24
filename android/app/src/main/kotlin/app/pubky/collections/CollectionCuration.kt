@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import app.pubky.R
 import app.pubky.bookmarks.BookmarkNotice
 import app.pubky.bookmarks.Bookmarks
+import app.pubky.compose.ComposeRules
 import app.pubky.compose.OwnPosts
 import app.pubky.compose.forget
 import app.pubky.home.HomeTimelineState
@@ -114,6 +115,9 @@ class CollectionCuration(
     /** The name typed in the open sheet. It is the sheet's: another opening begins with none. */
     var newName by mutableStateOf(TextFieldState())
         private set
+
+    /** Whether what is typed is a name, as the specs trim it, and none is on its way. */
+    val canCreate: Boolean get() = !isCreating && ComposeRules.trimmed(newName.text.toString()).isNotEmpty()
     private var asked: String? = null
     private var opening: Job? = null
 
@@ -162,7 +166,7 @@ class CollectionCuration(
     fun createWith(item: TimelinePost): Boolean {
         val field = newName
         val name = field.text.toString()
-        if (name.isBlank() || isCreating || !reader.isOpen) return false
+        if (!canCreate || !reader.isOpen) return false
         write(CREATE) {
             try {
                 if (create(name, description = "", CollectionLayout.GRID, listOf(item)) != null) {
