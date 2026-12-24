@@ -3086,8 +3086,9 @@ wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) 
 - **Order**: by address, last first, as iOS and web, so that a tag goes before its post and a reply before its parent. Both `profile.json` go at the very end, the 0.x one and then the v1 one: as long as that is there the account
   opens as before, and a deletion that stopped can be repeated.
 - **Each file** gets up to three DELETEs, 500 ms and 1 s apart; a 404 is done. A file that stays stops the deletion. Nothing is rolled back; the next try lists what is left.
-- **The login**: every request goes through `SessionHolder.perform` as the login that confirmed. Once that has ended, by a sign-out or a refused grant, none is sent, also when the same or another account has signed in since. The
-  app then shows the sign-in screen, and no failure.
+- **The login**: every request goes through `SessionHolder.perform` as the login that confirmed. Once that has ended, by a sign-out or a refused grant, no DELETE is sent and no listing begun,
+  and nothing goes out as the next login, of the same account or another. A listing of several pages that is already running can still ask for its next pages through its own, old session, as on iOS; nothing is
+  deleted after it. The app then shows the sign-in screen, and no failure.
 - **Other writes wait.** `ProfileWriteService.exclusively` holds the lock every status, saved profile and first profile takes, and `ViewerPreferences.withoutSettingsWrites` the one of the settings file. A write under way
   ends first and is then listed. One asked for meanwhile waits until the login *has ended*, not only until the last DELETE, and then finds no login to write as, so nothing brings `profile.json` or `settings.json` back. The settings are held because a
   return to the front reads them and would send this device's when the homeserver has none. After a failure those that waited go on, and the next try finds what they wrote.

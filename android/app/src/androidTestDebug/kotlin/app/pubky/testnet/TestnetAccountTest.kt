@@ -19,6 +19,8 @@ import app.pubky.attachments.PreparedAttachment
 import app.pubky.attachments.TestPictures
 import app.pubky.attachments.TestProvider
 import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.AuthCallbackKind
+import app.pubky.auth.AuthCallbackLinks
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
 import app.pubky.auth.SignInPolicy
@@ -99,6 +101,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -513,6 +516,8 @@ class TestnetAccountTest {
         assertEquals("the testnet's three and these", 7, before.size)
 
         val me = newAccount().pubky
+        start()
+        state<AccountState.SignedOut>()
         val screens = signInAs(me)
         onMain { screens.home.refresh() }
         val post = screens.publish("Synthetic, soon gone #gone") { composers.start(ComposeContext.Post) }
@@ -571,12 +576,15 @@ class TestnetAccountTest {
     /** A session of its own for the current account, with the app's grant. The app knows nothing of it. */
     private suspend fun signInPastTheApp(): GrantSession {
         val policy = SignInPolicy(relay = runner.inbox)
-        fun link(kind: String) = "pubky://synthetic/$kind"
+        val attempt = UUID.randomUUID()
+        fun link(kind: AuthCallbackKind) = AuthCallbackLinks.link(kind, attempt)
         val flow = RustGrantClient().startSignIn(
-            SignInRequest(policy.capabilities, policy.clientId, policy.relay, policy.sourceName, link("success"), link("error"), link("cancel")),
+            SignInRequest(policy.capabilities, policy.clientId, policy.relay, policy.sourceName, link(AuthCallbackKind.SUCCESS), link(AuthCallbackKind.ERROR), link(AuthCallbackKind.CANCEL)),
         )
-        ask("approve ${flow.authorizationLink()}")
-        return flow.approve()
+        return flow.use {
+            ask("approve ${it.authorizationLink()}")
+            it.approve()
+        }
     }
 
     /** The four the app writes to. */

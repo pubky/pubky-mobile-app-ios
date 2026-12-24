@@ -29,7 +29,9 @@ class AccountDeletionException(val reason: Reason) : Exception(reason.name) {
  * session stay; the caller signs out after.
  *
  * All four directories are listed and every address in them checked before the first DELETE. Nothing is rolled back: a deletion that
- * stops leaves what is left, and the next one lists that. Every request is pinned to [login] and none is sent once that has ended.
+ * stops leaves what is left, and the next one lists that. Every call is pinned to [login]: once that has ended no DELETE is sent and no
+ * listing begun, and nothing ever goes out as the next login. A listing of several pages that is already running can still ask for the rest
+ * through its own, ended session, as on iOS; nothing is deleted after it.
  */
 class AccountDeletionService(private val holder: SessionHolder, private val login: SessionLogin) {
     private val root = "pubky://${login.owner}"
