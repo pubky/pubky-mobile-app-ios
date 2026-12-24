@@ -74,19 +74,21 @@ import kotlinx.coroutines.joinAll
 
 /**
  * The Collections destination (iOS `CollectionsView`): the viewer's collections under their Bookmarks, those they follow, and the most popular ones. Each
- * section is a list of its own, a page at a time. Creating a collection comes with a later slice.
+ * section is a list of its own, a page at a time; the viewer's is their [curation]'s, which the "Save post" sheet shows too.
  */
 @Composable
 internal fun CollectionsRoute(
     reader: NexusReader,
     bookmarks: Bookmarks,
+    curation: CollectionCuration?,
     openBookmarks: () -> Unit,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
 ) = key(reader.viewer) {
     val holder: CollectionsViewModel = viewModel(key = "collections:${reader.viewer}", factory = CollectionsViewModel.factory(reader))
     val feeds = CollectionsSection.entries.associateWith { section ->
-        viewModel<HomeTimelineViewModel>(
+        if (section == CollectionsSection.MINE && curation != null) curation.list
+        else viewModel<HomeTimelineViewModel>(
             key = "${section.tag}:${reader.viewer}",
             factory = HomeTimelineViewModel.bookmarksFactory(reader, section.filter(reader.viewer), bookmarks::addresses),
         )
@@ -99,6 +101,7 @@ internal fun CollectionsRoute(
     val deleted = LocalOwnPosts.current?.deleted
     val rows = collectionsRows(states) { state ->
         val hidden = bookmarks.hidden(state.filter, state.posts)
+        if (state.filter == CollectionsSection.MINE.filter(reader.viewer) && curation != null) return@collectionsRows curation.collections
         val posts = bookmarks.onTop(state.filter, state.posts) + state.posts.filterNot { it.id in hidden }
         deleted?.visible(posts) ?: posts
     }

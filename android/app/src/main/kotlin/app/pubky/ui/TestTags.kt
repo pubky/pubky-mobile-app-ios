@@ -131,6 +131,13 @@ object TestTags {
     const val SAVE_BOOKMARKS = "save.bookmarks"
     const val SAVE_NOTICE = "save.notice"
 
+    /** The row of the viewer's collection [id], by its post's id. */
+    fun saveCollection(id: String): String = "save.collection.$id"
+    const val SAVE_LOADING = "save.loading"
+    const val SAVE_LOAD_MORE = "save.loadMore"
+    const val SAVE_NEW_NAME = "save.newCollectionName"
+    const val SAVE_NEW_CREATE = "save.newCollectionCreate"
+
     // Collections and, opened from its card, Bookmarks (iOS's identifiers).
     const val COLLECTIONS_LIST = "collections.list"
     const val COLLECTIONS_MINE = "collections.mine"
@@ -145,6 +152,9 @@ object TestTags {
     const val COLLECTION_ITEMS = "collection.items"
     const val COLLECTION_FOLLOW = "collection.follow"
     const val FOLLOW_NOTICE = "collection.notice"
+    const val COLLECTION_DELETE = "collection.delete"
+    const val COLLECTION_DELETE_CONFIRM = "collection.deleteConfirm"
+    const val COLLECTION_DELETE_CANCEL = "collection.deleteCancel"
 
     const val BOOKMARKS_CARD = "collections.bookmarks"
     const val SCREEN_BOOKMARKS = "screen.bookmarks"

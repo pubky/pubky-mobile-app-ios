@@ -7,6 +7,9 @@ import app.pubky.attachments.AttachmentTools
 import app.pubky.attachments.LegacyFileDeletion
 import app.pubky.bookmarks.BookmarkStore
 import app.pubky.bookmarks.Bookmarks
+import app.pubky.collections.CollectionCuration
+import app.pubky.collections.CollectionWrites
+import app.pubky.home.COLLECTION
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.onboarding.Arrival
@@ -29,7 +32,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows], the [tagging], the [bookmarks] and the
+ * What a login writes with: the one composer that can be open, the notice after it, the deletions, the [follows], the [tagging], the [bookmarks], the [collections] and the
  * changes to the viewer's own [profile]. iOS's `ComposePresenter`,
  * `PublishNoticeCenter`, `FollowModel`, `TagModel`, `BookmarkModel`, `ProfileStatusModel` and what starts `DeletedPostsModel.delete`. Part of the
  * login's [app.pubky.Feed], and over with it ([end]).
@@ -54,6 +57,8 @@ class Composers(
     private val files: LegacyFileDeletion? = null,
     /** Null saves nothing. */
     bookmarkStore: BookmarkStore? = null,
+    /** Null, or without bookmarks, leaves the viewer's collections as they are. */
+    collectionWrites: CollectionWrites? = null,
     /** Null sends nothing to Pubky's support desk, and shows no way to. */
     support: SupportService? = null,
 ) {
@@ -70,6 +75,11 @@ class Composers(
 
     /** What the viewer saved, privately. */
     val bookmarks: Bookmarks? = bookmarkStore?.let { Bookmarks(it, reader, scope) }
+
+    /** What the viewer does to their collections. */
+    val collections: CollectionCuration? = collectionWrites?.let { writer ->
+        bookmarks?.let { CollectionCuration(writer, writes::delete, reader, ownPosts, it, scope) }
+    }
 
     /** What the viewer changes in their own profile. */
     val profile = OwnProfile(profileWrites, reader, ownPosts.profile, scope, avatars) {
@@ -159,10 +169,12 @@ class Composers(
      * Not while the post's own edit is open: that may be on its way, and stored after the deletion it would bring the post back. The composer
      * covers every card and stays until its answer is in, so nobody meets this. The other way round, [open] opens no edit of a deleted post.
      * Neither knows of a request whose answer was lost, which the homeserver may carry out late.
+     *
+     * Not a collection: that waits for its other writes ([CollectionCuration.delete]).
      */
     fun delete(post: TimelinePost): Boolean {
         val edited = (open?.context as? ComposeContext.Edit)?.post?.id
-        if (hasEnded || edited == post.id || !ownPosts.deleted.canDelete(post)) return false
+        if (hasEnded || edited == post.id || post.details.kind == COLLECTION || !ownPosts.deleted.canDelete(post)) return false
         // At once, so that the post is gone before this returns.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (!ownPosts.deleted.delete(post, writes::delete)) return@launch
@@ -186,6 +198,7 @@ class Composers(
         deletion = null
         profile.end()
         bookmarks?.end()
+        collections?.end()
         support?.end()
         ownPosts.deleteFiles()
         ownPosts.profile.end()

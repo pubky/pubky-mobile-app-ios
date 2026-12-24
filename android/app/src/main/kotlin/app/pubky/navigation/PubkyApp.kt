@@ -36,7 +36,9 @@ import app.pubky.bookmarks.BookmarkBanner
 import app.pubky.bookmarks.BookmarksScreen
 import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.bookmarks.SaveSheet
+import app.pubky.collections.CollectionDeletion
 import app.pubky.collections.CollectionsRoute
+import app.pubky.collections.LocalCollectionCuration
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composer
 import app.pubky.compose.Composers
@@ -132,6 +134,7 @@ fun PubkyApp(
     val announcer = remember { Announcer() }
     val ownProfile = composers?.profile
     val bookmarks = composers?.bookmarks
+    val collections = composers?.collections
     // Who cannot write has nothing to change them with.
     val preferences = feed?.preferences?.takeIf { composers != null }
     val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
@@ -144,6 +147,7 @@ fun PubkyApp(
         LocalFollows provides composers?.follows,
         LocalTagging provides composers?.tagging,
         LocalBookmarks provides bookmarks,
+        LocalCollectionCuration provides collections,
         LocalOwnProfile provides composers?.profile,
         LocalSupport provides composers?.support,
         LocalViewerPreferences provides preferences,
@@ -155,7 +159,8 @@ fun PubkyApp(
             ComposerHost(it)
             DeletionConfirmation(it)
         }
-        bookmarks?.let { SaveSheet(it) }
+        bookmarks?.let { SaveSheet(it, collections) }
+        collections?.let { CollectionDeletion(it, leave = navController::closePost) }
         feed?.notifications?.let { NotificationsHost(it) }
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
@@ -202,7 +207,7 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Settings && reader != null && preferences != null ->
                                         SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
                                     destination == TopLevelDestination.Collections && reader != null && bookmarks != null ->
-                                        CollectionsRoute(reader, bookmarks, navController::openBookmarks, openPost, openProfile)
+                                        CollectionsRoute(reader, bookmarks, collections, navController::openBookmarks, openPost, openProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }

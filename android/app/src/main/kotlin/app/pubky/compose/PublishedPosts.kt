@@ -68,6 +68,7 @@ class PublishedPosts internal constructor(
      *
      * [author] is the viewer. [parentReplyCount] is what the composer showed as the parent's replies, before this one; [original] is
      * the post it reposts, with the count from before. [uploads] are its files, in its order, which are kept here from now on.
+     * What is shown for it, or null when the login has ended.
      */
     suspend fun record(
         post: PreparedPost,
@@ -76,16 +77,17 @@ class PublishedPosts internal constructor(
         parentReplyCount: Long? = null,
         original: EmbeddedPost? = null,
         uploads: List<UploadedAttachment> = emptyList(),
-    ) {
-        if (post.login != login || !reader.isOpen) return
+    ): TimelinePost? {
+        if (post.login != login || !reader.isOpen) return null
         val recordedAt = now()
         val id = post.compositeId
         val parent = compositeIdOf(post.parentUrl)
         val reposted = compositeIdOf(post.repostedUrl)
         val details = uploads.map { LocalFiles.describe(it.url, it.attachment, login.owner, recordedAt) }
         files.record(uploads, details, recordedAt)
+        val shown = synthesized(post, writtenTags, author, recordedAt, original, details)
         entries = current().filterNot { it.post.id == id } + Entry(
-            post = synthesized(post, writtenTags, author, recordedAt, original, details),
+            post = shown,
             parentCompositeId = parent,
             parentReplyCount = parentReplyCount,
             repostedCompositeId = reposted,
@@ -104,6 +106,7 @@ class PublishedPosts internal constructor(
         }
         val listings = listingKeys(reader.viewer, post.kind.wire, parent, post.tagLabels, listOf(FeedSort.RECENT))
         reader.forget(listings + listOfNotNull(reposted?.let { Key.post(it, reader.viewer) }))
+        return shown
     }
 
     /**

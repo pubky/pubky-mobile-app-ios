@@ -1,6 +1,7 @@
 package app.pubky.rustadapter.contract
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.pubky.rustadapter.CollectionValue
 import app.pubky.rustadapter.FeedConfigValue
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostFile
@@ -128,6 +129,41 @@ class SocialObjectsContractTest {
         assertRefused("an article of a note", post("Title").json)
         assertRefused("an article without an envelope", """{"content":"words","kind":"article","parent":null,"embed":null,"attachments":[]}""")
         assertInvalid("an article edited as text") { objects.editPost(AUTHOR, created.id, created.editId, before, "words") }
+    }
+
+    @Test
+    fun aCollectionHasItsMembersInOrderInOneEnvelope() {
+        fun collection(value: CollectionValue) = mintedNow({ listOf(it.id, it.editId) }) { objects.createCollection(AUTHOR, value) }
+        fun stored(rest: String) = """{"content":"{\"name\":\"Olá\",$rest}","kind":"collection","parent":null,"embed":null,"attachments":[]}"""
+        val items = listOf(CollectionValue.Item(PARENT, " why "), CollectionValue.Item(EMBED))
+        val full = CollectionValue(" Olá ", " About ", items, MEDIA, "visual")
+        val made = collection(full)
+        val members = """[{\"uri\":\"$PARENT\",\"note\":\"why\"},{\"uri\":\"$EMBED\"}]"""
+        assertEquals(stored("""\"description\":\"About\",\"items\":$members,\"cover_image\":\"$MEDIA\",\"layout\":\"visual\""""), made.json)
+        assertEquals("${made.url}/${made.id}.json", made.versionUrl)
+        assertEquals(stored("""\"items\":[],\"layout\":\"grid\""""), collection(CollectionValue("Olá", null, emptyList(), null, "grid")).json)
+        val synthetic = objects.postUrl(OTHER, "SYNTHETIC0001")
+        assertTrue("a synthetic post of the debug build", synthetic in collection(full.copy(items = listOf(CollectionValue.Item(synthetic)))).json)
+        assertInvalid("a collection without a name") { objects.createCollection(AUTHOR, full.copy(name = " ")) }
+        assertInvalid("a long name") { objects.createCollection(AUTHOR, full.copy(name = "a".repeat(101))) }
+        assertInvalid("101 members") { objects.createCollection(AUTHOR, full.copy(items = List(101) { CollectionValue.Item(objects.postUrl(OTHER, "%013d".format(it))) })) }
+        assertInvalid("an unknown layout") { objects.createCollection(AUTHOR, full.copy(layout = "wall")) }
+        assertFalse("nothing of it is printed", "Olá" in full.toString() || PARENT in full.toString() || PARENT in items.toString())
+    }
+
+    @Test
+    fun aCollectionsEditKeepsWhatTheCrateDoesNotKnow() {
+        val created = objects.createCollection(AUTHOR, CollectionValue("Name", null, emptyList(), null, "grid"))
+        val known = """{\"uri\":\"$PARENT\",\"note\":\"why\",\"seen\":1}"""
+        fun stored(items: String) = """{"content":"{\"name\":\"Name\",\"items\":[$items],\"cover_image\":\"$MEDIA\",\"layout\":\"list\",\"later\":[1]}",""" +
+            """"kind":"collection","parent":null,"embed":null,"attachments":[],"client_ext":[1]}"""
+        val value = CollectionValue("Name", null, listOf(CollectionValue.Item(EMBED), CollectionValue.Item(PARENT, "why")), MEDIA, "list")
+        val edit = mintedAbove(created.editId, { it.editId }) { objects.editCollection(AUTHOR, created.id, created.editId, stored(known), value) }
+        assertEquals(stored("""{\"uri\":\"$EMBED\"},$known"""), edit.json)
+        assertEquals(created.id to created.url, edit.id to edit.url)
+        assertEquals("${created.url}/${edit.editId}.json", edit.versionUrl)
+        assertInvalid("a collection of a note") { objects.editCollection(AUTHOR, created.id, created.editId, post("Name").json, value) }
+        assertInvalid("a stored member that is only an address") { objects.editCollection(AUTHOR, created.id, created.editId, stored("""\"$PARENT\""""), value) }
     }
 
     @Test

@@ -5,6 +5,8 @@
     <string name="save_title">Save post</string>
     <string name="save_section">Add to collection</string>
     <string name="save_close">Close</string>
+    <!-- With how many collections hold the post. -->
+    <string name="post_a11y_save_count">Save post (%d)</string>
     <string name="post_a11y_saved">Saved</string>
 
     <!-- What a press came to. -->

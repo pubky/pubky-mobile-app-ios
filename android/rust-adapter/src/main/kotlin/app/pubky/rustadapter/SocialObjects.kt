@@ -3,6 +3,7 @@ package app.pubky.rustadapter
 import app.pubky.rustadapter.ffi.SpecsException
 import app.pubky.rustadapter.ffi.SpecsUserLink
 import app.pubky.rustadapter.ffi.V1Attachment
+import app.pubky.rustadapter.ffi.V1CollectionItem
 import app.pubky.rustadapter.ffi.V1FeedConfig
 import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
@@ -12,6 +13,7 @@ import app.pubky.rustadapter.ffi.v1BookmarkFilename
 import app.pubky.rustadapter.ffi.v1BookmarkTarget
 import app.pubky.rustadapter.ffi.v1CreateArticle
 import app.pubky.rustadapter.ffi.v1CreateBookmark
+import app.pubky.rustadapter.ffi.v1CreateCollection
 import app.pubky.rustadapter.ffi.v1CreateFeed
 import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreateMute
@@ -20,6 +22,7 @@ import app.pubky.rustadapter.ffi.v1CreateTag
 import app.pubky.rustadapter.ffi.v1CreateUser
 import app.pubky.rustadapter.ffi.v1DeletionPaths
 import app.pubky.rustadapter.ffi.v1EditArticle
+import app.pubky.rustadapter.ffi.v1EditCollection
 import app.pubky.rustadapter.ffi.v1EditPost
 import app.pubky.rustadapter.ffi.v1ParseUri
 import app.pubky.rustadapter.ffi.v1PlanPostDelete
@@ -49,6 +52,22 @@ data class PostVersion(
 /** A file a post has: its address, and the name it is shown under. */
 data class PostFile(val url: String, val name: String) {
     override fun toString(): String = "PostFile(<redacted>)"
+}
+
+/** A collection as its post says it. [description] and [cover] are null for none; [layout] is the specs' name of it. */
+data class CollectionValue(
+    val name: String,
+    val description: String?,
+    val items: List<Item>,
+    val cover: String?,
+    val layout: String,
+) {
+    /** A post that is in it, and what its curator noted of it. */
+    data class Item(val uri: String, val note: String? = null) {
+        override fun toString(): String = "Item(<redacted>)"
+    }
+
+    override fun toString(): String = "CollectionValue(<redacted>)"
 }
 
 /**
@@ -167,6 +186,15 @@ interface SocialObjects {
         cover: String?,
     ): PostVersion
 
+    /** A new collection. As [createPost], every call makes another. */
+    fun createCollection(author: String, collection: CollectionValue): PostVersion
+
+    /**
+     * The next version of a collection, as [editPost]'s of a post, holding what [collection] says. What the crate does not know is kept: in
+     * the post, in its envelope, and in each item whose address stays as it is.
+     */
+    fun editCollection(author: String, id: String, headEditId: String, storedJson: String, collection: CollectionValue): PostVersion
+
     /** [label] on the post or profile at [target]. Throws [InvalidObjectException]. */
     fun createTag(author: String, target: String, label: String): TagObject
 
@@ -278,6 +306,16 @@ object RustSocialObjects : SocialObjects {
         body: String,
         cover: String?,
     ): PostVersion = built { v1EditArticle(author, id, headEditId, storedJson, title, body, cover).toVersion() }
+
+    override fun createCollection(author: String, collection: CollectionValue): PostVersion = built {
+        with(collection) { v1CreateCollection(author, name, description, items.toCrate(), cover, layout) }.toVersion()
+    }
+
+    override fun editCollection(author: String, id: String, headEditId: String, storedJson: String, collection: CollectionValue): PostVersion = built {
+        with(collection) { v1EditCollection(author, id, headEditId, storedJson, name, description, items.toCrate(), cover, layout) }.toVersion()
+    }
+
+    private fun List<CollectionValue.Item>.toCrate() = map { V1CollectionItem(it.uri, it.note) }
 
     override fun createTag(author: String, target: String, label: String): TagObject =
         built { v1CreateTag(author, target, label).let { TagObject(it.url, it.json) } }

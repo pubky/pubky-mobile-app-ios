@@ -170,10 +170,10 @@ class DeletedPostsTest {
     @Test
     fun onlyTheViewersOwnLivePostsCanBeDeleted() = onRig { rig ->
         val sent = mutableListOf<String>()
-        val not = listOf(nexusPost("1", FRIEND), nexusPost("1", kind = "collection"), nexusPost("1", content = TOMBSTONE_CONTENT), nexusPost("1", content = "", isDeleted = true))
+        val not = listOf(nexusPost("1", FRIEND), nexusPost("1", content = TOMBSTONE_CONTENT), nexusPost("1", content = "", isDeleted = true))
         for (other in not) assertFalse(rig.deleted.delete(other) { sent += it })
         assertEquals(emptyList<String>(), sent)
-        for (kind in listOf("long", "image", "short")) assertTrue(kind, rig.deleted.canDelete(nexusPost("1", kind = kind)))
+        for (kind in listOf("long", "image", "short", "collection")) assertTrue(kind, rig.deleted.canDelete(nexusPost("1", kind = kind)))
     }
 
     // Counts

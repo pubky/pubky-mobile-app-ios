@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Collections (app.pubky.collections): the iPhone app's words (`CollectionsView`, `PostDetailView`, `CollectionHeroActions`, `BookmarkCopy.collection`). -->
+<!-- Collections (app.pubky.collections): the iPhone app's words (`CollectionsView`, `PostDetailView`, `CollectionHeroActions`, `BookmarkCopy.collection`, `PostSaveSheet`,
+     `CollectionRules`, `CollectionWriteError`). -->
 <resources>
     <!-- The destination's sections. -->
     <string name="collections_mine">My Collections</string>
@@ -19,4 +20,38 @@
     <string name="collection_unfollow">Unfollow</string>
     <string name="collection_followed">You are now following this collection.</string>
     <string name="collection_unfollowed">You\'ve unfollowed this collection</string>
+
+    <!-- The viewer's collections in the "Save post" sheet, and what a press came to. -->
+    <string name="collections_loading">Loading collections…</string>
+    <string name="collections_load_failed">Failed to load collections.</string>
+    <string name="collections_load_more">Load more</string>
+    <string name="collection_new">New Collection</string>
+    <string name="collection_new_name">Collection name</string>
+    <string name="collection_new_create">Create collection</string>
+    <string name="collection_post_added">Post added to collection.</string>
+    <string name="collection_post_removed">Post removed from collection.</string>
+    <string name="collection_created_saved">Collection created and post saved.</string>
+
+    <!-- Deleting the viewer's own on its page. -->
+    <string name="collection_delete">Delete</string>
+    <string name="collection_delete_title">Delete collection?</string>
+    <string name="collection_delete_message">Are you sure you want to delete \'%s\'? People following this collection will no longer have access to it. Posts inside the collection will not be deleted.</string>
+    <string name="collection_delete_cancel">Cancel</string>
+    <string name="collection_a11y_deleted">Your collection has been deleted</string>
+
+    <!-- Why a collection was not written. -->
+    <string name="collection_rule_name_required">Collection name is required</string>
+    <string name="collection_rule_name_long">Collection name is too long</string>
+    <string name="collection_rule_description_long">Collection description is too long</string>
+    <string name="collection_rule_items_many">Collection has too many items</string>
+    <string name="collection_rule_item_required">Collection item URI is required</string>
+    <string name="collection_rule_item_long">Collection item URI is too long</string>
+    <string name="collection_rule_item_invalid">Collection item URI is invalid</string>
+    <string name="collection_rule_cover_long">Collection cover image URL is too long</string>
+    <string name="collection_rule_cover_invalid">Collection cover image URL is invalid</string>
+    <string name="collection_not_found">Collection not found</string>
+    <string name="collection_invalid">Collection content is invalid</string>
+    <string name="collection_update_failed">Failed to update collection.</string>
+    <string name="collection_create_failed">Failed to create collection.</string>
+    <string name="collection_session_expired">Session expired. Please sign in.</string>
 </resources>

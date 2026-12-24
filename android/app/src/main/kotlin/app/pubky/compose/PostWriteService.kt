@@ -286,7 +286,7 @@ private data class StoredPost(
     @Serializable
     data class Attachment(val uri: String)
 
-    val kindOrNull: PostKind? get() = PostKind.entries.firstOrNull { it.wire == kind }
+    val kindOrNull: PostKind? get() = PostKind.ofComposer(kind)
 
     companion object {
         private val JSON = Json { ignoreUnknownKeys = true }

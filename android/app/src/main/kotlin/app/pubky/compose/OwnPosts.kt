@@ -1,6 +1,7 @@
 package app.pubky.compose
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.pubky.collections.OwnCollections
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
@@ -38,11 +39,14 @@ class OwnPosts(
     val tags = OwnTags(reader)
     val deleted = DeletedPosts(reader, published, tags, now)
 
+    /** Their collections, for the whole login too. */
+    val collections = OwnCollections(reader, now)
+
     /** The viewer's own profile as saved in this login, for the whole of it. */
     val profile = SavedProfile(reader)
 
     /**
-     * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, a tombstone where it is deleted, the files it
+     * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, what a collection holds, a tombstone where it is deleted, the files it
      * was published with ([localFile]), the counts with what the viewer added and took away, and their name and picture as they last saved
      * them. The same object when nothing applies. Once per post: the counts are not to be
      * worked out from counts this has given.
@@ -88,7 +92,9 @@ class OwnPosts(
         val replies = deleted.replyCount(published.replyCount(asked), asked.id)
         val reposts = published.repostCount(asked)
         val counts = post.counts
-        return if (replies == counts.replies && reposts == counts.reposts) post else post.copy(counts = counts.copy(replies = replies, reposts = reposts))
+        val content = collections.content(asked)
+        if (replies == counts.replies && reposts == counts.reposts && content == post.details.content) return post
+        return post.copy(details = post.details.copy(content = content), counts = counts.copy(replies = replies, reposts = reposts))
     }
 
     /** [user] with the posts and replies the viewer has now, and the profile they saved, when it is the viewer. */
@@ -119,7 +125,7 @@ class OwnPosts(
         deleted.reconcile(loaded)
     }
 
-    private val isEmpty: Boolean get() = published.isEmpty && edited.isEmpty && deleted.isEmpty && profile.isEmpty
+    private val isEmpty: Boolean get() = published.isEmpty && edited.isEmpty && deleted.isEmpty && profile.isEmpty && collections.isEmpty
 
     companion object {
         /** Longer than Nexus takes: after this its own answer is what is shown. */

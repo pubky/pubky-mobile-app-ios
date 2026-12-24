@@ -17,10 +17,19 @@ enum class PostKind(val wire: String) {
     IMAGE("image"),
     FILE("file"),
     ARTICLE("article"),
+
+    /** Not the composer's: [app.pubky.collections.CollectionWriteService] writes them. */
+    COLLECTION("collection"),
+    ;
+
+    companion object {
+        /** The kind the composer writes that v1 names [wire]; null when it writes none. */
+        fun ofComposer(wire: String): PostKind? = entries.firstOrNull { it.wire == wire && it != COLLECTION }
+    }
 }
 
 /** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. */
-internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it.wire == v1Kind(kind) }
+internal fun isComposerKind(kind: String): Boolean = PostKind.ofComposer(v1Kind(kind)) != null
 
 /** The specs' limits a composer needs, from the crate's own list ([from]), so that a specs bump is followed. */
 data class ComposeLimits(
