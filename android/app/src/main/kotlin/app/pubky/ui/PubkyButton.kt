@@ -48,6 +48,9 @@ enum class PubkyButtonVariant(val container: Color, val content: Color, val bord
 
     /** [Outline] for what deletes: iOS colours the label by hand. */
     DestructiveOutline(PubkyColors.Foreground.copy(alpha = 0.05f), PubkyColors.Destructive, PubkyColors.Border),
+
+    /** `variant=Destructive`: what cannot be undone. */
+    Destructive(PubkyColors.Destructive.copy(alpha = 0.6f), PubkyColors.DestructiveForeground, null),
 }
 
 /**

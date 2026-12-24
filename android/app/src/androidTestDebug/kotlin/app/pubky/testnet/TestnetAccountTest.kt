@@ -58,6 +58,7 @@ import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.RustLegacyFileAddresses
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.rustadapter.SignInRequest
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowRead
@@ -495,6 +496,96 @@ class TestnetAccountTest {
             // Ended at the homeserver.
         }
     }
+
+    // The account's deletion
+
+    /**
+     * An account with something in each of the four directories deletes itself. The homeserver goes away in the middle and is back for the second
+     * try. Another account on the same homeserver keeps every byte, and the key still signs in.
+     */
+    @Test
+    fun deleteAccount() = step {
+        val other = newAccount().pubky
+        val theirs = signInPastTheApp()
+        assertEquals(other, theirs.pubky)
+        for (tree in directories(other)) theirs.putText("${tree}synthetic/kept.json", """{"kept":"é"}""")
+        val before = theirs.contents()
+        assertEquals("the testnet's three and these", 7, before.size)
+
+        val me = newAccount().pubky
+        val screens = signInAs(me)
+        onMain { screens.home.refresh() }
+        val post = screens.publish("Synthetic, soon gone #gone") { composers.start(ComposeContext.Post) }
+        screens.publish("Synthetic answer, soon gone") { actions.reply(home.card(post)) }
+        val withFiles = screens.compose(WITH_FILES) { composers.start(ComposeContext.Post) }
+        withFiles.attach(photo(Color.RED), DOCUMENT)
+        assertEquals(Phase.Published, withFiles.send())
+        val bookmarks = onMain { screens.composers.bookmarks!!.also { it.toggle(screens.home.card(post)) } }
+        eventually("the bookmark is stored") { onMain { !bookmarks.isPending(screens.home.card(post)) } }
+        val (legacy, v1, private, own) = directories(me)
+        wire.putPastTheApp("${legacy}posts/0035Q4D3H1SA0", "{}")
+        wire.putPastTheApp("${legacy}profile.json", """{"name":"Old"}""")
+        wire.putPastTheApp("${own}last_read.json", """{"timestamp":1}""")
+        val stored = wire.listPastTheApp(directories(me))
+        for (part in listOf("${v1}posts/", "${v1}tags/", "${v1}files/", "${v1}profile.json", "${private}bookmarks/", "${private}mutes/", "${own}settings.json")) {
+            assertTrue(part.removePrefix("pubky://$me"), stored.any { it.startsWith(part) })
+        }
+
+        fun deletes() = synchronized(wire.writes) { wire.writes.filter { it.text == null && !it.isFile }.map { it.url } }
+        wire.writes.clear()
+        wire.onAnswer = { if (deletes().size == 3) ask("offline") }
+        val deletion = screens.composers.accountDeletion!!
+        try {
+            onMain {
+                deletion.open()
+                deletion.delete()
+            }
+            eventually("the deletion has failed") { onMain { deletion.failure } != null }
+        } finally {
+            wire.onAnswer = {}
+            ask("online")
+        }
+        assertEquals("still signed in", me, state<AccountState.SignedIn>().login.owner)
+        val gone = deletes().take(3)
+        assertEquals("the last ones by address go first", stored.filterNot { it.endsWith("/profile.json") }.sortedDescending().take(3), gone)
+        assertEquals("and nothing else went", stored.toSet() - gone.toSet(), wire.listPastTheApp(directories(me)).toSet())
+
+        wire.writes.clear()
+        onMain { deletion.delete() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertEquals("the profile last", listOf("${legacy}profile.json", "${v1}profile.json"), deletes().takeLast(2))
+        assertEquals("each once, and only what was left", stored.toSet() - gone.toSet() to stored.size - 3, deletes().toSet() to deletes().size)
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+        eventually("the device's records are gone") { files().isEmpty() && drafts().isEmpty() }
+
+        val again = signInPastTheApp()
+        assertEquals("the key still signs in", me, again.pubky)
+        assertEquals("all four are empty", emptyMap<String, String?>(), again.contents())
+        assertEquals("the other account's are as they were", before, theirs.contents())
+
+        // In the app it is an account without a profile, which it asks for one.
+        approveSignIn()
+        onboarding(me, SIGN_IN_TIMEOUT)
+    }
+
+    /** A session of its own for the current account, with the app's grant. The app knows nothing of it. */
+    private suspend fun signInPastTheApp(): GrantSession {
+        val policy = SignInPolicy(relay = runner.inbox)
+        fun link(kind: String) = "pubky://synthetic/$kind"
+        val flow = RustGrantClient().startSignIn(
+            SignInRequest(policy.capabilities, policy.clientId, policy.relay, policy.sourceName, link("success"), link("error"), link("cancel")),
+        )
+        ask("approve ${flow.authorizationLink()}")
+        return flow.approve()
+    }
+
+    /** The four the app writes to. */
+    private fun directories(pubky: String) =
+        listOf("pub/pubky.app", "pub/social/v1", "priv/social/v1", "priv/app.pubky/v1").map { "pubky://$pubky/$it/" }
+
+    /** What is in them, as text, by address. */
+    private suspend fun GrantSession.contents(): Map<String, String?> =
+        directories(pubky).flatMap { listAll(it) }.associateWith { getText(it) }
 
     // The whole stack: Home, threads and composers as the debug build joins them, over the homeserver and a Nexus that lags as it is told
 

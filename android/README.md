@@ -85,6 +85,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Home. Only the debug build shows it (see [Onboarding](#onboarding)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
+- Deleting the account's data from its homeserver (`app.pubky.deletion`), in the debug build only, from [Settings](#deleting-the-account). It has not met a real homeserver yet.
 - The viewer's notifications (`app.pubky.notifications`), in the debug build only: a tab on their own profile, a badge in the bottom bar and the
   read mark shared with web and iPhone (see [Notifications](#notifications)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
@@ -1375,7 +1376,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
   failOnce` makes the next post, deletion, or change of a follow, a mute, the settings, the profile or a saved feed fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
-  refuses the next file, also a new avatar or a collection's cover, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
+  refuses the next file, also a new avatar or a collection's cover, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good, and `failDelete` keeps one file from being deleted through all three tries, so that "Delete Account" fails once. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with two [saved feeds](#saved-feeds), Bitcoin and Pubky, and the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
   Settings and mutes begin anew with each process.
@@ -2090,6 +2091,7 @@ where `force-stop` and `-S` do not.
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
 | Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile, preferences or recent searches file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
+| Delete the account | **With a pubky made for this and nothing else.** Post, tag, bookmark and mute something; Settings, "Delete Account", Cancel; again, confirm, `airplane-mode enable` at about half; `disable`, "Delete Account" again; sign in with the same key | After Cancel all is as before; "Failed to delete account. Please try again."; then the sign-in screen; the onboarding after the sign-in, and on web no profile and no posts | not run |
 
 ### The account against a testnet
 
@@ -2158,6 +2160,7 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | … `onboardingEndsInHome` | The new process restores the session and is at the onboarding again. The answer to the first save is lost: the homeserver has the profile as it was sent, and the next try sends nothing more and takes it for its own. A suggested person is followed, which is one file; Finish signs in, and Home's feed knows the follow before Nexus does |
 | … `homeAfterTheOnboarding` | A new process goes straight to Home, without the onboarding or its welcome, and writes nothing |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
+| `deleteAccount` | An account with posts, a reply, a tag, files, a bookmark, a mute, settings, a read mark and two 0.x files [deletes itself](#deleting-the-account). The homeserver is out of reach after the third file: the deletion fails, the login stays and the rest is there. The second try deletes what is left, each file once and both profiles last, and signs out. All four directories are empty, the files of another account on that homeserver are as they were, and the key signs in again, to the onboarding |
 
 It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. Everything about Nexus in it is simulated, the
 homeserver is a testnet, and no real wallet and no real network took part. It does not prove:
@@ -2172,6 +2175,7 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 - 0.x files a 0.x client or the migration left: the steps write them in 0.x's form, and a line of text stands for each blob;
 - files beyond a small photo and two small documents, which a provider in the test's own process hands over: no picker, video or large
   upload, and nothing that Nexus's CDN does with them;
+- a deletion of an account with more files than one page of a listing (500) has, or one that Android ends in the background;
 - a post refused for another reason than that 403, such as a full storage (507), or an answer lost below the crate;
 - the shipped library file (the test library is built beside it from the same source and profile), the DHT, `https://` relays or the
   domain fallback on a device, the minified build, arm64-v8a, or a real network and its loss.
@@ -3008,7 +3012,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 
 | Tab | Holds |
 |-----|-------|
-| Account | Sign out (a signed-in account only, at once, as on the own profile), Edit profile ([the form](#edit-profile)), and "Backup your account", which opens Pubky Ring |
+| Account | Sign out (a signed-in account only, at once, as on the own profile), Edit profile ([the form](#edit-profile)), "Backup your account", which opens Pubky Ring, and "Delete your account" ([below](#deleting-the-account)) |
 | Platform notifications | Nine switches. They are only stored: Android has no list of notifications yet |
 | Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
 | Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
@@ -3024,7 +3028,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 
 Where it departs from iOS:
 
-- No "Delete your account" (parity row S6), and under the FAQ none of the network diagnostics of iOS's debug build.
+- Under the FAQ none of the network diagnostics of iOS's debug build.
 - The legal pages open in the browser, where iOS shows them in a sheet of its own; Back returns to the app. An open answer survives a rotation.
 - A question says whether it is open as Android does (expanded, collapsed); on iOS it is "selected".
 - When Ring is missing or does not open, a notice says so, and for a missing one offers its Google Play page; iOS does nothing.
@@ -3068,6 +3072,45 @@ Tests: `SupportServiceTest`, `SupportFormTest`, `SupportTest` and `ScriptedSuppo
 - **For TalkBack** the issues are radio buttons in a group named "Issue types", and the buttons of the second step are "Cancel report" and "Submit report", or "Submitting report" meanwhile. A failure and the thanks are announced.
 
 Tests: `ReportModelTest`, `PostMenuTest`, `PostActionsTest` and the four above (JVM); `ReportJourneyTest` (CI's emulator).
+
+### Deleting the account
+
+"Delete your account" at the end of Settings' Account tab opens a sheet that asks and, once confirmed, deletes everything the app keeps on the
+viewer's homeserver, then signs out. It is iOS's `DeleteAccountModel` and `AccountDeletionService`, in iOS's words (`app.pubky.deletion`,
+`strings_account_deletion.xml`). The account at the homeserver and the key stay: the key signs in again, to an account without a profile. Only the debug build has it,
+wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) it empties the map in the process and closes, as nobody is signed in to sign out.
+
+- **What goes** (`AccountDeletionService`): every file under `/pub/pubky.app/`, `/pub/social/v1/`, `/priv/social/v1/` and `/priv/app.pubky/v1/`, and nothing else. All four are listed
+  whole, and every address is checked, before the first DELETE: one that is not under the directory it was listed for, or could lead out of it (`..`), stops the deletion with nothing deleted. So does a
+  listing that fails or breaks off.
+- **Order**: by address, last first, as iOS and web, so that a tag goes before its post and a reply before its parent. Both `profile.json` go at the very end, the 0.x one and then the v1 one: as long as that is there the account
+  opens as before, and a deletion that stopped can be repeated.
+- **Each file** gets up to three DELETEs, 500 ms and 1 s apart; a 404 is done. A file that stays stops the deletion. Nothing is rolled back; the next try lists what is left.
+- **The login**: every request goes through `SessionHolder.perform` as the login that confirmed. Once that has ended, by a sign-out or a refused grant, none is sent, also when the same or another account has signed in since. The
+  app then shows the sign-in screen, and no failure.
+- **Other writes wait.** `ProfileWriteService.exclusively` holds the lock every status, saved profile and first profile takes, and `ViewerPreferences.withoutSettingsWrites` the one of the settings file. A write under way
+  ends first and is then listed. One asked for meanwhile waits until the login *has ended*, not only until the last DELETE, and then finds no login to write as, so nothing brings `profile.json` or `settings.json` back. The settings are held because a
+  return to the front reads them and would send this device's when the homeserver has none. After a failure those that waited go on, and the next try finds what they wrote.
+- **It lives as long as the login's `Composers`**, not the screen: leaving the app or a rotation stops nothing. There is no foreground service, so Android may end the process in the background. Then the deletion has stopped, nothing says so at the
+  next start, and the user starts it again; it goes on with what is left.
+- **The sheet** is the shell's, over everything. While it runs, back, a tap beside it, a drag and TalkBack's dismiss do not close it, and both buttons are off. The confirming button counts "Deleting… N%"; a live region says the start and each
+  quarter. A failure shows in the sheet for five seconds, or as long as an accessibility service asks for, and is read out.
+- An error, a log and a `toString()` here name no address: an `AccountDeletionException` has a reason and nothing else.
+
+Where it departs from iOS:
+
+- The cache is not wiped first. That would end the login's reader for good, so that after a failure the app would be signed in and show nothing. The sign-out at the end wipes it.
+- A listing whose cursor comes back, or whose later page is a 404, is a failure ([`listAll`](#grant-client-and-session-holder)); iOS takes what it has for the whole.
+- An address is also refused for a `.` or `..` segment, encoded or not, or a control character. iOS checks the directory's prefix and that something follows it.
+- Settings writes wait too. On iOS a settings sync can land after its file was deleted.
+- iOS asks for background time and reports a failure when that runs out; see above.
+- The failure stands above the question instead of over it, so that it covers nothing in large text.
+
+As on iOS and web, a write outside those two locks that was already on its way when the deletion began (a mute, a bookmark, a follow, the read mark of the notifications, the picture of a profile being saved) can land after its directory was listed and stay. So can any request whose answer
+was lost and which the homeserver carries out late. Nexus keeps a deleted post that others answered or tagged as a placeholder.
+
+Tests: `AccountDeletionServiceTest` (addresses, order, attempts, progress, a login that ends), `AccountDeletionTest` (the sheet's states), `AccountDeletionGraphTest` (over the account's own engine, preferences and profile: the sign-out, a retry, writes that race it, another account), `ProfileWriteServiceTest`,
+`DeleteAccountJourneyTest` (CI's emulator) and `deleteAccount` in [the testnet run](#the-account-against-a-testnet).
 
 ## Never committed
 

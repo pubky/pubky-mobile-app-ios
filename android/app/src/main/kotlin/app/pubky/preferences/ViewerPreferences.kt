@@ -183,6 +183,15 @@ class ViewerPreferences(
         store.removeAll()
     }
 
+    /**
+     * Runs [block] while the settings file of [login] is not written: a write under way ends first, and what is to be sent meanwhile, which can be all
+     * of it when the file is found gone, waits.
+     */
+    suspend fun withoutSettingsWrites(login: SessionLogin, block: suspend () -> Unit) {
+        val of = account?.takeIf { it.login == login }
+        if (of == null) block() else of.saving.withLock { block() }
+    }
+
     /** The login has ended, or another begins: nothing is known in memory any more, and nothing more is sent. The saved copies stay. */
     fun forget() {
         account?.work?.cancel()

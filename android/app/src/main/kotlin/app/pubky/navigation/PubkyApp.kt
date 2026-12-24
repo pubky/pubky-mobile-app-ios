@@ -47,6 +47,7 @@ import app.pubky.compose.DeletionConfirmation
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.ProfileErrorBanner
 import app.pubky.compose.PublishNoticeBanner
+import app.pubky.deletion.DeleteAccountSheet
 import app.pubky.compose.TagErrorBanner
 import app.pubky.compose.WriteErrorBanner
 import app.pubky.home.ComposerActions
@@ -136,6 +137,7 @@ fun PubkyApp(
     val ownProfile = composers?.profile
     val bookmarks = composers?.bookmarks
     val collections = composers?.collections
+    val accountDeletion = composers?.accountDeletion
     // Who cannot write has nothing to change them with.
     val preferences = feed?.preferences?.takeIf { composers != null }
     val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
@@ -165,6 +167,7 @@ fun PubkyApp(
             CollectionDeletion(it, leave = navController::closePost)
             NewCollectionSheet(it, open = openPost)
         }
+        accountDeletion?.let { DeleteAccountSheet(it) }
         feed?.notifications?.let { NotificationsHost(it) }
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
@@ -209,7 +212,7 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Profile && reader != null ->
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     destination == TopLevelDestination.Settings && reader != null && preferences != null ->
-                                        SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
+                                        SettingsRoute(preferences, reader, openProfile, signOut, editProfile, accountDeletion?.let { it::open })
                                     destination == TopLevelDestination.Collections && reader != null && bookmarks != null ->
                                         CollectionsRoute(reader, bookmarks, collections, navController::openBookmarks, openPost, openProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)

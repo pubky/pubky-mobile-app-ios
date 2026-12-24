@@ -3,10 +3,12 @@ package app.pubky.profile
 import app.pubky.compose.VIEWER
 import app.pubky.compose.WriteException
 import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.ProfileValue
 import app.pubky.session.FakeSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -130,6 +132,34 @@ class ProfileWriteServiceTest {
         for (change in changes) assertTrue(change.await() is WriteException.NotSignedIn)
         assertTrue(rig.session.writes.isEmpty() && next.writes.isEmpty())
         assertTrue("the one that waited read nothing", rig.session.reads.size == 1 && next.reads.isEmpty())
+    }
+
+    /** What the account's deletion goes by: whatever is asked for meanwhile is sent after it, or never when the login ended in it. */
+    @Test
+    fun everyKindOfWriteWaitsWhileSomethingRunsExclusively() = runTest {
+        for (endsLogin in listOf(false, true)) {
+            val rig = ProfileRig(this, disk.newFolder())
+            val form = rig.form().apply { typeName("Hal") }
+            val done = CompletableDeferred<Unit>()
+            val unconfined = UnconfinedTestDispatcher(testScheduler)
+            val exclusive = async(unconfined) {
+                rig.service.exclusively {
+                    done.await()
+                    if (endsLogin) rig.holder.drop()
+                }
+            }
+            rig.status.set("away", indexedAt = 1)
+            form.save()
+            val first = async(unconfined) { runCatching { rig.service.create(ProfileValue("First", null, null, null, null)) } }
+            assertTrue(rig.session.writes.isEmpty() && rig.session.reads.isEmpty())
+
+            done.complete(Unit)
+            exclusive.await()
+            assertEquals(endsLogin, first.await().isFailure)
+            assertEquals(if (endsLogin) emptyList() else listOf("Satoshi", "Hal"), rig.sent("name"))
+            assertEquals(endsLogin, rig.session.reads.isEmpty())
+            rig.scope.cancel()
+        }
     }
 
     @Test

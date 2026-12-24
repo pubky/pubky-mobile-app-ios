@@ -232,6 +232,7 @@ TESTNET_STEPS=(
   signIn +followAndUnfollow +tagAndUntag +postWithFiles +lostAnswersWithFiles +refusedPostTakesItsFilesBack +oldFilesOfADeletedPost
   onboardingTakesTheProfileThatIsThere +onboardingEndsInHome +homeAfterTheOnboarding
   signIn +signOut
+  deleteAccount
 )
 
 cmd_testnet_build() {

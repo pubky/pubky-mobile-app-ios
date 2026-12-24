@@ -110,6 +110,9 @@ class ProfileWriteService(
         built { StoredProfile.read(changed.json) }
     }
 
+    /** Runs [block] in turn with the changes: one under way ends first, and those asked for meanwhile wait: iOS `withWriteLock`. */
+    suspend fun exclusively(block: suspend () -> Unit) = oneAtATime.withLock { block() }
+
     /** Every first profile sent whose answer never came, or came as a failure: finding one of them stored is no other client's work. */
     private val sent = mutableSetOf<String>()
 
