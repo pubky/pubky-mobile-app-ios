@@ -33,14 +33,37 @@ struct NexusLiveContractTests {
         #expect(decoded.count > 0, "\(reach): the account's stream is empty; pick an account with activity")
     }
 
+    /// `last_post_score` of `v1/stream/posts/keys` for the same query: the value Nexus sorts and cuts the page's last
+    /// post by. Not always its `indexed_at`: an edit raises that one and leaves the post where it was in the list.
+    private func lastPostScore(_ query: PostStreamQuery) async throws -> NexusTimestamp {
+        struct Keys: Decodable {
+            let lastPostScore: NexusTimestamp
+
+            enum CodingKeys: String, CodingKey {
+                case lastPostScore = "last_post_score"
+            }
+        }
+        var components = try #require(URLComponents(url: endpoints.postStream(query), resolvingAgainstBaseURL: false))
+        components.path += "/keys"
+        let (data, _) = try await URLSession.shared.data(from: try #require(components.url))
+        return try JSONDecoder().decode(Keys.self, from: data).lastPostScore
+    }
+
+    /// Pages by the first page's real position, not by a reported `indexed_at`, and compares with the same posts asked
+    /// for in one piece: page two must be exactly what follows page one, however late a post in either was edited.
     @Test func timelinePagingReturnsStrictlyOlderPosts() async throws {
         let filter = FeedFilter(reach: .all)
+        var query = filter.query(viewer: Self.account)
         let first = try await repository.fetchTimeline(filter, viewer: Self.account, useBootstrap: false)
+        let position = try await lastPostScore(query)
         let oldest = try #require(first.oldestIndexedAt)
-        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: oldest, skip: first.posts.count)
+        #expect(oldest >= position, "a cursor taken from indexed_at would skip posts")
+        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: position, skip: first.posts.count)
         #expect(!second.isEmpty)
-        #expect(second.allSatisfy { $0.details.indexedAt < oldest }, "start=oldest-1 must page older")
         #expect(Set(second.map(\.id)).isDisjoint(with: first.posts.map(\.id)))
+        query.limit = 2 * NexusPolicy.postsPerPage
+        let both = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
+        #expect((first.posts + second).map(\.id) == both.map(\.details.compositeID), "start=position-1 must continue the list")
     }
 
     @Test func popularityPagesByOffset() async throws {
