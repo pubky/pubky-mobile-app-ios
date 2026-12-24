@@ -418,6 +418,60 @@ class PreferenceChangesTest {
         assertEquals(emptyList<SentWrite>(), client.session.writes)
     }
 
+    /** A copy of a build that knows a switch "later", which is off in it, as is [ViewerSetting.REPLY]. */
+    private fun saveCopyOfALaterBuild(updatedAt: Long, unsent: String = "{}") {
+        disk.root.resolve("phone").mkdirs()
+        disk.root.resolve("phone/$PUBKY.json").writeText(
+            """{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":$updatedAt,"version":1,"confirmsLinks":true,""" +
+                """"notificationsOff":["reply","later"],"rest":{}},"isWhole":true,"unsent":$unsent,"mutes":["$SOMEONE"]}""",
+        )
+    }
+
+    /** Its stamp is newer than the homeserver's, but this build cannot tell all that it says. */
+    @Test
+    fun aCopyWithASwitchOnlyALaterBuildHasIsShownAndNeverReplacesTheHomeserversFile() = onClient { client ->
+        saveCopyOfALaterBuild(updatedAt = 9000)
+        storeMute(SOMEONE)
+        val theirs = document(updatedAt = 5, notifications = """"mention":false,"later":false""")
+        homeserver[SETTINGS] = theirs
+        // The mutes arrive, so the copy is saved again before the settings are known.
+        client.session.text = { throw GrantException.Network() }
+        sync(client)
+        assertEquals(setOf(ViewerSetting.REPLY), client.known.notificationsOff)
+        assertFalse(client.known.blursModerated)
+        assertEquals(setOf(SOMEONE), client.known.mutedAuthors)
+        assertEquals(false, client.store.read(PUBKY)?.isWhole)
+
+        online(client)
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertEquals(theirs, homeserver[SETTINGS])
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+    }
+
+    @Test
+    fun aKnownChangeBesideOneOnlyALaterBuildHasIsSentOnTopOfTheHomeserversFile() = onClient { client ->
+        saveCopyOfALaterBuild(updatedAt = 9000, unsent = """{"reply":false,"later":false}""")
+        homeserver[SETTINGS] = document(updatedAt = 5, notifications = """"mention":false,"later":true""", privacy = """"laterToo":1""")
+        sync(client)
+        val sent = checkNotNull(ViewerSettings.parse(document(9000, """"mention":false,"reply":false,"later":true""", """"laterToo":1""")))
+        assertEquals("theirs with the one change", listOf(SentWrite(SETTINGS, sent.encode())), client.settingsWrites)
+        assertTrue(""""later":true""" in homeserver.getValue(SETTINGS))
+        assertEquals(SavedPreferences(sent, emptySet()), client.store.read(PUBKY))
+        sync(client)
+        assertEquals("sent once", 1, client.settingsWrites.size)
+    }
+
+    /** There is nothing to write over, so what is known of the copy is better than defaults. */
+    @Test
+    fun withoutAFileWhatIsKnownOfALaterBuildsCopyIsSent() = onClient { client ->
+        saveCopyOfALaterBuild(updatedAt = 9000)
+        sync(client)
+        val sent = ViewerSettings(blursModerated = false, updatedAt = 9000, notificationsOff = setOf(ViewerSetting.REPLY))
+        assertEquals(listOf(SentWrite(SETTINGS, sent.encode())), client.session.writes)
+        assertFalse("later" in homeserver.getValue(SETTINGS))
+    }
+
     @Test
     fun withoutACopyTheHomeserversFileIsTakenWhateverItsVersion() = onClient { client ->
         val theirs = document(updatedAt = 5, notifications = """"mention":false""", version = 0)

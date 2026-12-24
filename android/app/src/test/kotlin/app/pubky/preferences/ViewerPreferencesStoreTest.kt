@@ -55,7 +55,9 @@ class ViewerPreferencesStoreTest {
             """{"pubky":"$PUBKY","settings":[]}""",
             """{"pubky":"$PUBKY","settings":{"updatedAt":1,"version":1}}""",
             """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"confirmsLinks":"no"}}""",
-            """{"pubky":"$PUBKY","unsent":{"unknown":true}}""",
+            """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"notificationsOff":{}}}""",
+            """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"notificationsOff":["later",1]}}""",
+            """{"pubky":"$PUBKY","unsent":["later"]}""",
             """{"pubky":"$PUBKY","unsent":{"reply":"no"}}""",
             """{"pubky":"$PUBKY","isWhole":"no"}""",
         )
@@ -84,17 +86,20 @@ class ViewerPreferencesStoreTest {
         assertEquals(unsent, store().read(PUBKY))
     }
 
-    /** What an older build put over it does then: it asks the homeserver for both halves, and a change that was not sent yet is lost. */
+    /** The rest is kept, but it is no longer all of a file the homeserver had. The later build's own change that was not sent is lost. */
     @Test
-    fun aCopyWithASwitchOnlyALaterBuildHasCountsAsNone() = runTest {
+    fun aSwitchOnlyALaterBuildHasIsSkippedAndTheCopyIsNotWhole() = runTest {
         val written = SavedPreferences(ViewerSettings().with(ViewerSetting.REPLY, false), setOf("someone"), mapOf(ViewerSetting.REPLY to false))
-        for (place in listOf("[\"reply\"" to "[\"reply\",\"later\"", "{\"reply\":false" to "{\"reply\":false,\"later\":true")) {
+        for (place in listOf("[\"reply\"" to "[\"reply\",\"later\"", "{\"reply\":false" to "{\"reply\":false,\"later\":true", "{\"reply\":false" to "{\"reply\":false,\"later\":[1]")) {
             store().write(PUBKY, written)
             val file = directory.resolve("$PUBKY.json")
             val changed = file.readText().replaceFirst(place.first, place.second)
             assertTrue(changed, "later" in changed)
             file.writeText(changed)
-            assertNull(changed, store().read(PUBKY))
+            val read = store().read(PUBKY)
+            assertEquals(changed, written.copy(isWhole = false), read)
+            store().write(PUBKY, checkNotNull(read))
+            assertEquals("also once this build has saved it", read, store().read(PUBKY))
         }
     }
 

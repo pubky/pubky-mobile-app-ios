@@ -45,7 +45,8 @@ data class ComposerDraft(
 
 /**
  * The one draft of each account, on this device only. A draft that is damaged, cannot be read or names another account counts as none,
- * and a write that fails is dropped. One instance per process.
+ * and a write that fails is dropped. So does one of a kind only a later version knows: opened as a post, it could be published as one by
+ * mistake. Its file stays until the next draft is written or removed. One instance per process.
  *
  * An explicit sign-out removes every draft ([app.pubky.account.AccountGraph]); a write must not come after it.
  */
@@ -69,6 +70,11 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
     @Serializable
     private class Saved(
         val pubky: String,
+        /**
+         * What the draft is for ([kindOf]), an article being a post with an [articleTitle]. Null in what a version before it saved. Whatever a later
+         * version must not have opened as one of these needs a kind of its own.
+         */
+        val kind: String? = null,
         val text: String,
         val tags: List<String>,
         val tagDraft: String,
@@ -81,10 +87,17 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
     private companion object {
         val JSON = Json { ignoreUnknownKeys = true }
 
+        /** In the files of every version: never change one. */
+        fun kindOf(target: ComposerDraft.Target): String = when (target) {
+            ComposerDraft.Target.Post -> "post"
+            is ComposerDraft.Target.Reply -> "reply"
+            is ComposerDraft.Target.Repost -> "repost"
+        }
+
         fun encode(draft: ComposerDraft, pubky: String): ByteArray {
             val parent = (draft.target as? ComposerDraft.Target.Reply)?.parent
             val original = (draft.target as? ComposerDraft.Target.Repost)?.original
-            val saved = Saved(pubky, draft.text, draft.tags, draft.tagDraft, parent, original, draft.articleTitle)
+            val saved = Saved(pubky, kindOf(draft.target), draft.text, draft.tags, draft.tagDraft, parent, original, draft.articleTitle)
             return JSON.encodeToString(Saved.serializer(), saved).encodeToByteArray()
         }
 
@@ -102,6 +115,7 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
                 saved.original != null -> ComposerDraft.Target.Repost(saved.original)
                 else -> ComposerDraft.Target.Post
             }
+            if (saved.kind != null && saved.kind != kindOf(target)) return null
             return ComposerDraft(target, saved.text, saved.tags, saved.tagDraft, saved.articleTitle)
         }
     }

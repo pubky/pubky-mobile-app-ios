@@ -29,7 +29,8 @@ data class SavedPreferences(
     val unsent: Map<ViewerSetting, Boolean> = emptyMap(),
     /**
      * Whether [settings] are all of a file the homeserver had. Otherwise some of them are defaults nobody chose: there was no file yet, or an
-     * earlier build saved the copy, which read less of it; or the file could be read only in part, and some are from before it. They can be shown, and never count against a file that is there.
+     * earlier build saved the copy, which read less of it; or a later one did, with a switch this one does not know; or the file could be read only
+     * in part, and some are from before it. They can be shown, and never count against a file that is there.
      */
     val isWhole: Boolean = true,
 ) {
@@ -85,6 +86,9 @@ internal object ViewerPreferencesCoding {
     /**
      * Null unless it is [pubky]'s and every field is what [encode] writes. This is the app's own file, so unlike a settings
      * document nothing in it is made up for: a guess could show whom the viewer muted.
+     *
+     * But a switch only a later build knows is skipped, where it is off and where its change was not sent. What is left is then not
+     * [SavedPreferences.isWhole], so it replaces no file of the homeserver's, which may say more of that switch.
      */
     fun decode(bytes: ByteArray, pubky: String): SavedPreferences? {
         val json = decodeRecord(bytes) ?: return null
@@ -93,12 +97,11 @@ internal object ViewerPreferencesCoding {
             settings(it as? JsonObject ?: return null) ?: return null
         }
         val mutes = json["mutes"]?.takeIf { it != JsonNull }?.let { strings(it) ?: return null }
-        val unsent = json["unsent"]?.let { element ->
-            val changes = element as? JsonObject ?: return null
-            changes.keys.associate { key -> (settingOf(key) ?: return null) to (changes.boolean(key) ?: return null) }
-        }
+        val changes = json["unsent"]?.let { it as? JsonObject ?: return null } ?: JsonObject(emptyMap())
+        val unsent = changes.keys.mapNotNull(::settingOf).associateWith { changes.boolean(it.key) ?: return null }
+        val names = changes.keys + (json["settings"] as? JsonObject)?.get("notificationsOff")?.let(::strings).orEmpty()
         val isWhole = if ("isWhole" in json) json.boolean("isWhole") ?: return null else false
-        return SavedPreferences(settings, mutes, unsent.orEmpty(), isWhole)
+        return SavedPreferences(settings, mutes, unsent, isWhole = isWhole && names.all { settingOf(it) != null })
     }
 
     private fun strings(element: JsonElement): Set<String>? = (element as? JsonArray ?: return null).mapTo(mutableSetOf()) {
@@ -116,7 +119,7 @@ internal object ViewerPreferencesCoding {
         confirmsLinks = if ("confirmsLinks" in json) json.boolean("confirmsLinks") ?: return null else true,
         // Nor the rest of the file: as if it had none, until then.
         notificationsOff = json["notificationsOff"]
-            ?.let { off -> (strings(off) ?: return null).mapTo(mutableSetOf()) { settingOf(it) ?: return null } }.orEmpty(),
+            ?.let { off -> (strings(off) ?: return null).mapNotNullTo(mutableSetOf(), ::settingOf) }.orEmpty(),
         rest = json["rest"]?.let { it as? JsonObject ?: return null } ?: JsonObject(emptyMap()),
     )
 }

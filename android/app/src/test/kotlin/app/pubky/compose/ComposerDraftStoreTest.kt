@@ -57,13 +57,55 @@ class ComposerDraftStoreTest {
         assertEquals(reply, store().read(PUBKY))
     }
 
-    /** The file says nothing of a kind this build does not know, so the text stays and what it was for is lost. */
+    /** As a post of its own, what was meant as something else could be published by mistake. */
     @Test
-    fun aDraftForWhatOnlyALaterBuildKnowsOpensAsAPost() = runTest {
-        store().write(PUBKY, draft)
+    fun aDraftForWhatOnlyALaterBuildKnowsIsNoneAndItsFileStays() = runTest {
         val file = directory.resolve("$PUBKY.json")
-        file.writeText(file.readText().replaceFirst("{", "{\"laterTarget\":{\"id\":\"a\"},"))
-        assertEquals(draft, store().read(PUBKY))
+        for ((target, kind) in kinds) {
+            store().write(PUBKY, draft.copy(target = target))
+            val later = file.readText().replaceKind(kind, "\"kind\":\"later\",\"laterTarget\":{\"id\":\"a\"},")
+            file.writeText(later)
+            assertNull(later, store().read(PUBKY))
+            assertEquals(later, file.readText())
+        }
+        store().write(PUBKY, draft)
+        assertEquals("the next draft replaces it", draft, store().read(PUBKY))
+    }
+
+    @Test
+    fun aDraftWhoseKindDoesNotFitThePostBesideItIsNone() = runTest {
+        val file = directory.resolve("$PUBKY.json")
+        for ((target, kind) in kinds) {
+            store().write(PUBKY, draft.copy(target = target))
+            val written = file.readText()
+            for (other in kinds.values - kind + "" + "Post") {
+                file.writeText(written.replaceKind(kind, "\"kind\":\"$other\","))
+                assertNull("$kind as $other", store().read(PUBKY))
+            }
+            file.writeText(written.replaceKind(kind, "\"kind\":1,"))
+            assertNull("$kind as a number", store().read(PUBKY))
+        }
+    }
+
+    /** What the builds before the kind was in the file left behind. */
+    @Test
+    fun aDraftWithoutAKindOpensAsWhatThePostBesideItSays() = runTest {
+        val file = directory.resolve("$PUBKY.json")
+        val drafts = kinds.map { (target, kind) -> draft.copy(target = target) to kind } + (draft.copy(articleTitle = "Title") to "post")
+        for ((saved, kind) in drafts) {
+            store().write(PUBKY, saved)
+            file.writeText(file.readText().replaceKind(kind, ""))
+            assertEquals(saved, store().read(PUBKY))
+        }
+    }
+
+    private val kinds = mapOf(ComposerDraft.Target.Post to "post", ComposerDraft.Target.Reply(answered) to "reply", ComposerDraft.Target.Repost(answered) to "repost")
+
+    /** The text of a file that names [kind], with [field] in its place. */
+    private fun String.replaceKind(kind: String, field: String): String {
+        val named = "\"kind\":\"$kind\","
+        assertTrue(this, named in this)
+        return replaceFirst(named, field)
     }
 
     @Test
