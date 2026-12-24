@@ -266,7 +266,7 @@ class TestnetTests(unittest.TestCase):
         completed, calls = self.run_testnet()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         steps = self.steps(completed)
-        self.assertEqual(len(steps), 35)
+        self.assertEqual(len(steps), 36)
         self.assertTrue(all(step.startswith("PASS ") for step in steps), steps)
         self.assertEqual([call for call in calls if not call.startswith("-s emulator-5554 ")], ["devices", "ended"])
         order = ["clear" if "pm clear" in call else call.split("TestnetAccountTest#")[1].split()[0]
@@ -283,6 +283,7 @@ class TestnetTests(unittest.TestCase):
             "refusedPostTakesItsFilesBack", "oldFilesOfADeletedPost",
             "clear", "onboardingTakesTheProfileThatIsThere", "onboardingEndsInHome", "homeAfterTheOnboarding",
             "clear", "signIn", "signOut",
+            "clear", "deleteAccount",
         ])
         ran = [step for step in order if step != "clear"]
         self.assertEqual(self.outputs, [f"testnet-{n:02d}-{step}.txt" for n, step in enumerate(ran, start=1)])
@@ -304,13 +305,13 @@ class TestnetTests(unittest.TestCase):
             "PASS postWithFiles", "PASS lostAnswersWithFiles", "PASS refusedPostTakesItsFilesBack",
             "PASS oldFilesOfADeletedPost", "PASS onboardingTakesTheProfileThatIsThere", "PASS onboardingEndsInHome",
             "PASS homeAfterTheOnboarding",
-            "PASS signIn", "PASS signOut",
+            "PASS signIn", "PASS signOut", "PASS deleteAccount",
         ])
 
     def test_a_passing_result_from_an_adb_that_failed_is_no_pass(self) -> None:
         completed, _ = self.run_testnet(exits="signOut")
         self.assertEqual(completed.returncode, 1)
-        self.assertEqual(self.steps(completed)[-2:], ["PASS signIn", "FAIL signOut"])
+        self.assertEqual(self.steps(completed)[-3:], ["PASS signIn", "FAIL signOut", "PASS deleteAccount"])
 
     def test_a_device_that_hangs_does_not_keep_the_host_side_running(self) -> None:
         completed, calls = self.run_testnet(hangs="yes")

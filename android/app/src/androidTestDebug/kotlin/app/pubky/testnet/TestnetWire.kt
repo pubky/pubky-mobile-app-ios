@@ -47,6 +47,9 @@ class TestnetWire(private val client: GrantClient = RustGrantClient()) : GrantCl
     /** Stores [text] as the app's login, past the app: what another client left there. Neither noted nor asked about. */
     suspend fun putPastTheApp(url: String, text: String) = checkNotNull(session) { "nobody is signed in" }.putText(url, text)
 
+    /** As [putPastTheApp]: every file under [directories]. */
+    suspend fun listPastTheApp(directories: List<String>): List<String> = checkNotNull(session) { "nobody is signed in" }.let { directories.flatMap { directory -> it.listAll(directory) } }
+
     /** As [putPastTheApp], a deletion. */
     suspend fun deletePastTheApp(url: String) = checkNotNull(session) { "nobody is signed in" }.delete(url)
 

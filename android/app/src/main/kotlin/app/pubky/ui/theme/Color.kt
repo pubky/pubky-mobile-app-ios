@@ -47,6 +47,9 @@ object PubkyColors {
      * its nearest in-gamut colour, as on iOS.
      */
     val Destructive = Color(0xFFFB2C36)
+
+    /** Text on the destructive fill. */
+    val DestructiveForeground = Color(0xFFFEF2F2)
 }
 
 /**

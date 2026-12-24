@@ -10,6 +10,7 @@ import app.pubky.bookmarks.Bookmarks
 import app.pubky.collections.CollectionCuration
 import app.pubky.collections.CollectionWrites
 import app.pubky.collections.CoverPicker
+import app.pubky.deletion.AccountDeletion
 import app.pubky.home.COLLECTION
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
@@ -62,6 +63,8 @@ class Composers(
     collectionWrites: CollectionWrites? = null,
     /** Null sends nothing to Pubky's support desk, and shows no way to. */
     support: SupportService? = null,
+    /** "Delete Account"; null where nobody can. */
+    val accountDeletion: AccountDeletion? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {

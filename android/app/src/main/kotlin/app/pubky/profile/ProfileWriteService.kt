@@ -95,8 +95,8 @@ class ProfileWriteService(
 ) : ProfileWrites {
     override val limits = ProfileLimits.from(objects.validationLimitsJson())
 
-    /** Fair: whoever asks first is first. */
-    private val oneAtATime = Mutex()
+    /** The turn every change takes, and the account's deletion to keep them out: iOS `withWriteLock`. Fair: whoever asks first is first. */
+    internal val oneAtATime = Mutex()
 
     override suspend fun update(change: (ProfileValue) -> ProfileValue): ProfileValue = oneAtATime.withLock {
         val url = built { objects.profileUrl(login.owner) }

@@ -18,6 +18,8 @@ import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -83,15 +85,21 @@ class CollectionWriteService(
     private val rules = CollectionRules(limits)
 
     /**
+     * The turn every write takes, a new collection with its cover. They go on behind a sheet that was closed, so the account's deletion takes it
+     * too, to keep them out; on iOS it does not wait for them. Fair: whoever asks first is first.
+     */
+    internal val oneAtATime = Mutex()
+
+    /**
      * What the form says is checked first, so that nothing is uploaded for a collection that is refused. A cover that was uploaded stays when the
      * post is refused, as on web and iOS: another post can have the same file, and the next try finds it there.
      */
-    override suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>, cover: PreparedAttachment?): CreatedCollection {
+    override suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>, cover: PreparedAttachment?): CreatedCollection = oneAtATime.withLock {
         val members = writing { items.map { CollectionEnvelope.Item(postUrl(it)) } }
         val uncovered = ruled { rules.normalize(CollectionEnvelope(name, description, members, cover = null, layout)) }
         val uploaded = cover?.let { upload(it) }
         val envelope = if (uploaded == null) uncovered else ruled { rules.normalize(uncovered.copy(cover = uploaded.url)) }
-        return writing {
+        writing {
             val post = prepared(built { objects.createCollection(login.owner, envelope.toValue()) })
             put(post)
             CreatedCollection(post, uploaded)
@@ -112,7 +120,7 @@ class CollectionWriteService(
      * members changed: what another client put in meanwhile stays, and so do the notes, a lock, and what the app does not know. When the
      * change is there already nothing is sent.
      */
-    override suspend fun setMembership(item: PostRef, id: String, isMember: Boolean): MembershipWrite {
+    override suspend fun setMembership(item: PostRef, id: String, isMember: Boolean): MembershipWrite = oneAtATime.withLock {
         val (editId, json) = try {
             newestVersion(id)
         } catch (error: WriteException) {
@@ -123,8 +131,8 @@ class CollectionWriteService(
         val stored = rules.parse(content) ?: throw CollectionException.InvalidContent()
         val uri = writing { postUrl(item) }
         val changed = ruled { if (isMember) rules.adding(uri, stored) else rules.removing(uri, stored) }
-        if (changed.items == stored.items) return MembershipWrite(content, isChanged = false)
-        return writing {
+        if (changed.items == stored.items) return@withLock MembershipWrite(content, isChanged = false)
+        writing {
             val post = prepared(built { objects.editCollection(login.owner, id, editId, json, changed.toValue()) })
             put(post)
             MembershipWrite(post.content, isChanged = true)

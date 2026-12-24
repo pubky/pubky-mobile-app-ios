@@ -121,7 +121,10 @@ private fun StatusButton(line: ProfileStatus.Line, isOpen: Boolean, open: () -> 
     }
 }
 
-/** Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss; none of them while it [stays]. */
+/**
+ * Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss. None of them
+ * while it [stays].
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, stays: Boolean = false, content: @Composable () -> Unit) {
@@ -137,6 +140,11 @@ internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, stays: Boolean = f
     }
     if (!isOpen && !isShown) return
     val scope = rememberCoroutineScope()
+    // Whatever hid it all the same, such as a dismissal under way when it began to stay, or TalkBack's: it comes back. Not before it is laid
+    // out, as Material shows a new one itself.
+    LaunchedEffect(stays, sheet.targetValue) {
+        if (stays && sheet.targetValue == SheetValue.Hidden && sheet.hasExpandedState) sheet.show()
+    }
     ModalBottomSheet(
         // One that slid away as it began to stay comes back.
         onDismissRequest = { if (stays) scope.launch { sheet.show() } else close() },

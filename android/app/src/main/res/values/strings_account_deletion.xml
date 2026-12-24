@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Delete your account" in Settings and its sheet, worded as iOS's SettingsView and DeleteAccountSheet, with the character for its three dots. -->
+<resources>
+    <string name="delete_account_title">Delete your account</string>
+    <string name="delete_account_detail">Deleting your account will remove all of your posts, tags, profile information, contacts, custom streams, and settings or preferences.</string>
+    <!-- The row's button, the sheet's title and the button that confirms. -->
+    <string name="delete_account">Delete Account</string>
+    <string name="delete_account_question">Are you sure? Your account information cannot be recovered.</string>
+    <!-- In the confirming button's place while it runs; also read out at every quarter. -->
+    <string name="delete_account_running">Deleting… %1$d%%</string>
+    <string name="delete_account_cancel">Cancel</string>
+    <string name="delete_account_failed">Failed to delete account. Please try again.</string>
+</resources>

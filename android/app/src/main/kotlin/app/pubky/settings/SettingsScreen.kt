@@ -58,6 +58,8 @@ fun SettingsRoute(
     signOut: (() -> Unit)?,
     /** Null where the profile cannot be changed. */
     edit: (() -> Unit)?,
+    /** Null where there is no account to delete. */
+    deleteAccount: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var section by rememberSaveable { mutableStateOf(SettingsSection.ACCOUNT) }
@@ -74,7 +76,7 @@ fun SettingsRoute(
                 // Known as long as there is a shell, but for the moment it takes the synthetic feed to read them.
                 val known = state as? ViewerPreferencesState.Known
                 when (section) {
-                    SettingsSection.ACCOUNT -> AccountCard(signOut, edit, wallets)
+                    SettingsSection.ACCOUNT -> AccountCard(signOut, edit, wallets, deleteAccount)
                     SettingsSection.NOTIFICATIONS -> if (known != null) NotificationsCard(known, preferences::set)
                     SettingsSection.PRIVACY -> if (known != null) PrivacyCard(known, preferences::set)
                     SettingsSection.MUTED_USERS -> if (known != null) {

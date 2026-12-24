@@ -12,6 +12,8 @@ import app.pubky.compose.PostWriteService
 import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
+import app.pubky.deletion.AccountDeletion
+import app.pubky.deletion.AccountDeletionService
 import app.pubky.feeds.SavedFeeds
 import app.pubky.feeds.SavedFeedsService
 import app.pubky.nexus.SocialUri.PostRef
@@ -75,6 +77,9 @@ class ScriptedWrites(
 
         /** The next change of the settings, a mute or a saved feed is refused for certain. */
         REFUSE_PREFERENCE("refusePreference"),
+
+        /** The next file cannot be deleted, however often it is tried, and the ones after it can. */
+        FAIL_DELETE("failDelete"),
     }
 
     private val session = Session()
@@ -105,13 +110,23 @@ class ScriptedWrites(
     ) = Composers.Factory { reader, ownPosts, _ ->
         val posts = SyntheticPosts(PostWriteService(holder, login, objects))
         val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
+        val profile = ProfileWriteService(holder, login, objects)
+        val deletion = AccountDeletionService(holder, login)
+        val collections = CollectionWriteService(holder, login, objects, tools?.let { it.publisher::uploadAlone })
         Composers(
             posts, reader, ownPosts, drafts, scope,
-            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
+            SocialWriteService(holder, login, objects), profile, tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
             bookmarkStore = BookmarkService(holder, login, objects),
-            collectionWrites = CollectionWriteService(holder, login, objects, tools?.let { it.publisher::uploadAlone }),
+            collectionWrites = collections,
             support = support.service,
+            // No account signs out: the sheet closes over the feed. But the login ends as a real one, so that nothing which waited is stored after it.
+            accountDeletion = AccountDeletion(
+                deletion::deleteAll,
+                withoutOtherWrites = { delete -> deletion.withoutOtherWrites(listOf(profile.oneAtATime, collections.oneAtATime), delete) },
+                signOut = { holder.drop() },
+                scope,
+            ),
         )
     }
 
@@ -235,6 +250,10 @@ class ScriptedWrites(
 
         override val capabilities = emptyList<String>()
 
+        /** Of [Script.FAIL_DELETE]: the file, and how often it is tried still. */
+        private var failing: String? = null
+        private var attemptsLeft = 0
+
         override suspend fun getText(url: String): String? = stored[url]
 
         override suspend fun exists(url: String): Boolean = url in stored
@@ -266,6 +285,17 @@ class ScriptedWrites(
 
         override suspend fun delete(url: String) {
             deleted += url
+            if (script == Script.FAIL_DELETE) {
+                held?.join()
+                delay(latencyMillis)
+                if (url != failing) attemptsLeft = DELETE_ATTEMPTS
+                failing = url
+                if (--attemptsLeft == 0) {
+                    failing = null
+                    script = Script.SUCCESS
+                }
+                throw GrantException.Network()
+            }
             var wasThere = false
             answer(url) { wasThere = stored.remove(url) != null }
             if (!wasThere) throw GrantException.NotFound()
@@ -313,5 +343,8 @@ class ScriptedWrites(
 
         /** Long enough to look at a publish that runs. */
         const val SLOW_MILLIS = 5_000L
+
+        /** How often the app tries to delete a file. */
+        private const val DELETE_ATTEMPTS = 3
     }
 }

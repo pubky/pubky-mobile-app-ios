@@ -34,6 +34,7 @@ import app.pubky.R
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpenOutcome
 import app.pubky.auth.WalletOpener
+import app.pubky.deletion.DeletionTags
 import app.pubky.home.LabelStyle
 import app.pubky.home.NameStyle
 import app.pubky.home.REFLOW_FONT_SCALE
@@ -57,9 +58,9 @@ import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 import java.util.Locale
 
-/** iOS `AccountSettingsCard` without "Delete your account", which does not exist here yet. */
+/** iOS `AccountSettingsCard`. */
 @Composable
-internal fun AccountCard(signOut: (() -> Unit)?, edit: (() -> Unit)?, wallets: WalletOpener) {
+internal fun AccountCard(signOut: (() -> Unit)?, edit: (() -> Unit)?, wallets: WalletOpener, deleteAccount: (() -> Unit)? = null) {
     SettingsCard(SettingsSection.ACCOUNT, R.string.settings_account_detail) {
         if (signOut != null) {
             Option(R.string.settings_sign_out_title, R.string.settings_sign_out_detail) {
@@ -74,6 +75,18 @@ internal fun AccountCard(signOut: (() -> Unit)?, edit: (() -> Unit)?, wallets: W
             Divider()
         }
         Option(R.string.settings_backup_title, R.string.settings_backup_detail) { OpenRing(wallets) }
+        if (deleteAccount != null) {
+            Divider()
+            Option(R.string.delete_account_title, R.string.delete_account_detail) {
+                PubkyButton(
+                    text = stringResource(R.string.delete_account),
+                    onClick = deleteAccount,
+                    variant = PubkyButtonVariant.Destructive,
+                    icon = R.drawable.ic_trash_2,
+                    modifier = Modifier.testTag(DeletionTags.OPEN),
+                )
+            }
+        }
     }
 }
 

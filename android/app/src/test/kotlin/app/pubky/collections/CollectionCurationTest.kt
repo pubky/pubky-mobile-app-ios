@@ -1,6 +1,7 @@
 package app.pubky.collections
 
 import app.pubky.R
+import app.pubky.attachments.PreparedAttachment
 import app.pubky.compose.FRIEND
 import app.pubky.compose.VIEWER
 import app.pubky.compose.WriteException
@@ -18,6 +19,8 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.SentWrite
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
@@ -37,6 +40,27 @@ import org.junit.rules.TemporaryFolder
 class CollectionCurationTest {
     @get:Rule
     val disk = TemporaryFolder()
+
+    /** As the account's deletion runs. */
+    @Test
+    fun whoeverWantsTheTurnWaitsForANewCollectionAndItsCover() = collectionsTest(disk.root) { rig ->
+        val cover = disk.newFile("cover.jpg").apply { writeText("cover") }
+        val gate = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { gate.await() }
+        backgroundScope.launch {
+            rig.service.create("Reading list", "", CollectionLayout.GRID, emptyList(), PreparedAttachment(cover, cover.name, "image/jpeg", cover.length()))
+        }
+        runCurrent()
+        var stored: Set<String>? = null
+        backgroundScope.launch { rig.service.oneAtATime.withLock { stored = rig.session.stored.keys.toSet() } }
+        runCurrent()
+        assertEquals("the cover is on its way", 1, rig.session.writes.size)
+        assertNull(stored)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("both are there", 2, checkNotNull(stored).size)
+    }
 
     private fun test(body: suspend TestScope.(CollectionsRig) -> Unit) = collectionsTest(disk.root, body)
 
