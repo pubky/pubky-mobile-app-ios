@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.HomeTimelineViewModel
+import app.pubky.home.LoadPhase
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.TimelineList
 import app.pubky.nexus.NexusReader
@@ -40,6 +41,8 @@ import app.pubky.ui.IconTab
 import app.pubky.ui.IconTabBar
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
+import app.pubky.ui.rememberPaneName
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -86,7 +89,8 @@ fun UserProfileRoute(
             user == null -> stringResource(R.string.profile_title)
             else -> shownName(user.details)
         }
-        Column(modifier.fillMaxSize().testTag(if (isOwn) TestTags.SCREEN_PROFILE else TestTags.SCREEN_USER_PROFILE)) {
+        val pane = rememberPaneName(title, isSettled = isOwn || user != null || state.phase is LoadPhase.Failed)
+        Column(modifier.fillMaxSize().testTag(if (isOwn) TestTags.SCREEN_PROFILE else TestTags.SCREEN_USER_PROFILE).pane(pane)) {
             ScreenTopBar(title, back, TestTags.PROFILE_BACK)
             ProfileTabBar(shownTabs, tab, user?.counts, holder::select)
             // Each tab keeps its scroll position while another is open.

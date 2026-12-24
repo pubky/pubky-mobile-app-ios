@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import app.pubky.R
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
 
@@ -23,7 +24,7 @@ import app.pubky.ui.theme.Spacing
 @Composable
 fun HomeScreen(state: HomeUiState, modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier.fillMaxSize().padding(horizontal = Spacing.s6).testTag(TestTags.SCREEN_HOME),
+        modifier = modifier.fillMaxSize().padding(horizontal = Spacing.s6).testTag(TestTags.SCREEN_HOME).pane(stringResource(R.string.destination_home)),
         contentAlignment = Alignment.Center,
     ) {
         Text(

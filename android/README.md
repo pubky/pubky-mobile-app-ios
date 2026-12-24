@@ -1303,7 +1303,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - Where from: the file's `main` address, and only one `PictureUrls.allows` accepts; without one there is no Play button. `MediaHttp`'s client is
   the pictures' client but for asking in parts: no cookie, credential, `Referer`, cache or redirect. The player reads that one file and no playlist, and
   its bytes are kept in memory only. Media3's log is off, as its messages can hold the address.
-- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was, or from the
+- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it, which scrolls in a video's tile when large text makes it taller than that; Play tries again from where it was, or from the
   start when that play had got no further (within half a second), so that a place that cannot be decoded does not block the file. A network failure is
   retried up to three times in a row first, counted anew after progress; an answer that says no is not, and neither is a file that breaks off
   when neither its length, from any answer since Play, nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.
@@ -1496,7 +1496,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `CollectionTagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `CollectionTagJourneyTest`, `PaneTitleJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2648,7 +2648,7 @@ opens by tag yet. A shell that cannot write shows labels, as before.
   the people. On a profile the chips and the "+" are items too.
 - **A collection's card** has no pill, as on iOS, so its panel opens only with the action, "Show this collection's tags". A repost of a collection offers it beside
   its own "Show this post's tags". On the collection's page the row of chips is an item that says the tags, after the card's: part of the card's item, it would make
-  TalkBack say that the card scrolls. Its chips are no controls there either.
+  TalkBack say that the card scrolls. Its chips are no controls there either. Without a tag the row is no item, as it would say nothing.
 - **The card above a reply**, which iOS does not have, and the preview in the composer show a collection's tags as labels.
 - The keyboard makes the screens above the bottom bar shorter (`imePadding`), so the field stays in sight.
 
@@ -3030,7 +3030,7 @@ again.
 **The screen** is iOS's `SocialMigrationView`: `MigrationScreen` draws one stage and calls four actions,
 `MigrationRoute` connects it to the engine, and the [account's screens](#account-screens) open it. Its copy is in `strings_migration.xml`. It scrolls
 when a large font size needs it. System back is taken and does nothing: the way out is to sign out, where a stage offers
-it. TalkBack is told of each new stage and step; the count can be read but is not announced. As on iOS, nothing keeps
+it. TalkBack is told of each new stage and step, and names the screen by the first stage only; the count can be read but is not announced. As on iOS, nothing keeps
 the display awake.
 
 Tests (`src/test/`): `MigrationGateTest` (every outcome, the retries on virtual time, late progress, a crate that is

@@ -141,7 +141,7 @@ class ProfilePictureJourneyTest {
         waitFor { countIn(TestTags.PROFILE_AVATAR, TestTags.AVATAR_BLURRED) == 1 }
         compose.onNodeWithTag(TestTags.PROFILE_AVATAR).performSemanticsAction(SemanticsActions.OnClick)
         waitFor { exists(TestTags.PROFILE_AVATAR_ENLARGED) }
-        // Loaded at its new size, it is covered from the first frame on.
+        // Once it is there, shown or covered, it is covered. What was drawn before that is not looked at.
         waitFor { countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_PICTURE) + countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_BLURRED) > 0 }
         assertEquals(1, countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_BLURRED))
 

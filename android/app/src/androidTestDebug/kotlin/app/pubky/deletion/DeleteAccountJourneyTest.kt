@@ -100,6 +100,7 @@ class DeleteAccountJourneyTest {
         node(DeletionTags.OPEN).performScrollTo().assertIsDisplayed()
         assertButton(DeletionTags.OPEN, string(R.string.delete_account))
         openSheet()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, string(R.string.delete_account))).assertExists()
         node(DeletionTags.CANCEL).performScrollTo().performClick()
         waitFor { !exists(DeletionTags.SHEET) }
         assertEquals("nothing is deleted by looking", emptyList<String>(), writes.deleted.toList())

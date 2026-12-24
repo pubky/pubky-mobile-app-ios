@@ -1,13 +1,16 @@
 package app.pubky.post
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -26,8 +29,12 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.LoadPhase
 import app.pubky.home.ScrollAnchor
 import app.pubky.navigation.PubkyApp
+import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.PostLink
+import app.pubky.ui.NARROW_WITH_LARGE_TEXT
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
@@ -171,6 +178,38 @@ class LongArticleJourneyTest {
         compose.waitForIdle()
         assertEquals(top, block(6_000).getBoundsInRoot().top)
         assertEquals("article.6000", recorded())
+    }
+
+    /** Of the article with every kind of block. */
+    @Test
+    fun everyBlockIsWholeOnANarrowPhoneAtTwiceTheTextSize() {
+        val reader = checkNotNull(container.homeReader)
+        val article = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY).map { SyntheticNexus.compositeId(it, 24) }.single { it in nexus.compositeIds }
+        val (author, id) = article.split(':')
+        val holder = compose.runOnUiThread { PostDetailViewModel(reader, PostLink.Post(author, id), SavedStateHandle()) }
+        compose.setContent {
+            DeviceConfigurationOverride(NARROW_WITH_LARGE_TEXT) {
+                CompositionLocalProvider(LocalPictures provides container.pictures(context)) {
+                    PubkyTheme { PostDetailHost(holder, reader.viewer, openPost = {}, openProfile = {}, back = {}) }
+                }
+            }
+        }
+        waitFor { hasKey(TestTags.POST_DETAIL_LIST, ROW_ARTICLE_END) }
+        compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).assertIsDisplayed().assertTouchable()
+        scrollTo(ROW_POST)
+        for (tag in listOf(TestTags.POST_AUTHOR, TestTags.ARTICLE_TITLE)) assertEquals(tag, 1, compose.assertTextsAreWhole(tag))
+        val screen = list.getUnclippedBoundsInRoot()
+        var texts = 0
+        // More than it has.
+        for (block in (0 until 40).filter { hasKey(TestTags.POST_DETAIL_LIST, "article.$it") }) {
+            scrollTo("article.$block")
+            texts += compose.assertTextsAreWhole(TestTags.articleBlock(block))
+            val shown = block(block).getUnclippedBoundsInRoot()
+            assertTrue("$block: $shown in $screen", shown.left >= screen.left && shown.right <= screen.right)
+        }
+        assertTrue("two paragraphs, two headings, four items, a quote and code: $texts", texts >= 10)
+        scrollTo(ROW_ARTICLE_END)
+        assertTrue(compose.assertTextsAreWhole(TestTags.ARTICLE_END) > 0)
     }
 
     /** Opens the article [number] from Home; its composite id. */

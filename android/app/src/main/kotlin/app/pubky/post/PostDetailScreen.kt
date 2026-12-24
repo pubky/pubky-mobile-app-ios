@@ -78,6 +78,8 @@ import app.pubky.profile.SectionTitle
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.SectionLabel
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
+import app.pubky.ui.rememberPaneName
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -165,8 +167,11 @@ internal fun PostDetailHost(
         restorationSettled = true
     }
 
-    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST)) {
-        ScreenTopBar(stringResource(if (collection == null) R.string.post_detail_title else R.string.collection_title), back, TestTags.POST_DETAIL_BACK)
+    val title = stringResource(if (collection == null) R.string.post_detail_title else R.string.collection_title)
+    // Whether it is a collection is not known before the post is, also when it could not be loaded.
+    val pane = rememberPaneName(title, isSettled = loaded.post != null, standsIn = loaded.postPhase is LoadPhase.Failed)
+    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST).pane(pane)) {
+        ScreenTopBar(title, back, TestTags.POST_DETAIL_BACK)
         RefreshableList(refresh = { holder.refresh().join() }, Modifier.weight(1f)) { refreshAction ->
             LazyColumn(
                 state = listState,

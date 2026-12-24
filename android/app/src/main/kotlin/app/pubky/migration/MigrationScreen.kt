@@ -49,6 +49,8 @@ import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
+import app.pubky.ui.rememberPaneName
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.LeadStyle
 import app.pubky.ui.theme.PubkyColors
@@ -88,12 +90,15 @@ fun MigrationScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler {}
+    // The stage it opens with. Those after it are said by their own title, below.
+    val pane = rememberPaneName(title(stage))
     BoxWithConstraints(
         modifier
             .fillMaxSize()
             .background(PubkyColors.Background)
             .safeDrawingPadding()
-            .testTag(TestTags.SCREEN_MIGRATION),
+            .testTag(TestTags.SCREEN_MIGRATION)
+            .pane(pane),
     ) {
         // Every stage starts at its top.
         val scroll = key(stage::class) { rememberScrollState() }

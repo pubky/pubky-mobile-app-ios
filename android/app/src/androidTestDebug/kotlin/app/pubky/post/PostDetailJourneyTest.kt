@@ -1,7 +1,12 @@
 package app.pubky.post
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -23,10 +28,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
+import app.pubky.home.LoadPhase
 import app.pubky.home.ScrollAnchor
 import app.pubky.navigation.PubkyApp
 import app.pubky.posttext.PostLink
+import app.pubky.ui.NARROW_WITH_LARGE_TEXT
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -195,6 +204,54 @@ class PostDetailJourneyTest {
         waitForDetail(parent, scrolledTo = answer)
         back()
         cardIn(TestTags.HOME_LIST, parent).assertIsDisplayed()
+    }
+
+    /** What is the screen's own: its title and Back, what is above and under the post, and what it says when something fails. */
+    @Test
+    fun theScreenIsWholeAndInReachOnANarrowPhoneAtTwiceTheTextSize() {
+        val nexus = nexus(SyntheticNexus.Script(newPostsPerRefresh = 0, failReplyPages = setOf(1, 2, 3)))
+        val reader = checkNotNull(container(nexus).homeReader)
+        fun holderOf(post: String) = post.split(':').let { (author, id) ->
+            compose.runOnUiThread { PostDetailViewModel(reader, PostLink.Post(author, id), SavedStateHandle()) }
+        }
+        // A reply without replies.
+        val answer = nexus.replyIds(parent)[1]
+        nexus.script.postsToFail.set(1)
+        nexus.script.repliesToFail.set(1)
+        var holder by mutableStateOf(holderOf(answer))
+        compose.setContent {
+            DeviceConfigurationOverride(NARROW_WITH_LARGE_TEXT) {
+                PubkyTheme { key(holder) { PostDetailHost(holder, reader.viewer, openPost = {}, openProfile = {}, back = {}) } }
+            }
+        }
+        fun assertWhole(row: String, vararg tags: String) {
+            list(TestTags.POST_DETAIL_LIST).performScrollToKey(row)
+            compose.waitForIdle()
+            for (tag in tags) assertTrue(tag, compose.assertTextsAreWhole(tag) > 0)
+        }
+        waitFor { exists(TestTags.POST_DETAIL_ERROR) && holder.state.value.repliesPhase is LoadPhase.Failed }
+        compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).assertIsDisplayed().assertTouchable()
+        assertWhole(ROW_POST, TestTags.POST_DETAIL_ERROR)
+        assertWhole(ROW_STATUS, TestTags.POST_DETAIL_REPLIES_ERROR)
+
+        compose.runOnUiThread { holder.refresh() }
+        waitForDetail(answer)
+        waitFor { exists(TestTags.POST_DETAIL_PARENT) && hasKey(TestTags.POST_DETAIL_LIST, ROW_STATUS) }
+        assertWhole(ROW_POST, TestTags.POST_AUTHOR, TestTags.POST_TEXT)
+        assertWhole(ROW_REPLIES, TestTags.POST_DETAIL_REPLIES)
+        waitFor { holder.state.value.repliesPhase == LoadPhase.Loaded }
+        assertWhole(ROW_STATUS, TestTags.POST_DETAIL_REPLIES_EMPTY)
+
+        // The second page of the replies to this one fails, each time the end of the list asks for it.
+        val long = holderOf(parent)
+        compose.runOnUiThread { holder = long }
+        val last = nexus.replyIds(parent)[49]
+        waitFor { hasKey(TestTags.POST_DETAIL_LIST, last) }
+        assertWhole(ROW_REPLIES, TestTags.POST_DETAIL_REPLIES)
+        show(TestTags.POST_DETAIL_LIST, last)
+        waitFor { hasKey(TestTags.POST_DETAIL_LIST, ROW_PAGING_ERROR) }
+        assertWhole(ROW_PAGING_ERROR, TestTags.POST_DETAIL_PAGING_ERROR)
+        compose.onNodeWithTag(TestTags.POST_DETAIL_PAGING_RETRY).assertIsDisplayed().assertTouchable()
     }
 
     // Helpers

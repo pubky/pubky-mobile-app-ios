@@ -36,7 +36,7 @@ import app.pubky.ui.theme.Spacing
 
 /** Over Home, once, after the onboarding (iOS `WelcomeView`). Whatever closes the sheet does so for good. */
 @Composable
-internal fun WelcomeSheet(arrival: Arrival, viewer: String) = ProfileSheet(isOpen = arrival.showsWelcome, close = arrival::dismissWelcome) {
+internal fun WelcomeSheet(arrival: Arrival, viewer: String) = ProfileSheet(stringResource(R.string.welcome_title), isOpen = arrival.showsWelcome, close = arrival::dismissWelcome) {
     // Nexus may not know the profile yet: this is the one just saved.
     val nobody = NexusUserDetails(id = viewer, name = "", indexedAt = 0)
     WelcomeContent(LocalOwnPosts.current?.profile?.shown(nobody) ?: nobody, explore = arrival::dismissWelcome)

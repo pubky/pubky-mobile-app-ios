@@ -16,6 +16,7 @@ import app.pubky.nexus.NexusReader
 import app.pubky.posttext.PostLink
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 
 /**
  * Everything the viewer saved, newest first (iOS `BookmarksScreen`). A list as Home's, which keeps its place as Home does; what is in it
@@ -33,8 +34,9 @@ internal fun BookmarksScreen(
         key = "bookmarks:${reader.viewer}",
         factory = HomeTimelineViewModel.bookmarksFactory(reader, Bookmarks.bookmarksFilter(), bookmarks::addresses),
     )
-    Column(Modifier.fillMaxSize().testTag(TestTags.SCREEN_BOOKMARKS)) {
-        ScreenTopBar(stringResource(R.string.bookmarks_title), back, TestTags.BOOKMARKS_BACK)
+    val title = stringResource(R.string.bookmarks_title)
+    Column(Modifier.fillMaxSize().testTag(TestTags.SCREEN_BOOKMARKS).pane(title)) {
+        ScreenTopBar(title, back, TestTags.BOOKMARKS_BACK)
         Box(Modifier.fillMaxSize()) {
             TimelineList(
                 holder = holder,

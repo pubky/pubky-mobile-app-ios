@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.navigation.compose.rememberNavController
@@ -28,14 +31,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
 import app.pubky.R
+import app.pubky.attachments.AttachmentRefusal
 import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.IntakeResult
+import app.pubky.attachments.PickedContent
 import app.pubky.attachments.TestPictures
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
+import app.pubky.ui.NARROW_WITH_LARGE_TEXT
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -129,6 +139,51 @@ class NewCollectionJourneyTest {
         for (picture in uploaded) assertEquals(emptyList<String>(), TestPictures.metadata(picture))
     }
 
+    /** What the sheet holds, in its place: a sheet would ignore the size. */
+    @Test
+    fun theIntroAndTheFormAreWholeAndInReachOnANarrowPhoneAtTwiceTheTextSize() {
+        val covers = CoverPicker(
+            accept = { _, _, _ -> IntakeResult.Refused(AttachmentRefusal.UNSUPPORTED_TYPE) },
+            prepare = { error("no picture is taken") },
+            scratch = AttachmentScratch(directory),
+            isBroken = { false },
+        )
+        val form = NewCollectionModel(needsIntro = true, CollectionLimits(), covers, scope) { it.failed(R.string.collection_create_failed) }
+        compose.setContent {
+            DeviceConfigurationOverride(NARROW_WITH_LARGE_TEXT) {
+                WithoutDeviceKeyboard { PubkyTheme { NewCollectionSteps(form, chooseCover = {}, cancel = {}) } }
+            }
+        }
+        fun assertWhole() = assertTrue(compose.assertTextsAreWhole(TestTags.COLLECTIONS_NEW_SHEET) > 0)
+        fun assertInReach(vararg tags: String) {
+            for (tag in tags) node(tag).performScrollTo().assertIsDisplayed().assertTouchable()
+        }
+        assertWhole()
+        assertInReach(TestTags.COLLECTIONS_INTRO_CANCEL, TestTags.COLLECTIONS_INTRO_CONTINUE)
+        press(TestTags.COLLECTIONS_INTRO_CONTINUE)
+
+        val name = node(TestTags.COLLECTION_FORM_NAME)
+        name.performScrollTo().performTextInput(NAME)
+        name.performTextClearance()
+        compose.runOnUiThread { form.pick(NOTHING) }
+        waitFor { exists(TestTags.EDIT_PROFILE_ERROR) && exists(TestTags.COLLECTION_FORM_COVER_ERROR) }
+        assertWhole()
+        val layouts = CollectionLayout.entries.map { TestTags.collectionFormLayout(it.wire) }.toTypedArray()
+        assertInReach(TestTags.COLLECTION_FORM_NAME, TestTags.COLLECTION_FORM_DESCRIPTION, *layouts)
+        // Under the button, whose touch area is larger than itself and must not be cut by the end of the screen.
+        node(TestTags.COLLECTION_FORM_COVER_ERROR).performScrollTo().assertIsDisplayed()
+        node(TestTags.COLLECTION_FORM_ADD_IMAGE).assertIsDisplayed().assertTouchable()
+        assertInReach(TestTags.COLLECTION_FORM_CANCEL, TestTags.COLLECTION_FORM_SAVE)
+
+        name.performScrollTo().performTextInput(NAME)
+        compose.runOnUiThread { form.removeCover() }
+        compose.waitForIdle()
+        press(TestTags.COLLECTION_FORM_SAVE)
+        waitFor { exists(TestTags.COLLECTION_FORM_ERROR) }
+        node(TestTags.COLLECTION_FORM_ERROR).performScrollTo().assertIsDisplayed()
+        assertWhole()
+    }
+
     /** The system's, which does not open here. */
     private inner class Picker :
         ActivityResultRegistry(),
@@ -175,5 +230,14 @@ class NewCollectionJourneyTest {
 
     private companion object {
         const val NAME = "My first list"
+
+        /** What was picked, which is refused unread. */
+        val NOTHING = object : PickedContent {
+            override fun declared() = null
+
+            override fun open() = error("not read")
+
+            override fun cancel() = Unit
+        }
     }
 }

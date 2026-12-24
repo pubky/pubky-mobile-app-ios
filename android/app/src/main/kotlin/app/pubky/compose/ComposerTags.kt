@@ -3,11 +3,14 @@ package app.pubky.compose
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +23,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -60,6 +64,7 @@ internal fun ComposerTags(model: ComposerModel, modifier: Modifier, toText: () -
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s2),
+            // Belongs to no tag: a tap that misses both rows removes nothing.
             verticalArrangement = Arrangement.spacedBy(Spacing.s2),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
@@ -81,25 +86,35 @@ internal fun ComposerTags(model: ComposerModel, modifier: Modifier, toText: () -
     }
 }
 
+/** 32 dp high to look at and 48 dp to touch, as [app.pubky.home.TagChip]. */
 @Composable
 private fun AddedTag(label: String, isEnabled: Boolean, remove: () -> Unit) {
     val spoken = stringResource(R.string.composer_a11y_tag, label)
+    val hint = stringResource(R.string.composer_a11y_remove_tag)
     val colour = remember(label) { tagColour(label) }
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val interactions = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .testTag(TestTags.composerTag(label))
-            .clip(TagShape)
-            .background(colour)
-            .background(PubkyColors.Background.copy(alpha = 0.7f))
-            .clickable(enabled = isEnabled, onClickLabel = stringResource(R.string.composer_a11y_remove_tag), role = Role.Button, onClick = remove)
+            .clickable(interactions, indication = null, enabled = isEnabled, onClickLabel = hint, role = Role.Button, onClick = remove)
             .semantics { contentDescription = spoken }
-            .heightIn(min = 32.dp)
-            .padding(horizontal = Spacing.s3, vertical = 6.dp),
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
     ) {
-        Text(label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {})
-        Icon(painterResource(R.drawable.ic_x), contentDescription = null, tint = PubkyColors.Foreground.copy(alpha = 0.5f), modifier = Modifier.size(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(TagShape)
+                .indication(interactions, ripple())
+                .background(colour)
+                .background(PubkyColors.Background.copy(alpha = 0.7f))
+                .heightIn(min = 32.dp)
+                .padding(horizontal = Spacing.s3, vertical = 6.dp),
+        ) {
+            Text(label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {})
+            Icon(painterResource(R.drawable.ic_x), contentDescription = null, tint = PubkyColors.Foreground.copy(alpha = 0.5f), modifier = Modifier.size(12.dp))
+        }
     }
 }
 

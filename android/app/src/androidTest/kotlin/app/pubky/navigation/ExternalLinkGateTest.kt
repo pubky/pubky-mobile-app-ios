@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
@@ -22,7 +25,10 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.posttext.WebUrl
+import app.pubky.ui.NarrowPhoneWithLargeText
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,6 +108,31 @@ class ExternalLinkGateTest {
         compose.activityRule.scenario.recreate()
         showInActivity()
         compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(url.address)
+    }
+
+    @Test
+    fun onANarrowPhoneAtTwiceTheTextSizeTheQuestionIsWholeAndALongAddressScrolls() {
+        compose.setContent { NarrowPhoneWithLargeText { Gate(confirms = true) } }
+        val long = checkNotNull(WebUrl.parse("https://www.example.com/" + "a-long-way/".repeat(40)))
+        for (asked in listOf(url, long)) {
+            compose.runOnIdle { links.open(asked) }
+            compose.waitUntil { asks() }
+            assertTrue("the title, the address and two buttons", compose.assertTextsAreWhole(TestTags.LEAVE) >= 4)
+            compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(asked.address).assertIsDisplayed()
+            if (asked == long) assertAddressScrollsToItsEnd()
+            compose.onNodeWithTag(TestTags.LEAVE_OPEN).assertIsDisplayed().assertTouchable()
+            compose.onNodeWithTag(TestTags.LEAVE_CANCEL).assertIsDisplayed().assertTouchable().performClick()
+            compose.waitUntil { !asks() }
+        }
+    }
+
+    private fun assertAddressScrollsToItsEnd() {
+        val address = compose.onNodeWithTag(TestTags.LEAVE_ADDRESS)
+        fun range() = address.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val end = range().maxValue()
+        assertTrue("it has $end to scroll", end > 0f)
+        address.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, end) }
+        compose.waitUntil("the address is at its end", 5_000L) { range().value() == end }
     }
 
     /** A link can carry a token, so nothing of it is in the saved state; and a shell that has left takes its question along. */

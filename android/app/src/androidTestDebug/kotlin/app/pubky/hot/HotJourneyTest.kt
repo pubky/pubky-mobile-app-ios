@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -80,6 +82,7 @@ class HotJourneyTest {
         nexus.script.hotToFail.set(2)
         compose.onNodeWithTag(TestTags.TAB_HOT).performClick()
         waitFor { exists(TestTags.HOT_TAGS.retry) }
+        compose.onNodeWithTag(TestTags.SCREEN_HOT).assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, context.getString(R.string.destination_hot)))
         compose.onNodeWithTag(TestTags.HOT_TAGS.retry).performClick()
         waitForTags(HotFilter())
         val all = SyntheticHot.tags(null, HotTimeframe.THIS_MONTH)

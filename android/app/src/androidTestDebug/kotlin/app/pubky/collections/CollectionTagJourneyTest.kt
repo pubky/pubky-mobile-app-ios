@@ -167,6 +167,33 @@ class CollectionTagJourneyTest {
         assertFalse(SemanticsProperties.HorizontalScrollAxisRange in card(collection).fetchSemanticsNode().config)
     }
 
+    /** The row with the "+" alone is no item: TalkBack would stop at one that says nothing. */
+    @Test
+    fun onThePageOfAnUntaggedCollectionTheRowIsAnItemOnlyWhileItHasATag() {
+        show(NARROW_AND_LARGE)
+        openPage(untagged)
+        fun assertNoRow() {
+            assertTrue("the + is there", within(untagged, TestTags.TAG_ADD).isThere())
+            assertFalse(exists(TestTags.TAG_ROW))
+            val items = compose.onAllNodes(hasAnyAncestor(hasTestTag(TestTags.postCard(untagged)))).fetchSemanticsNodes().map { it.config }
+            for (item in items) assertTrue("$item says nothing", SemanticsProperties.Text in item || SemanticsProperties.ContentDescription in item)
+            assertFalse(SemanticsProperties.HorizontalScrollAxisRange in card(untagged).fetchSemanticsNode().config)
+        }
+        assertNoRow()
+        tap(untagged, TestTags.TAG_ADD)
+        waitFor { exists(TestTags.TAG_FIELD) }
+        assertFalse("nor around the field", exists(TestTags.TAG_ROW))
+        node(TestTags.TAG_CANCEL).performScrollTo().performClick()
+        waitFor { !exists(TestTags.TAG_FIELD) }
+
+        add(untagged, "first")
+        assertEquals(listOf(phrase("first", 1)), node(TestTags.TAG_ROW).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
+        assertFalse(SemanticsProperties.HorizontalScrollAxisRange in card(untagged).fetchSemanticsNode().config)
+        tap(untagged, TestTags.tagChip("first"))
+        waitFor { chip(untagged, "first") == null }
+        assertNoRow()
+    }
+
     /** What is drawn, where the other tests read what is said: a chip is as wide as its label and count, and at most as the row. */
     @Test
     fun onItsPageEachChipHasRoomForItsLabel() {

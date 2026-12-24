@@ -41,7 +41,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 internal fun DeleteAccountSheet(deletion: AccountDeletion) =
-    ProfileSheet(isOpen = deletion.isOpen, close = deletion::close, stays = deletion.isRunning) { DeleteAccountContent(deletion) }
+    ProfileSheet(stringResource(R.string.delete_account), isOpen = deletion.isOpen, close = deletion::close, stays = deletion.isRunning) { DeleteAccountContent(deletion) }
 
 /** What the sheet holds. Split from it so a test can size it: a sheet is a window of its own and ignores a test's size. */
 @Composable
