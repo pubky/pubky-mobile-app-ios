@@ -71,6 +71,7 @@ import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -131,11 +132,14 @@ class TestnetAccountTest {
     private val nexus by lazy { TestnetNexus(File(context.filesDir, "testnet-nexus.json"), homeserver) }
     private val wire = TestnetWire()
 
-    // As DebugPubkyApplication builds it. Never cancelled: the process ends with the method.
+    /** All that the account and its feed do runs in children of it. Never cancelled: the process ends with the method. */
+    private val accountJob = SupervisorJob()
+
+    // As DebugPubkyApplication builds it.
     private val graph by lazy {
         AccountGraph.on(
             context,
-            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            CoroutineScope(accountJob + Dispatchers.Main.immediate),
             inbox,
             PublicReads(),
             WalletOpener(wallet),
@@ -1421,24 +1425,23 @@ class TestnetAccountTest {
 
         // The reply is the app's own, so the post is known to stay as a tombstone.
         screens.publish("Synthetic answer, to an old post") { actions.reply(home.card(answered)) }
-        screens.delete { home.card(answered) }
+        screens.deleteWithFiles { home.card(answered) }
         assertTrue("it stays as a tombstone", onMain { screens.home.shown.single { it.id == answered } }.isTombstone)
+        assertStored(blobA, kept)
+        assertEquals("nothing is asked for", emptyList<String>(), deletedFiles())
 
-        // The record goes last, so once it is gone the blob would be too.
-        screens.delete { home.card(shares) }
-        eventually("the record is gone") { homeserver.text(sharing) == null }
+        screens.deleteWithFiles { home.card(shares) }
+        assertEquals("the record is gone", null, homeserver.text(sharing))
         assertStored(blobB, other)
         assertEquals("the record alone", listOf(sharing), deletedFiles())
-        screens.delete { home.card(sharesToo) }
-        eventually("the last record is gone") { homeserver.text(other) == null }
+        screens.deleteWithFiles { home.card(sharesToo) }
+        assertEquals("the last record is gone", null, homeserver.text(other))
         assertEquals("the last one takes the blob along", null, homeserver.text(blobB))
 
-        screens.delete { home.card(lone) }
-        eventually("the last record is gone") { homeserver.text(late) == null }
-        for (url in listOf(blobC, alone, blobD)) assertEquals(null, homeserver.text(url))
+        screens.deleteWithFiles { home.card(lone) }
+        for (url in listOf(blobC, alone, blobD, late)) assertEquals(null, homeserver.text(url))
         assertEquals("each blob before its record", listOf(sharing, blobB, other, blobC, alone, blobD, late), deletedFiles())
         assertStored(v1)
-        // Its deletion was the first, so files that were to go would have gone long since.
         assertStored(blobA, kept)
         val posts = homeserver.posts(me).keys
         for (id in listOf(answered, shares, sharesToo, lone)) assertFalse(id.substringAfter(':') in posts)
@@ -1556,13 +1559,26 @@ class TestnetAccountTest {
         return compositeId(sent.url)
     }
 
-    /** Deletes the post of [card], until the homeserver has accepted it. */
-    private suspend fun TestnetScreens.delete(card: TestnetScreens.() -> TimelinePost) {
-        onMain {
+    /**
+     * Deletes the post of [card], until the homeserver has accepted it. The result is the coroutine `Composers.delete` launched for it, which
+     * goes on with the post's files: the only child the account's scope has gained when that returns, as the main thread is held until then.
+     */
+    private suspend fun TestnetScreens.delete(card: TestnetScreens.() -> TimelinePost): Job {
+        val launched = onMain {
             composers.deletion?.let(composers::dismissDeletion)
-            actions.delete(card())
+            val post = card()
+            val before = accountJob.children.toSet()
+            actions.delete(post)
+            (accountJob.children.toSet() - before).single()
         }
         eventually("the deletion was accepted") { onMain { composers.deletion } != null }
+        return launched
+    }
+
+    /** As [delete], until the app is done with the post's files too. */
+    private suspend fun TestnetScreens.deleteWithFiles(card: TestnetScreens.() -> TimelinePost) {
+        val launched = delete(card)
+        withTimeoutOrNull(TIMEOUT) { launched.join().let { true } } ?: fail("not in $TIMEOUT: the end of the deletion")
     }
 
     /** What `ON_STOP` does. [text] is the draft then. */
