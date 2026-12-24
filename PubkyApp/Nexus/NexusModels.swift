@@ -103,6 +103,17 @@ struct NexusPostRelationships: Codable, Equatable, Sendable {
     let mentioned: [String]
 }
 
+/// What `v1/stream/posts/keys` says about a page of posts. A list paged by time is ordered and cut by the `indexed_at` a
+/// post had when it was first indexed. An edit raises the one the post reports and leaves it in its place, which only
+/// `lastPostScore` tells: the last post's, nil for a page without posts.
+struct NexusPostKeys: Decodable, Equatable, Sendable {
+    let lastPostScore: NexusTimestamp?
+
+    enum CodingKeys: String, CodingKey {
+        case lastPostScore = "last_post_score"
+    }
+}
+
 struct NexusBookmark: Codable, Equatable, Sendable {
     let id: String
     let indexedAt: NexusTimestamp

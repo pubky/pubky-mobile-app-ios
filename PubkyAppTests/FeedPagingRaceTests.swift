@@ -158,6 +158,76 @@ struct FeedPagingRaceTests {
     }
 }
 
+/// A post at `place` in Nexus's list, which an edit leaves as it is, and the later time it `reports` since.
+private struct PlacedPost {
+    let id: String
+    let place: Int64
+    let reports: Int64
+}
+
+/// Answers as Nexus does for a list of `posts`: newest first, ordered and cut by their places, whatever they report.
+private func nexus(listing posts: [PlacedPost]) -> FakeHTTPClient {
+    FakeHTTPClient { request in
+        guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") || isKeysRequest(request) else { return NexusFixtures.responder()(request) }
+        let start = queryValue(request, "start").flatMap { Int64($0) } ?? .max
+        let answer = posts.filter { $0.place <= start }.sorted { $0.place > $1.place }.prefix(NexusPolicy.postsPerPage)
+        if isKeysRequest(request) { return .http(status: 200, body: keys(lastPostScore: answer.last?.place)) }
+        return .http(status: 200, body: NexusFixtures.data(answer.map { NexusFixtures.postJSON(id: $0.id, author: author, content: $0.id, indexedAt: $0.reports) }))
+    }
+}
+
+private func isKeysRequest(_ request: URLRequest) -> Bool {
+    request.url?.path.hasSuffix("/v1/stream/posts/keys") == true
+}
+
+private func keys(lastPostScore: Int64?) -> Data {
+    Data(#"{"post_keys":[],"last_post_score":\#(lastPostScore.map { String($0) } ?? "null")}"#.utf8)
+}
+
+private func queryValue(_ request: URLRequest, _ name: String) -> String? {
+    request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == name }?.value
+}
+
+/// Nexus orders and cuts a list by the time a post was first indexed; an edit raises the time the post reports.
+@MainActor
+struct EditedPostPagingTests {
+    /// Loads `http`'s list and pages it to its end, or gives up.
+    private func pagedToTheEnd(_ http: FakeHTTPClient) async -> HomeTimelineModel {
+        let model = makeModel(http)
+        await model.onAppear()
+        for _ in 0..<10 { await model.loadMore() }
+        #expect(model.reachedEnd)
+        #expect(model.pagingError == nil)
+        return model
+    }
+
+    /// P9, the last post of the first page, was edited: by its new time it would stand above the whole page.
+    @Test(.timeLimit(.minutes(1))) func anEditedLastPostNeitherRepeatsAPageNorStopsPaging() async {
+        let posts = (0..<34).map { index in
+            PlacedPost(id: "P\(index)", place: 10_000 - Int64(index), reports: index == 9 ? 20_000 : 10_000 - Int64(index))
+        }
+        let http = nexus(listing: posts)
+        let model = await pagedToTheEnd(http)
+
+        #expect(model.posts.map(\.details.id) == posts.map(\.id), "each post once, in Nexus's order")
+        let starts = http.requests.filter(isOlderPageRequest).compactMap { queryValue($0, "start") }
+        #expect(starts == ["9991", "9981", "9971"], "the smallest time listed, less one")
+        #expect(!http.requests.contains(where: isKeysRequest), "nothing more to ask Nexus")
+    }
+
+    /// As a list of collections, which every addition edits: no time listed says where the first two pages end.
+    @Test(.timeLimit(.minutes(1))) func aListWhosePostsWereAllEditedGoesOnFromWhereNexusHasThem() async {
+        let posts = (0..<34).map { index in
+            PlacedPost(id: "P\(index)", place: 10_000 - Int64(index), reports: index < 25 ? 20_000 + Int64(index) : 10_000 - Int64(index))
+        }
+        let http = nexus(listing: posts)
+        let model = await pagedToTheEnd(http)
+
+        #expect(model.posts.map(\.details.id) == posts.map(\.id), "each post once, in Nexus's order")
+        #expect(http.requests.contains(where: isKeysRequest), "Nexus is asked where a page ends")
+    }
+}
+
 /// `HTTPClient` that always throws `error`.
 private struct ThrowingHTTPClient: HTTPClient {
     let error: any Error
@@ -247,6 +317,8 @@ struct PagingErrorTests {
     private func nexus(first: Data = page("NEW", base: 3_000_000), older answer: @escaping @Sendable (Int, URLRequest) -> FakeHTTPClient.Response) -> FakeHTTPClient {
         let olderRequests = OSAllocatedUnfairLock(initialState: 0)
         return FakeHTTPClient { request in
+            // Where the page of repeats ends: at its last post, no lower than what was asked for.
+            if isKeysRequest(request) { return .http(status: 200, body: keys(lastPostScore: 2_999_991)) }
             guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") else { return NexusFixtures.responder()(request) }
             guard isOlderPageRequest(request) else { return .http(status: 200, body: first) }
             let count = olderRequests.withLock { value -> Int in
@@ -255,10 +327,6 @@ struct PagingErrorTests {
             }
             return answer(count, request)
         }
-    }
-
-    private func query(_ request: URLRequest, _ name: String) -> String? {
-        request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == name }?.value
     }
 
     // MARK: Post lists
@@ -298,6 +366,7 @@ struct PagingErrorTests {
         await model.loadMore()
         #expect(model.posts.map(\.id) == ids("NEW"), "nothing new to add")
         #expect(!model.reachedEnd, "a full page is not the end, repeats or not")
+        #expect(model.pagingError == nil)
         #expect(!model.isLoadingMore)
         #expect(http.requests.filter(isOlderPageRequest).count == 1, "one request per ask, never a loop")
     }
@@ -326,7 +395,7 @@ struct PagingErrorTests {
         #expect(model.posts.count == perPage + 6, "the repeats are not listed twice")
         #expect(!model.reachedEnd)
         await model.loadMore()
-        let skips = http.requests.filter(isOlderPageRequest).compactMap { query($0, "skip") }
+        let skips = http.requests.filter(isOlderPageRequest).compactMap { queryValue($0, "skip") }
         #expect(skips == ["10", "20"], "the second ask skips the 20 Nexus has returned, not the 16 shown")
     }
 
@@ -377,7 +446,7 @@ struct PagingErrorTests {
         #expect(model.users.count == NexusPolicy.usersPerPage + 6)
         #expect(!model.reachedEnd, "a full page that repeats is not the end")
         await model.loadMore()
-        let skips = http.requests.compactMap { query($0, "skip") }
+        let skips = http.requests.compactMap { queryValue($0, "skip") }
         #expect(skips == ["10", "20"])
     }
 

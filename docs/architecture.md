@@ -546,7 +546,10 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
   and reposted originals (one `posts/by_ids` batch). A cold following feed is filled from `v1/bootstrap/{pubky}`,
   reusing the returned posts, authors and files and fetching only missing repost originals, 0.x files or authors. Bookmarks
   and followed collections are read from the viewer's private homeserver `/priv/social/v1/bookmarks/` directory and
-  hydrated via `v1/stream/posts/by_ids`. Older pages use `end=<oldest indexed_at>` and are deduplicated by composite id.
+  hydrated via `v1/stream/posts/by_ids`. Older pages use `start=<smallest indexed_at listed> - 1` and are deduplicated by composite id.
+  An edit raises the `indexed_at` a post reports but leaves the post in its place, so the last post's own can be too high.
+  When a full page brings only repeats (every post of it was edited, as collections often are), the next one starts where
+  Nexus says that page ends: `last_post_score` of `v1/stream/posts/keys`.
   Only a short page from Nexus ends a list (posts, users, notifications). A failed request keeps it pageable (the next
   row that asks asks again, and post lists, search tag posts, user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
   (popularity feeds, user lists) skips by what Nexus has returned, repeats included, and a filtered notifications list
