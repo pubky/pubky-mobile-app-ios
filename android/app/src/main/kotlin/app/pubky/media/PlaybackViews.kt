@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -106,7 +108,8 @@ private fun VideoPlace(file: NexusFileDetails, playback: MediaPlayback) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier.padding(Spacing.s3),
+        // With large text the failure is taller than a tile, which keeps its shape.
+        modifier = Modifier.verticalScroll(rememberScrollState()).padding(Spacing.s3),
     ) {
         PlayButton(R.drawable.ic_play, stringResource(R.string.media_play_video, file.name), TestTags.mediaPlay(file.uri), size = 64.dp, icon = 32.dp, onClick = playback::play)
         Text(file.name, style = CaptionStyle, color = PubkyColors.SecondaryForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)

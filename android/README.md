@@ -1303,7 +1303,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - Where from: the file's `main` address, and only one `PictureUrls.allows` accepts; without one there is no Play button. `MediaHttp`'s client is
   the pictures' client but for asking in parts: no cookie, credential, `Referer`, cache or redirect. The player reads that one file and no playlist, and
   its bytes are kept in memory only. Media3's log is off, as its messages can hold the address.
-- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was, or from the
+- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it, which scrolls in a video's tile when large text makes it taller than that; Play tries again from where it was, or from the
   start when that play had got no further (within half a second), so that a place that cannot be decoded does not block the file. A network failure is
   retried up to three times in a row first, counted anew after progress; an answer that says no is not, and neither is a file that breaks off
   when neither its length, from any answer since Play, nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.

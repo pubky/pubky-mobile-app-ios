@@ -22,7 +22,10 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.posttext.WebUrl
+import app.pubky.ui.NarrowPhoneWithLargeText
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,6 +105,20 @@ class ExternalLinkGateTest {
         compose.activityRule.scenario.recreate()
         showInActivity()
         compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(url.address)
+    }
+
+    @Test
+    fun onANarrowPhoneAtTwiceTheTextSizeTheQuestionIsWholeAndALongAddressScrolls() {
+        compose.setContent { NarrowPhoneWithLargeText { Gate(confirms = true) } }
+        for (asked in listOf(url, checkNotNull(WebUrl.parse("https://www.example.com/" + "a-long-way/".repeat(40))))) {
+            compose.runOnIdle { links.open(asked) }
+            compose.waitUntil { asks() }
+            assertTrue("the title, the address and two buttons", compose.assertTextsAreWhole(TestTags.LEAVE) >= 4)
+            compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(asked.address).assertIsDisplayed()
+            compose.onNodeWithTag(TestTags.LEAVE_OPEN).assertIsDisplayed().assertTouchable()
+            compose.onNodeWithTag(TestTags.LEAVE_CANCEL).assertIsDisplayed().assertTouchable().performClick()
+            compose.waitUntil { !asks() }
+        }
     }
 
     /** A link can carry a token, so nothing of it is in the saved state; and a shell that has left takes its question along. */

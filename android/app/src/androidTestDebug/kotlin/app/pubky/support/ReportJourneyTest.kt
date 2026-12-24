@@ -2,6 +2,7 @@ package app.pubky.support
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -27,7 +28,11 @@ import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
+import app.pubky.ui.NARROW_WITH_LARGE_TEXT
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -106,6 +111,40 @@ class ReportJourneyTest {
         node(TestTags.LEAVE_CANCEL).performClick()
         waitFor { !exists(TestTags.LEAVE) }
         assertEquals("nothing more was sent", 2, writes.support.received.size)
+    }
+
+    /** The form in the place of its window, which would ignore the size. */
+    @Test
+    fun everyStepIsWholeAndInReachOnANarrowPhoneAtTwiceTheTextSize() {
+        val support = checkNotNull(checkNotNull(container.feed(context)).composers?.support)
+        writes.support.toRefuse.set(1)
+        compose.runOnUiThread { support.openReport("https://synthetic-web.invalid/post") }
+        compose.setContent {
+            DeviceConfigurationOverride(NARROW_WITH_LARGE_TEXT) {
+                WithoutDeviceKeyboard { PubkyTheme { support.report?.let { ReportContent(it, open = {}) } } }
+            }
+        }
+        // The viewer's name is one line, as on iOS.
+        fun assertWhole() = assertTrue(compose.assertTextsAreWhole(SupportTags.REPORT, SyntheticNexus.VIEWER.name) > 0)
+        assertWhole()
+        for (issue in ReportIssue.entries) node(SupportTags.reportIssue(issue)).performScrollTo().assertIsDisplayed().assertTouchable()
+        node(SupportTags.reportIssue(ReportIssue.SEXUAL_CONTENT)).performScrollTo().performClick().assertIsSelected()
+        // The buttons do not scroll.
+        node(SupportTags.REPORT_CANCEL).assertIsDisplayed().assertTouchable()
+        node(SupportTags.REPORT_CONTINUE).assertIsDisplayed().assertTouchable().performClick()
+
+        waitFor { exists(SupportTags.REPORT_REASON) }
+        node(SupportTags.REPORT_REASON).performScrollTo().performTextInput("Spam and threats")
+        node(SupportTags.REPORT_CANCEL).assertIsDisplayed().assertTouchable()
+        node(SupportTags.REPORT_SUBMIT).assertIsDisplayed().assertTouchable().performClick()
+        waitFor { exists(SupportTags.REPORT_ERROR) }
+        node(SupportTags.REPORT_ERROR).performScrollTo().assertIsDisplayed()
+        assertWhole()
+
+        node(SupportTags.REPORT_SUBMIT).performClick()
+        waitFor { exists(SupportTags.REPORT_DONE) }
+        assertWhole()
+        node(SupportTags.REPORT_DONE).assertIsDisplayed().assertTouchable()
     }
 
     private fun openReport() {

@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,8 +27,10 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -36,6 +39,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -66,7 +70,10 @@ import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
 import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.PostLink
+import app.pubky.ui.NARROW_WITH_LARGE_TEXT
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
@@ -274,6 +281,35 @@ class PlaybackJourneyTest {
         node(TestTags.mediaPlay(film.uri)).performClick()
         waitFor { progress(film) > 0f }
         assertFalse(exists(TestTags.mediaFailed(film.uri)))
+    }
+
+    /** A tile keeps its shape, so what does not fit in it scrolls. */
+    @Test
+    fun onANarrowPhoneAtTwiceTheTextSizeAFailureIsWholeAndPlayInReach() {
+        nexus.media.corrupt += listOf(mainPath(film), mainPath(otherFilm))
+        nexus.media.failing += mainPath(song)
+        var shown by mutableStateOf(listOf(film, song))
+        show {
+            DeviceConfigurationOverride(NARROW_WITH_LARGE_TEXT) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { key(shown) { Card(*shown.toTypedArray()) } }
+            }
+        }
+        fun assertFailuresAreWhole() {
+            for (file in shown) {
+                node(TestTags.media(file.uri)).performScrollTo()
+                node(TestTags.mediaPlay(file.uri)).performScrollTo().assertIsDisplayed().assertTouchable().performClick()
+                waitFor { exists(TestTags.mediaFailed(file.uri)) }
+                node(TestTags.media(file.uri)).performScrollTo()
+                node(TestTags.mediaFailed(file.uri)).performScrollTo().assertIsDisplayed()
+                assertEquals(1, compose.assertTextsAreWhole(TestTags.mediaFailed(file.uri)))
+                node(TestTags.mediaPlay(file.uri)).performScrollTo().assertIsDisplayed().assertTouchable()
+            }
+        }
+        assertFailuresAreWhole()
+        // Beside each other, each in half the width.
+        onMain { shown = listOf(otherFilm, film) }
+        compose.waitForIdle()
+        assertFailuresAreWhole()
     }
 
     @Test

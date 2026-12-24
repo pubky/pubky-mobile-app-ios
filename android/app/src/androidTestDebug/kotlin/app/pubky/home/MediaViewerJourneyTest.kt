@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.click
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -42,6 +44,7 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.media.LocalMediaViewer
 import app.pubky.media.MediaViewer
 import app.pubky.media.MediaViewerHolder
+import app.pubky.media.ViewedMedia
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusFileDetails
@@ -51,8 +54,12 @@ import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
 import app.pubky.nexus.TimelinePost
+import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.PostLink
+import app.pubky.ui.NarrowPhoneWithLargeText
 import app.pubky.ui.TestTags
+import app.pubky.ui.assertTextsAreWhole
+import app.pubky.ui.assertTouchable
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -322,6 +329,28 @@ class MediaViewerJourneyTest {
             compose.runOnUiThread { shown = quote(next) }
             waitFor { !exists(TestTags.MEDIA_VIEWER) }
         }
+    }
+
+    @Test
+    fun onANarrowPhoneAtTwiceTheTextSizeTheViewersControlsAreInReachAndAFailureIsWhole() {
+        val post = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY).map { SyntheticNexus.compositeId(it, 28) }.single { it in nexus.compositeIds }
+        val film = nexus.filesOf(post).first { it.extension == "mp4" }
+        nexus.media.corrupt += mainPath(film)
+        val media = checkNotNull(ViewedMedia.of(post, nexus.filesOf(post).map { checkNotNull(it.details) }, checkNotNull(film.details)))
+        compose.setContent {
+            NarrowPhoneWithLargeText {
+                CompositionLocalProvider(LocalPictures provides container.pictures(context)) { PubkyTheme { MediaViewer(media, close = {}, turnedTo = {}) } }
+            }
+        }
+        waitFor { exists(TestTags.MEDIA_VIEWER) }
+        fun inViewer(tag: String) = compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag(TestTags.MEDIA_VIEWER)), useUnmergedTree = true)
+        inViewer(TestTags.MEDIA_VIEWER_CLOSE).assertIsDisplayed().assertTouchable()
+        inViewer(TestTags.MEDIA_VIEWER_COUNTER).assertIsDisplayed()
+        inViewer(TestTags.mediaPlay(film.uri)).assertIsDisplayed().assertTouchable().performClick()
+        waitFor { exists(TestTags.mediaFailed(film.uri)) }
+        inViewer(TestTags.mediaFailed(film.uri)).performScrollTo().assertIsDisplayed()
+        assertEquals(1, compose.assertTextsAreWhole(TestTags.mediaFailed(film.uri)))
+        inViewer(TestTags.mediaPlay(film.uri)).performScrollTo().assertIsDisplayed().assertTouchable()
     }
 
     private fun show() = compose.setContent { PubkyTheme { PubkyApp(container = container) } }
