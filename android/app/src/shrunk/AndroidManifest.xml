@@ -4,6 +4,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- The test libraries' own, of services no emulator here has: the app asks about the wallets and nothing else. -->
+    <queries>
+        <package
+            android:name="androidx.test.orchestrator"
+            tools:node="remove" />
+        <package
+            android:name="androidx.test.services"
+            tools:node="remove" />
+        <package
+            android:name="com.google.android.apps.common.testing.services"
+            tools:node="remove" />
+    </queries>
+
     <application
         android:name=".debug.DebugPubkyApplication"
         tools:replace="android:name">

@@ -82,8 +82,8 @@ APK_LIBRARIES = frozenset({LIBRARY, JNA_LIBRARY, "libandroidx.graphics.path.so"}
 CONTRACT_SYMBOL = "ffi_pubky_app_specs_ffi_uniffi_contract_version"
 JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_RustPlatform_nativeInit"
 REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
-# The test library: the crate built with its `android-test-hooks` feature, packaged only in two instrumentation APKs:
-# rust-adapter's, and the app's debug one.
+# The test library: the crate built with its `android-test-hooks` feature, packaged only in APKs that hold tests:
+# rust-adapter's, the app's debug one, and the shrunk build.
 TEST_LIBRARY = "libpubky_app_specs_ffi_testing.so"
 TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit"
 # The app's debug instrumentation APK's own entry points (`app.pubky.testhooks.TestHooksNetwork`).

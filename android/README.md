@@ -479,11 +479,13 @@ the crate's own Rust tests and the JVM stand-ins.
 Some things cannot be reached through the app's library without a network or a session: a TLS handshake, through
 rustls-platform-verifier or the PKARR relay client, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
 (`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for them, and only
-`../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only two instrumentation APKs
-package: the adapter's (`androidTest` source set), with the bindings of its own described here, and the app's debug one, for
-[the account's testnet run](#the-account-against-a-testnet). The app's library, the app's APKs and the iOS framework never
-contain them: the crate compiles them only for an Android target with the feature on, and `check-libs` and
-`check-apk` fail a library or APK that holds any of them (see above); the iOS build and the default bindings are what
+`../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only APKs that hold tests
+package: the adapter's instrumentation APK (`androidTest` source set), with the bindings of its own described here, the app's debug
+one, for [the account's testnet run](#the-account-against-a-testnet), and the `shrunk` build, which holds that one's tests
+([The features under R8](#the-features-under-r8)). The app's library, its other APKs and the iOS framework never
+contain them: the crate compiles them only for an Android target with the feature on, `check-libs` fails a library that holds any of them,
+`check-apk`, which CI runs on the debug and the minified APK, an APK that does (see above), and `check<Variant>SyntheticFeed` every build
+but `shrunk` that names the test library; the iOS build and the default bindings are what
 they were without the feature.
 
 - `test_hooks_https_get(url, timeout_ms)`: one GET through the crate's TLS gate (the check `http_client()` makes) and a
@@ -621,7 +623,8 @@ recorded in the acceptance file.
 The journey tests are the debug build's: they need its synthetic feed and scripted accounts, and call the app by names R8 changes. So
 the `shrunk` build type compiles `src/debug/`, `src/synthetic/`, `src/androidTest/` and `src/androidTestDebug/` into the app and instruments
 itself, as `rust-adapter`'s test APK does. Release's R8, with release's rules, runs over all of it once: it sees each test as one more caller, and
-renames, inlines and removes the app's code around them. `ci-android-emulator.sh features` runs the tests its `FEATURE_TESTS` names.
+renames, inlines and removes the app's code around them. `ci-android-emulator.sh features` runs the tests its `FEATURE_TESTS` names,
+and fails unless exactly those, by the test sources, ran and passed: R8 could take a test out of the APK, and the runner would not miss it.
 
 `app/proguard-shrunk.pro` holds what release does not have: the test classes' names, constructors and JUnit-annotated members, the harness
 (`androidx.test`, JUnit, Hamcrest) and the native methods of the crate's test library. Not one rule names a class of the app or of a library it ships. If a

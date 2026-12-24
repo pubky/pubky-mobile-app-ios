@@ -141,29 +141,70 @@ class InstrumentTests(unittest.TestCase):
         )
 
 
-    def test_the_features_run_in_the_shrunk_build_by_names_that_exist(self) -> None:
-        completed, calls = self.run_script(
-            ["features", "app-shrunk.apk"],
-            f"instrumentation:{SHRUNK_APP}/{RUNNER} (target={SHRUNK_APP})",
-            "OK (100 tests)",
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(calls[0], "install -r -t app-shrunk.apk")
-        command, end = "shell am instrument -w -e class ", f" {SHRUNK_APP}/{RUNNER}"
-        self.assertTrue(calls[-1].startswith(command) and calls[-1].endswith(end), calls[-1])
-        names = calls[-1].removeprefix(command).removesuffix(end).split(",")
-        self.assertEqual(len(names), len(set(names)))
-        # The runner passes over a method that does not exist without a word.
-        for name in names:
-            with self.subTest(name):
-                test_class, _, method = name.partition("#")
-                found = [path for path in APP_SOURCES.glob(f"androidTest*/kotlin/{test_class.replace('.', '/')}.kt")]
-                self.assertEqual(len(found), 1)
-                self.assertRegex(found[0].read_text(), rf"@Test\n    fun {method or '.*'}\(")
-
-
 APP_SOURCES = SCRIPT.parent.parent / "android/app/src"
 TEST_TAGS = SCRIPT.parent.parent / "android/app/src/main/kotlin/app/pubky/ui/TestTags.kt"
+FEATURES_RUN = "shell am instrument -w -r -e class "
+
+
+def feature_tests() -> list[tuple[str, str]]:
+    """The class and method of every test the script's FEATURE_TESTS selects, by the test sources."""
+    names = re.search(r"^FEATURE_TESTS=\((.*?)^\)", SCRIPT.read_text(), re.S | re.M).group(1)
+    tests = []
+    for name in re.findall(r"^  (\w\S*)$", names, re.M):
+        test_class, _, method = f"app.pubky.{name}".partition("#")
+        (source,) = APP_SOURCES.glob(f"androidTest*/kotlin/{test_class.replace('.', '/')}.kt")
+        methods = re.findall(r"^    @Test\n    fun (\w+)\(", source.read_text(), re.M)
+        assert len(methods) == source.read_text().count("@Test\n"), f"a test of {test_class} is not read"
+        assert not method or method in methods, f"no test {name}"
+        tests += [(test_class, method)] if method else [(test_class, each) for each in methods]
+    return tests
+
+
+def raw_run(tests: list[tuple[str, str]], codes: dict[int, int] = {}, end: str = "INSTRUMENTATION_CODE: -1") -> str:
+    """What `am instrument -r` prints for `tests`, each ending with 0 or the code `codes` has at its place."""
+    printed = ""
+    for place, (test_class, method) in enumerate(tests):
+        status = f"INSTRUMENTATION_STATUS: class={test_class}\nINSTRUMENTATION_STATUS: test={method}\n"
+        printed += f"{status}INSTRUMENTATION_STATUS_CODE: 1\n"
+        # As some tests do, which is no result: a measurement, with a code that would be a pass.
+        printed += "INSTRUMENTATION_STATUS: measured=1\nINSTRUMENTATION_STATUS_CODE: 0\n"
+        printed += f"{status}INSTRUMENTATION_STATUS_CODE: {codes.get(place, 0)}\n"
+    return f"{printed}INSTRUMENTATION_RESULT: stream=\n\nOK ({len(tests)} tests)\n\n\n{end}"
+
+
+class FeaturesTests(unittest.TestCase):
+    def features(self, result: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        return InstrumentTests().run_script(["features", "app-shrunk.apk"], "", result)
+
+    def test_the_selected_tests_run_in_the_shrunk_build(self) -> None:
+        tests = feature_tests()
+        self.assertEqual(len(tests), len(set(tests)))
+        completed, calls = self.features(raw_run(tests))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(calls[0], "install -r -t app-shrunk.apk")
+        self.assertTrue(calls[1].startswith(FEATURES_RUN) and calls[1].endswith(f" {SHRUNK_APP}/{RUNNER}"), calls[1])
+
+    def test_only_exactly_the_selected_tests_passing_is_a_pass(self) -> None:
+        tests = feature_tests()
+        for what, result in {
+            "one test alone, and OK": raw_run(tests[:1]),
+            "one test missing, and OK": raw_run(tests[:-1]),
+            "one test twice in place of another": raw_run([*tests[:-1], tests[0]]),
+            "a test nobody selected": raw_run([*tests, ("app.pubky.Other", "test")]),
+            "failed": raw_run(tests, {0: -2}),
+            "ignored": raw_run(tests, {0: -3}),
+            "gave up on an assumption": raw_run(tests, {len(tests) - 1: -4}),
+            "crashed after them": raw_run(tests, end="INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0"),
+            "never ended": raw_run(tests, end=""),
+            "nothing ran": raw_run([]),
+            "no output": "",
+        }.items():
+            with self.subTest(what):
+                completed, _ = self.features(result)
+                self.assertEqual(completed.returncode, 1)
+                self.assertRegex(completed.stderr, "not exactly the selected tests ran and passed|the run did not end well")
+
+
 # Stands in for adb at a launch: the app runs, and $FAKE_WINDOW is on the screen.
 FAKE_LAUNCH_ADB = """#!/usr/bin/env bash
 case "$*" in
