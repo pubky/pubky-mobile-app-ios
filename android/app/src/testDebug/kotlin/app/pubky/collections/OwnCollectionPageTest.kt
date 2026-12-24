@@ -78,7 +78,8 @@ class OwnCollectionPageTest {
 
         val loaded = page.state.value
         assertEquals(LoadPhase.Loaded, loaded.itemsPhase)
-        assertEquals(listOf(post.id), own.collections.items(checkNotNull(loaded.post), loaded.items, kept = null).map { it.id })
+        val shown = own.deleted.visible(own.collections.items(checkNotNull(loaded.post), loaded.items, kept = null))
+        assertEquals(listOf(post.id), shown.map { it.id })
         scope.cancel()
     }
 }
