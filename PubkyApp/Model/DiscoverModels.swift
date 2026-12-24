@@ -500,16 +500,17 @@ final class NotificationsModel {
             guard !isLoadingMore, !reachedEnd, case .loaded = phase, let oldest = items.last?.timestamp else { return }
             isLoadingMore = true
             pagingError = nil
-            let grew = await Task { await self.fetchPage(before: oldest) }.value
+            let grew = await Task { await self.fetchPage(from: oldest) }.value
             guard grew else { return }
         } while typeFilter != nil && visible.count == shown && !reachedEnd && !Task.isCancelled
     }
 
-    /// Whether the list grew.
-    private func fetchPage(before oldest: NexusTimestamp) async -> Bool {
+    /// Whether the list grew. Asks from the oldest one's own time: others of that millisecond may not have fitted on the
+    /// page before. What is listed already comes again and is dropped.
+    private func fetchPage(from oldest: NexusTimestamp) async -> Bool {
         defer { isLoadingMore = false }
         do {
-            let more = try await repository.fetchNotifications(pubky, before: oldest)
+            let more = try await repository.fetchNotifications(pubky, start: oldest)
             let known = Set(items.map(\.id))
             let fresh = more.filter { !known.contains($0.id) }
             items.append(contentsOf: fresh)

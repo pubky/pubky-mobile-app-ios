@@ -427,10 +427,10 @@ struct NexusRepository: Sendable {
         await cache.localFirst([NexusNotification].self, key: Key.notifications(pubky), ttl: NexusPolicy.hotTTL)
     }
 
-    /// Newest page, cached; `before` pages older and is not cached.
-    func fetchNotifications(_ pubky: String, before: NexusTimestamp? = nil) async throws(NexusError) -> [NexusNotification] {
-        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, end: before.map { $0 - 1 })).uniqued(by: \.id)
-        if before == nil { await cache.write(items, key: Key.notifications(pubky)) }
+    /// Newest page, cached; `start` pages older, from that timestamp on (itself included), and is not cached.
+    func fetchNotifications(_ pubky: String, start: NexusTimestamp? = nil) async throws(NexusError) -> [NexusNotification] {
+        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, start: start)).uniqued(by: \.id)
+        if start == nil { await cache.write(items, key: Key.notifications(pubky)) }
         return items
     }
 

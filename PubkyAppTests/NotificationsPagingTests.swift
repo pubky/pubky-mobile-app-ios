@@ -5,16 +5,19 @@ import Testing
 private let viewer = SDKFixtures.pubky
 private let author = NexusFixtures.author
 
-/// A notification stream with `total` entries, newest first, `perPage` per request, served by the `end` cursor
-/// like Nexus does. `type(index)` picks each entry's type.
+/// A notification stream with `total` entries, newest first, `perPage` per request, served like Nexus does:
+/// `start` is the newest timestamp to return and `end` the oldest, both included, so `end` alone gives the newest page
+/// again. `type(index)` picks each entry's type, `time(index)` its timestamp.
 private final class NotificationStream: @unchecked Sendable {
     let total: Int
     private let type: @Sendable (Int) -> String
+    private let time: @Sendable (Int) -> Int64
     private let followedBy: String
 
-    init(total: Int, type: @escaping @Sendable (Int) -> String = { _ in "follow" }, followedBy: String = author) {
+    init(total: Int, type: @escaping @Sendable (Int) -> String = { _ in "follow" }, time: @escaping @Sendable (Int) -> Int64 = { NotificationStream.timestamp($0) }, followedBy: String = author) {
         self.total = total
         self.type = type
+        self.time = time
         self.followedBy = followedBy
     }
 
@@ -23,13 +26,13 @@ private final class NotificationStream: @unchecked Sendable {
     private func entry(_ index: Int) -> [String: Any] {
         let kind = type(index)
         switch kind {
-        case "follow": return ["timestamp": Self.timestamp(index), "body": ["type": kind, "followed_by": followedBy]]
-        default: return ["timestamp": Self.timestamp(index), "body": ["type": kind, "mentioned_by": author, "post_uri": "pubky://\(viewer)/pub/pubky.app/posts/P\(index)", "post_kind": "short"]]
+        case "follow": return ["timestamp": time(index), "body": ["type": kind, "followed_by": followedBy]]
+        default: return ["timestamp": time(index), "body": ["type": kind, "mentioned_by": author, "post_uri": "pubky://\(viewer)/pub/pubky.app/posts/P\(index)", "post_kind": "short"]]
         }
     }
 
-    func page(end: Int64?) -> Data {
-        let rows = (0..<total).filter { end == nil || Self.timestamp($0) <= end! }.prefix(NexusPolicy.notificationsPerPage)
+    func page(start: Int64?, end: Int64?) -> Data {
+        let rows = (0..<total).filter { time($0) <= start ?? .max && time($0) >= end ?? .min }.prefix(NexusPolicy.notificationsPerPage)
         return NexusFixtures.data(rows.map(entry))
     }
 
@@ -37,10 +40,13 @@ private final class NotificationStream: @unchecked Sendable {
         let base = NexusFixtures.responder()
         return { request in
             guard let url = request.url, url.path.hasSuffix("/notifications") else { return base(request) }
-            let end = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "end" }?.value.flatMap(Int64.init)
-            return .http(status: 200, body: self.page(end: end))
+            return .http(status: 200, body: self.page(start: timestampParameter(request, "start"), end: timestampParameter(request, "end")))
         }
     }
+}
+
+private func timestampParameter(_ request: URLRequest, _ name: String) -> Int64? {
+    request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == name }?.value.flatMap { Int64($0) }
 }
 
 private func notificationRequests(_ http: FakeHTTPClient) -> Int {
@@ -71,6 +77,35 @@ private func makeModel(_ http: FakeHTTPClient) -> NotificationsModel {
 struct NotificationsPagingTests {
     private let perPage = NexusPolicy.notificationsPerPage
 
+    /// What `pages` pages list: each one after the first starts with the last one listed.
+    private func listed(pages: Int) -> Int { pages * perPage - (pages - 1) }
+
+    @Test func pagingReachesTheEndWithEachNotificationOnceAndInOrder() async {
+        let total = 3 * perPage + 5
+        let http = FakeHTTPClient(NotificationStream(total: total).responder())
+        let model = makeModel(http)
+        await model.onAppear()
+        for _ in 0..<10 { await model.loadMore() }
+
+        #expect(model.items.map(\.timestamp) == (0..<total).map(NotificationStream.timestamp))
+        #expect(model.reachedEnd)
+        #expect(model.pagingError == nil)
+        #expect(notificationRequests(http) == 4, "one request a page, none after the end")
+    }
+
+    @Test func notificationsOfOneMillisecondAcrossAPageBoundaryAreAllListed() async {
+        // Five share a time: two end the first page, three did not fit on it.
+        let total = 2 * perPage
+        let tied = (perPage - 2)...(perPage + 2)
+        let stream = NotificationStream(total: total, type: { _ in "mention" }, time: { NotificationStream.timestamp(tied.contains($0) ? tied.lowerBound : $0) })
+        let model = makeModel(FakeHTTPClient(stream.responder()))
+        await model.onAppear()
+        for _ in 0..<10 { await model.loadMore() }
+
+        #expect(model.items.map(\.body.postURI) == (0..<total).map { "pubky://\(viewer)/pub/pubky.app/posts/P\($0)" }, "none skipped, none twice")
+        #expect(model.reachedEnd)
+    }
+
     @Test func onlyTheLastVisibleRowPages() async {
         let http = FakeHTTPClient(NotificationStream(total: 3 * perPage).responder())
         let model = makeModel(http)
@@ -84,7 +119,7 @@ struct NotificationsPagingTests {
 
         await model.loadMoreIfNeeded(currentItem: model.items[model.items.count - 1])
         #expect(notificationRequests(http) == 2)
-        #expect(model.items.count == 2 * perPage)
+        #expect(model.items.count == listed(pages: 2))
         #expect(!model.reachedEnd)
     }
 
@@ -105,7 +140,7 @@ struct NotificationsPagingTests {
 
         await model.loadMoreIfNeeded(currentItem: lastVisible)
         #expect(notificationRequests(http) == 2, "the last visible row does, so a filtered list keeps going")
-        #expect(model.items.count == 2 * perPage)
+        #expect(model.items.count == listed(pages: 2))
         #expect(model.visible.count == model.items.filter { $0.body.type == "follow" }.count)
     }
 
@@ -133,7 +168,7 @@ struct NotificationsPagingTests {
 
         await model.fillVisibleRows()
         #expect(model.visible.count == 1)
-        #expect(model.items.count == 3 * perPage)
+        #expect(model.items.count == listed(pages: 3))
         #expect(notificationRequests(http) == 3)
 
         await model.fillVisibleRows()
@@ -151,7 +186,7 @@ struct NotificationsPagingTests {
         #expect(model.reachedEnd)
         #expect(model.items.count == 3 * perPage)
         let requests = notificationRequests(http)
-        #expect(requests == 4, "three pages and the empty one that ends the stream")
+        #expect(requests == 4, "three full pages and the short one that ends the stream")
 
         await model.fillVisibleRows()
         #expect(notificationRequests(http) == requests, "the end is final")
@@ -193,7 +228,7 @@ struct NotificationsPagingTests {
         #expect(notificationRequests(http) == requests, "nothing more is requested once the stream ended")
     }
 
-    @Test func anEmptyPageAfterAFullOneEndsPagingToo() async {
+    @Test func aPageWithNothingNewAfterTheLastOneEndsPagingToo() async {
         let http = FakeHTTPClient(NotificationStream(total: perPage).responder())
         let model = makeModel(http)
         await model.onAppear()
@@ -217,7 +252,7 @@ struct NotificationsPagingTests {
         http.release()
         await rowTask.value
 
-        #expect(model.items.count == 2 * perPage, "the page still landed")
+        #expect(model.items.count == listed(pages: 2), "the page still landed")
         #expect(!model.reachedEnd, "a cancelled row is not the end of the stream")
         #expect(!model.isLoadingMore)
     }
@@ -231,7 +266,7 @@ struct NotificationsPagingTests {
 
         await model.loadMore()
         await model.loadMore()
-        #expect(model.items.count == 3 * perPage)
+        #expect(model.items.count == listed(pages: 3))
         #expect(actorRequests(http) == 1, "every page shows the same actor: no further request")
     }
 
@@ -254,7 +289,7 @@ struct NotificationsPagingTests {
         await model.loadMore()
         await model.loadMore()
         #expect(actorRequests(http) == 1)
-        #expect(model.items.count == 3 * perPage)
+        #expect(model.items.count == listed(pages: 3))
     }
 
     @Test func actorsAreLoadedForTheRowsTheFilterShowsAndLaterForTheOthers() async {
