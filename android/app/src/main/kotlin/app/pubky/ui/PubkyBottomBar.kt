@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -19,11 +18,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -67,7 +71,9 @@ fun PubkyBottomBar(
         BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
             val labels = fittingLabels(TopLevelDestination.entries.map { stringResource(it.labelRes) }, constraints.maxWidth)
             Row(
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = BAR_MIN_HEIGHT).selectableGroup(),
+                // Said outright: `selectableGroup` counts an item's place among its layout siblings, and in a row of its own each is the first.
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = BAR_MIN_HEIGHT)
+                    .semantics { collectionInfo = CollectionInfo(rowCount = 1, columnCount = TopLevelDestination.entries.size) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val colors = NavigationBarItemDefaults.colors(
@@ -97,7 +103,10 @@ fun PubkyBottomBar(
                                 )
                             },
                             colors = colors,
-                            modifier = Modifier.testTag(destination.tabTag).semantics { if (spoken != null) contentDescription = spoken },
+                            modifier = Modifier.testTag(destination.tabTag).semantics {
+                                collectionItemInfo = CollectionItemInfo(rowIndex = 0, rowSpan = 1, columnIndex = index, columnSpan = 1)
+                                if (spoken != null) contentDescription = spoken
+                            },
                         )
                     }
                 }
@@ -108,6 +117,7 @@ fun PubkyBottomBar(
 
 @Composable
 private fun DestinationIcon(destination: TopLevelDestination, badge: Int) = BadgedBox(
+    modifier = Modifier.leavingRoomForThePill(),
     badge = {
         if (badge > 0) {
             Badge(containerColor = PubkyColors.Brand, contentColor = PubkyColors.Background) {
@@ -116,6 +126,18 @@ private fun DestinationIcon(destination: TopLevelDestination, badge: Int) = Badg
         }
     },
 ) { Icon(painter = painterResource(destination.iconRes), contentDescription = null) }
+
+/**
+ * Material makes the selected item's pill [PILL_PADDING] wider than its icon at each side, also in an item narrower than that, and the
+ * first and the last item's then goes past the edge of the screen. There the icon takes less width than it is drawn with, still in the
+ * middle, so the pill is as wide as the item. Where the pill fits, nothing changes.
+ */
+private fun Modifier.leavingRoomForThePill(): Modifier = layout { measurable, constraints ->
+    val icon = measurable.measure(constraints)
+    val room = if (constraints.hasBoundedWidth) constraints.maxWidth - (PILL_PADDING * 2).roundToPx() else icon.width
+    val width = icon.width.coerceAtMost(room).coerceAtLeast(0)
+    layout(width, icon.height) { icon.placeRelative((width - icon.width) / 2, 0) }
+}
 
 private const val MOST_IN_BADGE = 99
 
@@ -198,6 +220,9 @@ private fun between(least: List<Float>, wants: List<Float>, total: Float): List<
 private val BAR_MIN_HEIGHT = 80.dp
 
 private val TOUCH_TARGET = 48.dp
+
+/** `NavigationBarVerticalItemTokens`: (`ActiveIndicatorWidth` - `IconSize`) / 2. */
+private val PILL_PADDING = 16.dp
 
 /** Between two labels beside each other. */
 private val LABEL_GAP = Spacing.s2

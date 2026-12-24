@@ -68,6 +68,15 @@ data class PostMenuEntries(
     /** The viewer's own post, but no collection. */
     val canDelete: Boolean,
 ) {
+    /** iOS's `hint` of the button, after its name. As there, it says "text" also of a post that has none to copy. */
+    @get:StringRes
+    val spoken: Int
+        get() = when {
+            canEdit && canDelete -> R.string.post_a11y_menu_edit_delete
+            canDelete -> R.string.post_a11y_menu_delete
+            else -> R.string.post_a11y_menu_copy
+        }
+
     override fun toString(): String = "PostMenuEntries(<redacted>)"
 
     companion object {
@@ -108,10 +117,14 @@ internal fun rememberPostMenu(loaded: TimelinePost): PostMenu? {
     return remember(actions, loaded) { PostMenu(loaded, actions) }
 }
 
+/**
+ * The pill is no item of its own for TalkBack, so what it offers cannot be a hint or a click label: an action has only its label, which
+ * TalkBack reads out as it is. It is the button's name and then iOS's hint, for what the menu offers now.
+ */
 @Composable
 internal fun menuAction(menu: PostMenu?): List<CustomAccessibilityAction> {
-    val more = stringResource(R.string.post_menu_more)
-    return if (menu == null) emptyList() else listOf(CustomAccessibilityAction(more) { menu.isOpen = true; true })
+    if (menu == null) return emptyList()
+    return listOf(CustomAccessibilityAction(stringResource(menu.actions.menu(menu.post).spoken)) { menu.isOpen = true; true })
 }
 
 /**
