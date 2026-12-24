@@ -32,6 +32,9 @@ object TestTags {
     val HOME_PAGING_ERROR = HOME.pagingError
     val HOME_PAGING_RETRY = HOME.pagingRetry
 
+    /** The app's name in Home's top bar, a button there, and in Hot's. */
+    const val TOP_BAR_TITLE = "topBar.title"
+
     // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
     const val HOME_FILTERS_BUTTON = "home.filters"
     const val HOME_COMPOSE = "home.compose"

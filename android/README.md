@@ -824,7 +824,9 @@ and release builds show the app's name on Home, as before, until they get sign-i
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures. Where the viewer can write, [tags are chips](#tagging), the counts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)) and a
   ["More" menu](#the-more-menu-editing-and-deleting) stands beside them.
-- Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
+- The app's name in the top bar, where iOS has the logo, scrolls the list that is shown, a saved feed's too, to its first row, without a refresh. The scroll is animated over the last
+  three rows; from further down the list jumps to those first, so the way up takes no longer and asks for no page. A touch on the list stops it. Hot has the same bar, where the name does nothing, as on iOS.
+- Accessibility: Home's title and the empty state's are headings, and Home's title is a button too, "Scroll to top". Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
   (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open profile of …" for the author
@@ -1492,7 +1494,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus

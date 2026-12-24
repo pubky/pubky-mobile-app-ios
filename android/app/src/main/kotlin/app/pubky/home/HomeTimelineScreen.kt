@@ -1,6 +1,7 @@
 package app.pubky.home
 
 import androidx.activity.compose.ReportDrawn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,12 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
@@ -49,6 +54,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -86,6 +92,10 @@ import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -154,8 +164,10 @@ internal fun HomeTimelineHost(
     }
     var showsFilters by rememberSaveable { mutableStateOf(false) }
     val filtersButton = remember { FocusRequester() }
+    // iOS's `scrollToTopRequest`. Kept for nobody: a tap while no post is shown is not made up for later.
+    val toTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
-        HomeTopBar(openFilters = { showsFilters = true }, filtersButton)
+        HomeTopBar(openFilters = { showsFilters = true }, filtersButton, scrollToTop = { toTop.tryEmit(Unit) })
         FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, edit = savedFeeds?.takeIf { canEditFeeds }?.let { it::edit }, holder::select)
         Box(Modifier.fillMaxSize()) {
             TimelineList(
@@ -168,6 +180,7 @@ internal fun HomeTimelineHost(
                 openProfile = openProfile,
                 // The end of what scrolls comes clear of the "+".
                 endSpace = if (compose != null) COMPOSE_BUTTON + Spacing.s3 else 0.dp,
+                toTop = toTop,
             )
             if (compose != null) ComposeButton(compose, Modifier.align(Alignment.BottomEnd).padding(end = Spacing.s3))
         }
@@ -186,9 +199,16 @@ internal fun HomeTimelineHost(
 /**
  * iOS's navbar: the filters button, then the app's name, which stands in for the logo and names the screen for TalkBack's
  * headings. The discovery button on the other side comes with its drawer. Hot has the same bar.
+ *
+ * With [scrollToTop] the name is a button, as the logo is on iOS's Home; Hot's logo is none.
  */
 @Composable
-internal fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester, buttonTag: String = TestTags.HOME_FILTERS_BUTTON) {
+internal fun HomeTopBar(
+    openFilters: () -> Unit,
+    filtersButton: FocusRequester,
+    buttonTag: String = TestTags.HOME_FILTERS_BUTTON,
+    scrollToTop: (() -> Unit)? = null,
+) {
     val opens = stringResource(R.string.home_filters_open)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
         IconButton(
@@ -206,10 +226,24 @@ internal fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester, 
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
             // The button's width on the other side too, so the name is centred on the screen.
-            modifier = Modifier.weight(1f).padding(end = 48.dp).padding(vertical = Spacing.s3).semantics { heading() },
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 48.dp)
+                .then(if (scrollToTop != null) Modifier.titleButton(scrollToTop) else Modifier)
+                .padding(vertical = Spacing.s3)
+                .testTag(TestTags.TOP_BAR_TITLE)
+                .semantics { heading() },
         )
     }
 }
+
+/** As wide as the name and a little more, so that a touch beside it does nothing. */
+@Composable
+private fun Modifier.titleButton(scrollToTop: () -> Unit): Modifier = wrapContentWidth()
+    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+    .clip(CircleShape)
+    .clickable(onClickLabel = stringResource(R.string.home_title_scroll_to_top), role = Role.Button, onClick = scrollToTop)
+    .padding(horizontal = Spacing.s3)
 
 /** Where none can be read there are none. */
 private val NO_FEEDS = SavedFeedsState(phase = SavedFeedsState.Phase.LOADED)
@@ -240,13 +274,15 @@ internal fun TimelineList(
     openProfile: (PostLink.Profile) -> Unit,
     /** Kept free under the end of what scrolls. */
     endSpace: Dp = 0.dp,
+    /** Each scrolls the posts, when there are any, to their top. */
+    toTop: Flow<Unit>? = null,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     LaunchedEffect(holder) { holder.onAppear() }
     // Another filter's list starts from its own top, with nothing of the one before it: no position, no pull. Keyed by a
     // string because a filter's hash differs between processes, and the key is part of where the position is saved.
     key(state.filter.cacheKeyComponent) {
-        ShownList(holder, state, viewer, tags, emptyTitle, emptyDetail, openPost, openProfile, endSpace)
+        ShownList(holder, state, viewer, tags, emptyTitle, emptyDetail, openPost, openProfile, endSpace, toTop)
     }
 }
 
@@ -262,6 +298,7 @@ private fun ShownList(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
     endSpace: Dp,
+    toTop: Flow<Unit>?,
 ) {
     val filter = state.filter
     val listState = rememberLazyListState()
@@ -311,7 +348,7 @@ private fun ShownList(
         LoadPhase.Idle, LoadPhase.Loading -> Loading(tags)
         is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags, endSpace) { holder.retry() }
         LoadPhase.Loaded -> when (val body = visible.body) {
-            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, onTop.firstOrNull()?.id, listState, viewer, tags, openPost, openProfile, endSpace)
+            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, onTop.firstOrNull()?.id, listState, viewer, tags, openPost, openProfile, endSpace, toTop)
             VisibleFeed.Body.Empty -> EmptyList(emptyTitle, emptyDetail, tags, endSpace)
             VisibleFeed.Body.AllMuted -> EmptyList(emptyTitle, stringResource(R.string.home_empty_muted), tags, endSpace)
             is VisibleFeed.Body.PagingFailed -> FailedFirstLoad(body.error, tags, endSpace) { holder.loadMore() }
@@ -334,6 +371,7 @@ private fun PostList(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
     endSpace: Dp,
+    toTop: Flow<Unit>?,
 ) {
     // A new list, a post of the viewer's own, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
     // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
@@ -352,6 +390,8 @@ private fun PostList(
 
     val loadMore: () -> Unit = { holder.loadMore() }
     LoadMoreAtEnd(listState, state.generation, posts.lastOrNull()?.id, state.consumed, loadMore)
+    // The latest alone, each in a job of its own: the reader's finger ends the scroll, not the wait for the next tap.
+    LaunchedEffect(listState, toTop) { toTop?.collectLatest { listState.animateToTop() } }
 
     // Only a list with posts gets here: what a launch's time to full display is measured to.
     ReportDrawn()
@@ -386,6 +426,17 @@ private fun PostList(
         }
     }
 }
+
+/**
+ * To the first row, animated over the last rows only. Compose's own animation would go through up to a hundred on the way, and ask for their
+ * pictures.
+ */
+private suspend fun LazyListState.animateToTop() {
+    if (firstVisibleItemIndex > ROWS_ANIMATED) scrollToItem(ROWS_ANIMATED)
+    animateScrollToItem(0)
+}
+
+private const val ROWS_ANIMATED = 3
 
 /**
  * A list that can be pulled to [refresh], and the same refresh as an accessibility action for [list] to offer: pulling is
