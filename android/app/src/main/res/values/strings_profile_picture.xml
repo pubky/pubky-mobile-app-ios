@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A profile's picture and the enlarged one it opens (app.pubky.profile.EnlargedAvatar): what the iPhone app's `UserProfileView` and `AvatarZoomView` say. -->
 <resources>
-    <string name="profile_a11y_open_picture">Opens the picture</string>
+    <string name="profile_a11y_open_picture">open the picture</string>
     <!-- With the person's name. -->
     <string name="profile_a11y_picture_enlarged">%1$s\'s avatar enlarged</string>
 </resources>
