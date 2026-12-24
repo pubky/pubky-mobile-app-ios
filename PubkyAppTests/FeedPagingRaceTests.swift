@@ -393,12 +393,12 @@ struct PagingErrorTests {
         let olderRequests = OSAllocatedUnfairLock(initialState: 0)
         let http = FakeHTTPClient { request in
             guard request.url?.path.hasSuffix("/notifications") == true else { return NexusFixtures.responder()(request) }
-            guard request.url?.query?.contains("end=") == true else { return .http(status: 200, body: notificationsPage(0..<per)) }
+            guard request.url?.query?.contains("start=") == true else { return .http(status: 200, body: notificationsPage(0..<per)) }
             let count = olderRequests.withLock { value -> Int in
                 value += 1
                 return value
             }
-            return count == 1 ? .failure : .http(status: 200, body: notificationsPage(per..<(2 * per)))
+            return count == 1 ? .failure : .http(status: 200, body: notificationsPage((per - 1)..<(2 * per - 1)))
         }
         let model = notificationsModel(http)
         await model.onAppear()
@@ -409,7 +409,7 @@ struct PagingErrorTests {
 
         await model.loadMore()
         #expect(model.pagingError == nil)
-        #expect(model.items.count == 2 * per)
+        #expect(model.items.count == 2 * per - 1, "the page starts with the last one listed")
     }
 
     /// Under a type filter `loadMore` keeps asking until a row it shows lands; a page that brings nothing new would
@@ -435,7 +435,7 @@ struct PagingErrorTests {
         let per = NexusPolicy.notificationsPerPage
         let http = FakeHTTPClient { request in
             guard request.url?.path.hasSuffix("/notifications") == true else { return NexusFixtures.responder()(request) }
-            return request.url?.query?.contains("end=") == true ? .failure : .http(status: 200, body: notificationsPage(0..<per))
+            return request.url?.query?.contains("start=") == true ? .failure : .http(status: 200, body: notificationsPage(0..<per))
         }
         let model = notificationsModel(http)
         await model.onAppear()

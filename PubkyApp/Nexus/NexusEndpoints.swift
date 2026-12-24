@@ -208,10 +208,11 @@ struct NexusEndpoints: Sendable {
 
     // MARK: Notifications
 
-    /// `v1/user/{id}/notifications?limit=…&end=…` (descending by timestamp; `end` pages older).
-    func notifications(_ pubky: String, limit: Int, end: NexusTimestamp? = nil) -> URL {
+    /// `v1/user/{id}/notifications?limit=…&start=…` (descending by timestamp; `start` pages older: it is the newest
+    /// timestamp to return, itself included. `end` is the oldest, which Nexus answers with the newest page again).
+    func notifications(_ pubky: String, limit: Int, start: NexusTimestamp? = nil) -> URL {
         var items = [URLQueryItem(name: "limit", value: String(limit))]
-        if let end { items.append(URLQueryItem(name: "end", value: String(end))) }
+        if let start { items.append(URLQueryItem(name: "start", value: String(start))) }
         return nexus("v1/user/\(pubky)/notifications", query: items)
     }
 

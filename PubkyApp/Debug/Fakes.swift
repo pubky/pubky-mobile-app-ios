@@ -1457,7 +1457,7 @@ enum NexusFixtures {
                 return .http(status: 200, body: data([author, "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy"]))
             }
             if path.hasSuffix("/notifications") {
-                if param("end") != nil { return .http(status: 200, body: data([])) }
+                if param("start") != nil { return .http(status: 200, body: data([])) }
                 return .http(status: 200, body: data(notificationsJSON))
             }
             if path.contains("/v1/search/tags/by_prefix/") {
