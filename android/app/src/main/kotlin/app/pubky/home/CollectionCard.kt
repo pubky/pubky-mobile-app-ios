@@ -32,6 +32,7 @@ import app.pubky.R
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.CollectionContent
+import app.pubky.posttext.PostLink
 import app.pubky.ui.Avatar
 import app.pubky.ui.PicturePhase
 import app.pubky.ui.TestTags
@@ -44,9 +45,22 @@ import app.pubky.ui.theme.Spacing
  * owner's picture, its age, its description and its tags, over its cover when it has one that may be shown ([PostCovers]).
  * A tap on the owner's picture runs [openOwner]; like every control inside a card it has no semantics, and the card offers it as
  * an action. What a tap anywhere else does is for whatever holds this to say.
+ *
+ * With [tagging] the tags are the chips or the panel of any card ([PostTags]), else labels. [isHero] is the collection on its own page, where
+ * the chips stay on one row, which scrolls.
  */
 @Composable
-internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, now: Long, openOwner: (() -> Unit)?, modifier: Modifier = Modifier, actions: (@Composable () -> Unit)? = null) {
+internal fun CollectionCard(
+    collection: CollectionContent,
+    post: TimelinePost,
+    now: Long,
+    openOwner: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    tagging: PostTagging? = null,
+    openProfile: ((PostLink.Profile) -> Unit)? = null,
+    isHero: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
+) {
     val urls = LocalPictures.current?.urls
     val cover = remember(collection, urls) { urls?.let { PostCovers(it).collection(collection) } }
     val count = collection.items.size
@@ -81,7 +95,7 @@ internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, n
             if (reflows) Age(post.details.indexedAt, now, iconSize = 16)
             val description = collection.description
             if (!description.isNullOrEmpty()) Text(description, style = BodyStyle, color = PubkyColors.SecondaryForeground)
-            if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
+            PostTags(post, tagging, openProfile, isSingleRow = isHero)
             actions?.invoke()
         }
     }

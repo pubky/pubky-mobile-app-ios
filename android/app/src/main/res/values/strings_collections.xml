@@ -21,6 +21,11 @@
     <string name="collection_followed">You are now following this collection.</string>
     <string name="collection_unfollowed">You\'ve unfollowed this collection</string>
 
+    <!-- What TalkBack is offered on its card, in the words a post has. -->
+    <string name="collection_a11y_show_tags">Show this collection\'s tags</string>
+    <string name="collection_a11y_hide_tags">Hide this collection\'s tags</string>
+    <string name="collection_a11y_tag_list">This collection\'s tags</string>
+
     <!-- The viewer's collections in the "Save post" sheet, and what a press came to. -->
     <string name="collections_loading">Loading collections…</string>
     <string name="collections_load_failed">Failed to load collections.</string>
