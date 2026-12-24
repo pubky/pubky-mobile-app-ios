@@ -44,9 +44,8 @@ class DeletedPosts internal constructor(
         return entries.filterValues { !OwnPosts.isExpired(it.recordedAt, at) }
     }
 
-    /** Whether the viewer may delete [post]: their own, and not deleted yet. Collections come later. */
-    fun canDelete(post: TimelinePost): Boolean =
-        reader.isOpen && post.details.author == reader.viewer && post.details.kind != "collection" && !isDeleted(post)
+    /** Whether the viewer may delete [post]: their own, and not deleted yet. */
+    fun canDelete(post: TimelinePost): Boolean = reader.isOpen && post.details.author == reader.viewer && !isDeleted(post)
 
     /** Whether [post] is shown as deleted: Nexus says so, or the viewer has just done it. */
     fun isDeleted(post: TimelinePost): Boolean = post.isTombstone || post.id in current()

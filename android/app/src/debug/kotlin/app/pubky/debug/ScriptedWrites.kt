@@ -3,6 +3,7 @@ package app.pubky.debug
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.attachments.AttachmentTools
 import app.pubky.bookmarks.BookmarkService
+import app.pubky.collections.CollectionWriteService
 import app.pubky.compose.ComposeRules
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
@@ -109,6 +110,7 @@ class ScriptedWrites(
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
             bookmarkStore = BookmarkService(holder, login, objects),
+            collectionWrites = CollectionWriteService(holder, login, objects),
             support = support.service,
         )
     }

@@ -665,9 +665,10 @@ internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?,
             PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, act = pills.reply)
             PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, act = pills.repost)
             if (pills.save != null) {
-                val icon = if (pills.isSaved) R.drawable.ic_square_library else R.drawable.ic_library
-                val tint = if (pills.isSaved) PubkyColors.Brand else PubkyColors.MutedForeground
-                PostPill(icon, count = null, TestTags.POST_SAVE, if (pills.isSaved) stringResource(R.string.post_a11y_saved) else null, tint, pills.save)
+                val isHeld = pills.collections > 0
+                val icon = if (pills.isSaved || isHeld) R.drawable.ic_square_library else R.drawable.ic_library
+                val tint = if (pills.isSaved) PubkyColors.Brand else if (isHeld) PubkyColors.Foreground else PubkyColors.MutedForeground
+                PostPill(icon, pills.collections.takeIf { isHeld }, TestTags.POST_SAVE, if (pills.isSaved) stringResource(R.string.post_a11y_saved) else null, tint, pills.save)
             }
             if (menu != null) MorePill(menu, isCovered)
         }

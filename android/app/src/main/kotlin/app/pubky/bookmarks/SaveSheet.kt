@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -19,12 +20,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -36,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.collections.CollectionCuration
+import app.pubky.collections.CollectionTargets
 import app.pubky.compose.Banner
 import app.pubky.home.BodyStyle
 import app.pubky.home.CardShape
@@ -53,19 +58,26 @@ import kotlinx.coroutines.delay
  * opened it, so it survives a rotation and the card's list. Its own banner says what a press came to: the shell's would be behind it.
  */
 @Composable
-internal fun SaveSheet(bookmarks: Bookmarks) {
-    LaunchedEffect(bookmarks) { bookmarks.sync() }
+internal fun SaveSheet(bookmarks: Bookmarks, collections: CollectionCuration? = null) {
+    LaunchedEffect(bookmarks, collections) {
+        bookmarks.sync()
+        collections?.load()
+    }
     val post = bookmarks.sheet
+    LaunchedEffect(collections, post?.id) { if (post == null) collections?.sheetClosed() else collections?.sheetOpened(post) }
     // Stays drawn while the sheet slides away.
     var last by remember { mutableStateOf(post) }
     LaunchedEffect(post) { if (post != null) last = post }
-    ProfileSheet(isOpen = post != null, close = bookmarks::closeSheet) { (post ?: last)?.let { SaveTargets(it, bookmarks) } }
+    ProfileSheet(isOpen = post != null, close = bookmarks::closeSheet) { (post ?: last)?.let { SaveTargets(it, bookmarks, collections) } }
 }
 
 /** What the sheet holds. Split from it so a test can size it: a sheet is a window of its own and ignores a test's size. */
 @Composable
-internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks) {
-    Column(Modifier.fillMaxWidth().testTag(TestTags.SAVE_SHEET).padding(bottom = Spacing.s6)) {
+internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks, collections: CollectionCuration? = null) {
+    // Counted, as the room can change and be the same again before this is composed.
+    var resizes by remember { mutableIntStateOf(0) }
+    // Above the keyboard, which the name of a new collection brings up.
+    Column(Modifier.fillMaxWidth().testTag(TestTags.SAVE_SHEET).imePadding().padding(bottom = Spacing.s6)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = Spacing.s4, end = Spacing.s2, bottom = Spacing.s2)) {
             Text(stringResource(R.string.save_title), style = CardTitleStyle, color = PubkyColors.Foreground, modifier = Modifier.weight(1f).semantics { heading() })
             IconButton(onClick = bookmarks::closeSheet, modifier = Modifier.testTag(TestTags.SAVE_CLOSE)) {
@@ -74,7 +86,7 @@ internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks) {
         }
         Column(
             verticalArrangement = Arrangement.spacedBy(Spacing.s3),
-            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Spacing.s4),
+            modifier = Modifier.weight(1f, fill = false).onSizeChanged { resizes++ }.verticalScroll(rememberScrollState()).padding(horizontal = Spacing.s4),
         ) {
             SectionLabel(stringResource(R.string.save_section), Modifier.semantics { heading() })
             SaveTarget(
@@ -84,6 +96,7 @@ internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks) {
                 isBusy = bookmarks.isPending(post),
                 tag = TestTags.SAVE_BOOKMARKS,
             ) { bookmarks.toggle(post) }
+            if (collections != null) CollectionTargets(post, collections, resizes)
         }
         bookmarks.notice?.let { BookmarkBanner(it, { bookmarks.dismissNotice(it) }, Modifier.padding(top = Spacing.s3).testTag(TestTags.SAVE_NOTICE)) }
     }
@@ -91,7 +104,7 @@ internal fun SaveTargets(post: TimelinePost, bookmarks: Bookmarks) {
 
 /** Somewhere a post can be saved: a check when it is there, a spinner while that changes. */
 @Composable
-private fun SaveTarget(@DrawableRes icon: Int, title: String, isSaved: Boolean, isBusy: Boolean, tag: String, toggle: () -> Unit) {
+internal fun SaveTarget(@DrawableRes icon: Int, title: String, isSaved: Boolean, isBusy: Boolean, tag: String, toggle: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s3),

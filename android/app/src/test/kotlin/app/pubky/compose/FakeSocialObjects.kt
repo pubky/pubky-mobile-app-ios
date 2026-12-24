@@ -2,6 +2,7 @@ package app.pubky.compose
 
 import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.BookmarkObject
+import app.pubky.rustadapter.CollectionValue
 import app.pubky.rustadapter.FeedConfigValue
 import app.pubky.rustadapter.FeedObject
 import app.pubky.rustadapter.FollowObject
@@ -99,6 +100,12 @@ internal class FakeSocialObjects : SocialObjects {
 
     private fun version(author: String, id: String, json: JsonObject, editId: String = id) =
         PostVersion(id, editId, postUrl(author, id), "${postUrl(author, id)}/$editId", json.toString())
+
+    // Their members are compared by address, which the made-up ones here are none: see `CollectionObjects`.
+    override fun createCollection(author: String, collection: CollectionValue): PostVersion = throw InvalidObjectException()
+
+    override fun editCollection(author: String, id: String, headEditId: String, storedJson: String, collection: CollectionValue): PostVersion =
+        throw InvalidObjectException()
 
     override fun createTag(author: String, target: String, label: String): TagObject =
         TagObject(tagUrl(author, target, label), """{"made":${++built}}""")

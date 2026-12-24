@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.bookmarks.LocalBookmarks
+import app.pubky.collections.DeleteCollection
 import app.pubky.collections.FollowCollection
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.compositeIdOf
@@ -129,7 +131,8 @@ internal fun PostDetailHost(
     val replies = own?.takeIf { loaded.repliesPhase == LoadPhase.Loaded }?.replies(holder.compositeId, loaded.replies) ?: loaded.replies
     val collection = loaded.post?.let { collectionOf((own?.shown(it) ?: it).details, PostTextCache.shared) }
     val state = when {
-        collection != null -> loaded.listingItems(own?.deleted?.visible(loaded.items) ?: loaded.items)
+        // The post whose save sheet is open stays, as in every list.
+        collection != null -> loaded.listingItems(own?.let { it.deleted.visible(it.collections.items(checkNotNull(loaded.post), loaded.items, LocalBookmarks.current?.sheet?.id)) } ?: loaded.items)
         replies === loaded.replies -> loaded
         else -> loaded.copy(replies = replies)
     }
@@ -215,7 +218,10 @@ internal fun LazyListScope.thread(
                     ArticleTop(LocalOwnPosts.current?.shown(post) ?: post, article, now, openProfile)
                 } else {
                     PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true) {
-                        if (collection != null) FollowCollection(post, viewer)
+                        if (collection != null) {
+                            FollowCollection(post, viewer)
+                            DeleteCollection(post, collection.name, state.replies)
+                        }
                     }
                 }
             }

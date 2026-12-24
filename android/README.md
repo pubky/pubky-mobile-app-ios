@@ -37,8 +37,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
 - The viewer's bookmarks (`app.pubky.bookmarks`), in the debug build only, on the same synthetic data: saving a post from its card, and the list of
   what is saved, opened from Collections (see [Bookmarks](#bookmarks)).
-- The Collections destination (`app.pubky.collections`), in the debug build only, and a collection's own page with its posts and Follow (see
-  [Collections](#collections)).
+- The Collections destination (`app.pubky.collections`), in the debug build only, a collection's own page with its posts and Follow, and the
+  viewer's own collections made, filled and deleted (see [Collections](#collections)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -1393,7 +1393,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2388,8 +2388,8 @@ and for TalkBack an action of the card. The action's label is the button's name 
 undoes it; it is there also when that original is gone. A deleted post and a collection's card have none.
 
 - **What it offers** is `PostMenuEntries`, iOS's `PostMenuActions`: the link on pubky.app; the text, unless the post has none or its content is an
-  article's or a collection's envelope; and on the viewer's own posts "Edit post" and "Delete post". A collection can be neither edited nor
-  deleted. A locked post cannot be edited, as the edit would drop its lock, nor a repost whose original is not loaded. The cache has kept `lock` since
+  article's or a collection's envelope; and on the viewer's own posts "Edit post" and "Delete post". A collection has neither: it is deleted
+  from [its own page](#collections). A locked post cannot be edited, as the edit would drop its lock, nor a repost whose original is not loaded. The cache has kept `lock` since
   its first format, so no copy in it lacks one. On somebody else's post, of any
   kind, "Report post" opens [its form](#reporting-a-post), where there is a support desk to send it to.
 - **After a copy** the pill shows a check for a moment, and accessibility services are told (`Announcer`). The text of a covered post is marked as
@@ -2546,8 +2546,8 @@ Tests: `OwnTagsTest`, `DeletedPostsTest`, `ComposerModelTest`, `ProfileViewModel
 ### Bookmarks
 
 A post is saved from the last pill of its card, which opens the "Save post" sheet, and found again under Collections, in Bookmarks: iOS's `BookmarkModel`,
-`PostSaveSheet`, `BookmarksCard` and `BookmarksScreen`, with their words. The sheet has its Bookmarks row; the viewer's collections, the rows below it on iOS,
-come in a later slice. A shell that cannot write has no pill, and its Collections stays "Coming soon".
+`PostSaveSheet`, `BookmarksCard` and `BookmarksScreen`, with their words. Below its Bookmarks row the sheet has the viewer's
+[collections](#collections). A shell that cannot write has no pill, and its Collections stays "Coming soon".
 
 - **Bookmarks are private.** They are read and written only through the signed-in session, under `/priv/social/v1/bookmarks/`, and Nexus is never asked for a list of
   them. The app reads the whole directory, turns it into addresses and asks Nexus for those posts by id (`NexusRepository.fetchBookmarked`), newest post first, ten to a
@@ -2584,7 +2584,8 @@ and `CardActionsJourneyTest` (CI's emulator).
 ### Collections
 
 The Collections destination, a collection's own page and Follow: iOS's `CollectionsView`, the collection's part of `PostDetailView`, and `CollectionHeroActions`, with
-their words. Creating, changing and deleting a collection come in a later slice, so there is no New Collection and no Delete.
+their words; and what the viewer does to their own: `LocalCollectionsModel` and `CollectionWriteService`. The New Collection form of the destination, with a description, a layout and a
+cover, comes in a later slice; until then a collection is made in the "Save post" sheet. As on iOS its name, description, cover, layout and order cannot be changed.
 
 - **The destination** has three sections, each a list of its own with Home's holder and paging rules: My Collections, under the [Bookmarks](#bookmarks) card and with the
   viewer's picture; Followed Collections, the bookmarks that are collections; and Discover Collections, everybody's by popularity. A section loads, fails and shows ten more
@@ -2596,12 +2597,29 @@ their words. Creating, changing and deleting a collection come in a later slice,
 - **Follow** is in the card on that page, for somebody else's collection. Following is saving it as a bookmark, so all of [Bookmarks](#bookmarks) holds for it, privacy
   included. The app's banner says how it ended, also when the page has been left.
 
+- **The "Save post" sheet** lists the viewer's collections under Bookmarks: a check box each, "Load more" while Nexus has more, and what went wrong when they cannot be loaded;
+  each opening asks again until they are there. The field under them makes a collection of that name, shown as Cards, that holds the post. What was typed survives a rotation
+  and goes with the sheet.
+- **A change of the members** (`CollectionWriteService.setMembership`) reads the newest version from the homeserver first, whatever Nexus or the app knows, and stores the next one
+  with that member put in front or taken out. Everything else stays as it was read: what another client put in meanwhile, notes, a lock, and fields the app does not know. When
+  the homeserver has the change already nothing is sent. A post is the same one under its 0.x and its v1 address. The specs' limits (`CollectionRules`: 100 members, a name of
+  100 characters) are the crate's.
+- **One write at a time.** All of a login's writes to collections, a deletion too, wait for the one before (`CollectionCuration`): of two at once, one would store the collection
+  without what the other put in, and one still on its way would bring a deleted collection back. A row shows its spinner meanwhile and switches once the homeserver has it.
+- **`OwnCollections`**, part of `OwnPosts`, is what was accepted, for the rest of the login: what each collection holds, on every card, list and page; those made and deleted; and
+  for five minutes after a press how many collections hold a post, then Nexus's count again. A post taken out stays on the collection's page until its sheet closes.
+- **The pill** of a card is iOS's: brand-coloured when the post is bookmarked or in a collection of the viewer's, plain when only others' hold it, with how many do. TalkBack reads
+  "Save post (3)" and "Saved".
+- **Delete** is in the card on the page of the viewer's own collection and asks first. The page closes when the deletion begins; a refused one brings the collection back and the
+  app's banner says so. Its cover stays on the homeserver, as on iOS.
+
 Where it departs from iOS: when a collection's refreshed post names other posts than the cached one did, they are asked for at once, where iOS shows the cached ones until
-they are stale. A failure of a section is read out by TalkBack.
+they are stale. A failure of a section is read out by TalkBack. A write whose login has ended changes nothing, and what still waited for its turn is not sent.
 
-Where nothing can be written there is no Follow, and Collections stays "Coming soon".
+Where nothing can be written there is no Follow and no Delete, and Collections stays "Coming soon".
 
-Tests: `CollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and `CollectionsJourneyTest` (CI's emulator).
+Tests: `CollectionRulesTest`, `CollectionCurationTest`, `CollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
+`SocialObjectsContractTest`, `CollectionsJourneyTest` and `OwnCollectionJourneyTest` (CI's emulator).
 
 ### What Nexus does not know yet
 

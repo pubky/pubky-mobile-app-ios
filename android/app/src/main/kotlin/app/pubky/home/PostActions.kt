@@ -32,8 +32,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.pubky.R
 import app.pubky.bookmarks.LocalBookmarks
+import app.pubky.collections.LocalCollectionCuration
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composers
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.OwnPosts
 import app.pubky.compose.viewerDetails
 import app.pubky.nexus.NexusReader
@@ -121,7 +123,15 @@ class ComposerActions(
 val LocalPostActions = staticCompositionLocalOf<PostActions?> { null }
 
 /** What the pills of one card do. [save] opens the "Save post" sheet; null leaves its pill out. */
-internal class CardPills(val reply: () -> Unit, val repost: () -> Unit, val save: (() -> Unit)?, val isSaved: Boolean)
+internal class CardPills(
+    val reply: () -> Unit,
+    val repost: () -> Unit,
+    val save: (() -> Unit)?,
+    /** The viewer bookmarked the post, or a collection of theirs holds it. */
+    val isSaved: Boolean,
+    /** How many collections hold it, anyone's; 0 also where the viewer cannot change theirs. */
+    val collections: Long = 0,
+)
 
 /**
  * For the card of [loaded], which has a post to answer; null where nothing can be written. What it saves is the card's own post, also when the
@@ -131,9 +141,11 @@ internal class CardPills(val reply: () -> Unit, val repost: () -> Unit, val save
 internal fun rememberCardPills(loaded: TimelinePost): CardPills? {
     val actions = LocalPostActions.current ?: return null
     val bookmarks = LocalBookmarks.current
-    val isSaved = bookmarks?.isSaved(loaded) == true
-    return remember(actions, loaded, bookmarks, isSaved) {
-        CardPills(reply = { actions.reply(loaded) }, repost = { actions.repost(loaded) }, save = bookmarks?.let { { it.openSheet(loaded) } }, isSaved)
+    val curation = LocalCollectionCuration.current
+    val isSaved = bookmarks?.isSaved(loaded) == true || curation?.isSaved(loaded) == true
+    val collections = if (curation == null) 0 else LocalOwnPosts.current?.collections?.count(loaded) ?: 0
+    return remember(actions, loaded, bookmarks, isSaved, collections) {
+        CardPills(reply = { actions.reply(loaded) }, repost = { actions.repost(loaded) }, save = bookmarks?.let { { it.openSheet(loaded) } }, isSaved, collections)
     }
 }
 
@@ -146,7 +158,8 @@ internal fun pillActions(pills: CardPills?, tagging: PostTagging?): List<CustomA
     val tags = tagging.actionLabel()
     val reply = stringResource(R.string.post_a11y_reply)
     val repost = stringResource(R.string.post_a11y_repost)
-    val save = stringResource(R.string.save_title)
+    val count = pills?.collections ?: 0
+    val save = if (count > 0) stringResource(R.string.post_a11y_save_count, count.toInt()) else stringResource(R.string.save_title)
     return buildList {
         if (tagging != null && tags != null) add(CustomAccessibilityAction(tags) { tagging.toggle(); true })
         if (pills != null) {

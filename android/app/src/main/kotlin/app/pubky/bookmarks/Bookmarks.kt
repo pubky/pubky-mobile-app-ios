@@ -176,6 +176,11 @@ class Bookmarks(
         told = null
     }
 
+    /** Says how a press on another row of the sheet of [post] ended, if that is still open. */
+    internal fun tell(post: TimelinePost, notice: BookmarkNotice) {
+        if (opened?.id == post.id) told = notice
+    }
+
     /** [shown] goes, unless a newer one has taken its place. */
     fun dismissNotice(shown: BookmarkNotice) {
         if (told == shown) told = null
@@ -227,7 +232,7 @@ class Bookmarks(
             }
             if (isAccepted) list(id, adds)
             if (follows) followTold = notice(adds, isAccepted, R.string.collection_followed, R.string.collection_unfollowed)
-            else if (opened?.id == id) told = notice(adds, isAccepted)
+            else tell(post, notice(adds, isAccepted))
             if (isAccepted) reader.forget(bookmarkKeys(id, reader.viewer))
         }
     }
