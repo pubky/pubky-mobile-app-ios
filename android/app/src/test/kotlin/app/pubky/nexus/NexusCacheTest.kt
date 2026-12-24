@@ -257,6 +257,33 @@ class NexusCacheTest {
     }
 
     @Test
+    fun aFieldAddedByALaterBuildIsIgnoredBesideTheValueAndInIt() = test {
+        val (cache, directory) = activeCache()
+        val pages = OffsetPage.serializer(String.serializer())
+        val page = OffsetPage(listOf("a"), returned = 2)
+        cache.write("k", pages, page, cache.epoch())
+        val file = entryFiles(directory).single()
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],").replaceFirst("\"value\":{", "\"value\":{\"later\":{},"))
+        assertEquals("both are in the file", 2, file.readText().split("later").size - 1)
+
+        val relaunched = cache(directory).also { it.activate(VIEWER) }
+        assertEquals(CacheEntry(page, now), relaunched.read("k", pages))
+    }
+
+    /** What an older build finds that was put over a newer one. */
+    @Test
+    fun filesOfALaterFormatAreWipedToo() = test {
+        val (cache, directory) = activeCache()
+        cache.put("k", listOf("a"))
+        File(directory, "owner").writeText("$VIEWER\n${NexusCache.FORMAT + 1}")
+
+        val older = cache(directory)
+        older.activate(VIEWER)
+        assertNull(older.get("k"))
+        assertEquals("nothing is left of them", 0, entryFiles(directory).size)
+    }
+
+    @Test
     fun anInterruptedWipeLeavesNothingReadableUnderTheNextOwner() = test {
         val (cache, directory) = activeCache()
         cache.put("k1", listOf("a"))

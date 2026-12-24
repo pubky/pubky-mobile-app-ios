@@ -48,6 +48,11 @@ class RecordCodingTest {
     }
 
     @Test
+    fun aFieldALaterBuildAddedToAPendingSignInIsIgnored() {
+        assertEquals(testPendingFlow, decodePending(PENDING_JSON.replaceFirst("{", "{\"later\":[1],")))
+    }
+
+    @Test
     fun aPendingSignInThisBuildCannotReadIsNull() {
         val broken = listOf(
             "nope",

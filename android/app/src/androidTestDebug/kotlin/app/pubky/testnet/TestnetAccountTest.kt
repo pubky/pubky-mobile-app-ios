@@ -40,19 +40,26 @@ import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.migration.MigrationStage
+import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
+import app.pubky.notifications.LastReadStore
 import app.pubky.onboarding.Onboarding
 import app.pubky.onboarding.OnboardingNotice
 import app.pubky.onboarding.SuggestionsModel
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerSetting
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
@@ -63,6 +70,7 @@ import app.pubky.rustadapter.RustLegacyFileAddresses
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.rustadapter.SignInRequest
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowRead
@@ -71,6 +79,9 @@ import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
+import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.PendingInvite
+import app.pubky.signup.PendingInviteRead
 import app.pubky.social.TagFailure
 import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
@@ -211,6 +222,133 @@ class TestnetAccountTest {
         assertEquals("one bearer, for the restore", mints + 1, mints())
         assertEquals(before, records(account))
         assertEquals("1", ask("grants"))
+    }
+
+    // An update: `scripts/ci-android-emulator.sh upgrade` installs another version of the app over this one between two steps
+
+    /** The version that signed in fills every store. */
+    @Test
+    fun fillsEveryStore() = step {
+        val me = currentAccount().pubky
+        assertEquals("nothing has filled them yet", emptyList<Long>(), writers())
+        val screens = signedIn(me)
+        fillStores(screens)
+    }
+
+    /**
+     * A newer version finds all that the ones before it left, first with stores that nothing else has used yet, then as the app: the account is
+     * back without a wallet, and what was not sent is sent. Then it leaves the same of its own, for the version after it.
+     */
+    @Test
+    fun findsWhatTheVersionBeforeLeft() = step {
+        val account = currentAccount()
+        val me = account.pubky
+        val earlier = writers()
+        val last = earlier.last()
+        assertTrue("version $version is no update of $last", version > last)
+
+        val before = assertAllRecords(account)
+        val saved = before.preferences!!
+        val switchedOff = earlier.indices.map(::switchOf)
+        assertEquals("the switches", switchedOff.toSet(), saved.settings!!.notificationsOff)
+        assertFalse("another setting", saved.settings.blursModerated)
+        assertEquals("the change that was not sent", mapOf(switchedOff.last() to false), saved.unsent)
+        assertTrue("the mutes", saved.mutes == setOf(account.muted))
+        assertEquals("the searches", earlier.reversed().map(::searchOf), RecentSearchStore(context).of(me).run { load(); terms.value })
+        assertEquals("the read mark", readMarkOf(last), LastReadStore(context).of(me).read())
+        // Prints as redacted.
+        assertEquals("the invite", PendingInviteRead.Found(inviteOf(last)), EncryptedPendingInviteStore(context).read())
+        assertEquals("the draft", replyOf(last), draft(me)?.text)
+        assertEquals("the cached posts", earlier.reversed().map(::postOf), cachedHome(me))
+
+        val mints = mints()
+        val screens = signedIn(me)
+        assertTrue("no wallet was asked", opened.tryReceive().isFailure)
+        assertEquals("one bearer, for the restore", mints + 1, mints())
+        assertEquals("1", ask("grants"))
+        assertEquals("all but the preferences", before.copy(preferences = null), records(account).copy(preferences = null))
+        assertEquals("the invite of someone signed in", PendingInviteRead.Absent, EncryptedPendingInviteStore(context).read())
+
+        eventually("the change is sent") { ViewerPreferencesStore(context).read(me)?.unsent?.isEmpty() == true }
+        val sent = wire.writes.toList().last { it.url.endsWith("/settings.json") }
+        assertEquals("the switches the homeserver has", switchedOff.toSet(), ViewerSettings.parse(sent.text!!)!!.notificationsOff)
+
+        onMain { screens.home.refresh() }
+        assertEquals(earlier.reversed().map(::postOf), onMain { screens.home.shown.map { it.details.content } })
+        onMain { screens.composers.restore() }
+        eventually("the draft is open") { onMain { screens.composers.open } != null }
+        val reply = onMain { screens.composers.open!! }
+        assertEquals(replyOf(last), onMain { reply.textField.text.toString() })
+        val parent = (reply.context as ComposeContext.Reply).parent
+        // By the homeserver, which knows nothing of the draft.
+        val answered = homeserver.posts(me).values.single { homeserver.post(it.last()).content == postOf(last) }.single().substringBeforeLast('/')
+        assertEquals("the post it answers", answered to compositeId(answered), parent.details.uri to parent.id)
+        assertEquals(postOf(last), parent.details.content)
+        assertEquals(Phase.Published, reply.send())
+        val written = wire.posts.single()
+        assertEquals("the bytes on the homeserver", written.text, homeserver.text(written.url))
+        assertEquals(answered, homeserver.post(written.url).parent)
+        eventually("the draft is gone") { draft(me) == null }
+
+        fillStores(screens)
+    }
+
+    /**
+     * Something of this version in each store, by the app's own code. The engine lets no invite be with a session, so that one is put there by its
+     * store alone, as the read mark is, which the app moves with the notifications Nexus has.
+     */
+    private suspend fun fillStores(screens: TestnetScreens) {
+        val me = screens.feed.reader.viewer
+        val switch = switchOf(writers().size)
+        val post = screens.publish(postOf(version)) { composers.start(ComposeContext.Post) }
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        onMain { graph.recentSearches!!.of(me).remember(searchOf(version)) }
+        LastReadStore(context).of(me).write(readMarkOf(version))
+        EncryptedPendingInviteStore(context).write(inviteOf(version))
+        screens.compose(replyOf(version)) { actions.reply(home.card(post)) }
+        screens.leaveApp(replyOf(version))
+
+        // The homeserver is out of reach, and this process does not try again.
+        eventually("the preferences are known") { (graph.preferences.state.value as? ViewerPreferencesState.Known)?.isFresh == true }
+        offline {
+            onMain { graph.preferences.set(switch, false) }
+            eventually("the change was not sent") { graph.preferences.failure.value != null }
+        }
+        eventually("the change is saved") { ViewerPreferencesStore(context).read(me)?.unsent == mapOf(switch to false) }
+        writersFile.appendText("$version\n")
+    }
+
+    /** Of the build that runs, which is the shrunk one: its tests are in it. */
+    private val version: Long by lazy { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }
+
+    /** The versions that have filled the stores, the first one first. The test's own file. */
+    private fun writers(): List<Long> = if (writersFile.exists()) writersFile.readLines().map(String::toLong) else emptyList()
+
+    private val writersFile by lazy { File(context.filesDir, "versions-that-wrote") }
+
+    private fun postOf(version: Long) = "Synthetic, from version $version"
+    private fun replyOf(version: Long) = "Synthetic, not sent by version $version"
+    private fun searchOf(version: Long) = "synthetic $version"
+    private fun readMarkOf(version: Long) = 1_790_000_000_000 + version
+    private fun inviteOf(version: Long) = PendingInvite("synthetic homeserver", "synthetic code $version", savedAt = version)
+
+    /** The switch the [n]th version to fill the stores turns off, and all after it find off. */
+    private fun switchOf(n: Int): ViewerSetting = ViewerSetting.notifications[n]
+
+    /**
+     * The first page of Home as the cache's files have it, before the app has a cache of its own: there may be one only. Activated as the app
+     * does it: files without the record of flagged people are wiped then, and the app would fetch the page again as if nothing had been lost.
+     */
+    private suspend fun cachedHome(pubky: String): List<String> {
+        val cache = NexusCache(File(context.cacheDir, NexusCache.DIRECTORY_NAME))
+        // Otherwise the activation would wipe them.
+        assertTrue("the cache is the account's, in this version's format", cache.isOwnedBy(pubky))
+        val production = NexusConfiguration.PRODUCTION
+        val repository =
+            NexusRepository(NexusClient(nexus.transport), NexusEndpoints(production), CrateV1MediaNames, cache, moderationRules = production.moderation)
+        repository.activate(pubky)
+        return repository.cachedTimeline(FeedFilter(), pubky).valueOrNull?.posts.orEmpty().map { it.details.content }
     }
 
     // Migration

@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -72,6 +73,29 @@ class ViewerPreferencesStoreTest {
         directory.mkdirs()
         directory.resolve("$PUBKY.json").writeText("""{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":7,"version":2},"mutes":["someone"]}""")
         assertEquals(SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = true), setOf("someone"), isWhole = false), store().read(PUBKY))
+    }
+
+    @Test
+    fun aFieldAddedByALaterBuildIsIgnored() = runTest {
+        val unsent = full.copy(unsent = mapOf(ViewerSetting.REPLY to false))
+        store().write(PUBKY, unsent)
+        val file = directory.resolve("$PUBKY.json")
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],").replaceFirst("\"settings\":{", "\"settings\":{\"later\":{},"))
+        assertEquals(unsent, store().read(PUBKY))
+    }
+
+    /** What an older build put over it does then: it asks the homeserver for both halves, and a change that was not sent yet is lost. */
+    @Test
+    fun aCopyWithASwitchOnlyALaterBuildHasCountsAsNone() = runTest {
+        val written = SavedPreferences(ViewerSettings().with(ViewerSetting.REPLY, false), setOf("someone"), mapOf(ViewerSetting.REPLY to false))
+        for (place in listOf("[\"reply\"" to "[\"reply\",\"later\"", "{\"reply\":false" to "{\"reply\":false,\"later\":true")) {
+            store().write(PUBKY, written)
+            val file = directory.resolve("$PUBKY.json")
+            val changed = file.readText().replaceFirst(place.first, place.second)
+            assertTrue(changed, "later" in changed)
+            file.writeText(changed)
+            assertNull(changed, store().read(PUBKY))
+        }
     }
 
     @Test

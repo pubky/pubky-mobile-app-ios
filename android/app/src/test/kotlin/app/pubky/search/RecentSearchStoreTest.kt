@@ -60,6 +60,14 @@ class RecentSearchStoreTest {
     }
 
     @Test
+    fun aFieldAddedByALaterBuildIsIgnored() = runTest {
+        store().of("ada").remember("one")
+        val file = checkNotNull(directory.listFiles()).single()
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],"))
+        assertEquals(listOf("one"), store().saved("ada"))
+    }
+
+    @Test
     fun aDamagedFileOrAnotherAccountsCountsAsNone() = runTest {
         store().of("ada").remember("one")
         val file = checkNotNull(directory.listFiles()).single()
