@@ -256,6 +256,19 @@ class NexusCacheTest {
         assertEquals("the format is recorded: the next launch keeps the cache", listOf("b"), next.get("k"))
     }
 
+    /** What an older build finds that was put over a newer one. */
+    @Test
+    fun filesOfALaterFormatAreWipedToo() = test {
+        val (cache, directory) = activeCache()
+        cache.put("k", listOf("a"))
+        File(directory, "owner").writeText("$VIEWER\n${NexusCache.FORMAT + 1}")
+
+        val older = cache(directory)
+        older.activate(VIEWER)
+        assertNull(older.get("k"))
+        assertEquals("nothing is left of them", 0, entryFiles(directory).size)
+    }
+
     @Test
     fun anInterruptedWipeLeavesNothingReadableUnderTheNextOwner() = test {
         val (cache, directory) = activeCache()

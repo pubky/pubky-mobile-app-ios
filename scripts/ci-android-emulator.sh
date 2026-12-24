@@ -597,10 +597,13 @@ run_steps() {
 # Versions A, B and C of the shrunk build, from the directory upgrade-build filled: B has a higher version number than A and other names
 # from R8, C is A again with a number above B's. "new:" installs one on a device that has none, "over:" one over the version there,
 # with its data, and "refused:" is one the system must not take, being older. The rest are test methods, as in TESTNET_STEPS.
+# The first two chains update while the wallet has the sign-in, the last one with every store filled.
 UPGRADE_STEPS=(
-  new:a signIn
-  over:b refused:a +restoreAfterKill
-  over:c +restoreAfterKill
+  new:a pendingBeforeKill over:b +approvedAfterKill
+  pendingBeforeKill over:c +approvedAfterKill
+  new:a signIn +fillsEveryStore
+  over:b refused:a +findsWhatTheVersionBeforeLeft
+  over:c +findsWhatTheVersionBeforeLeft
 )
 
 cmd_upgrade_build() {

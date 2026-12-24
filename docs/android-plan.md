@@ -53,7 +53,7 @@ wait for. [`android/README.md`](../android/README.md) has the Android layout, pi
 | M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Code merged; writing passes against the testnet and a simulated Nexus (#168). Open: both real wallets, M2's measurements again |
 | M5 · New users and media | Onboard, follow, edit a profile, attach media and publish articles | M4 | Code merged. Open: a sign-up with a real SMS code and wallet |
 | M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Code merged and audited against the iPhone app (#234, #235). Open: TalkBack by hand, a second client, rows without a milestone, crash reporting |
-| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app, and CI runs its features after R8 in a test-only build. Open: signing, and every journey on a signed build |
+| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app, and CI runs its features after R8 in a test-only build. A CI run that installs such builds over each other, an update and a higher-version recovery build, is there; all are one source and signed with the debug key. Open: signed builds, every journey and the update on them, and an update from a released version |
 
 M2 and M3 can run in parallel and join at M4. Forecast dates from actual delivery after M2 and again after M4, not
 before.

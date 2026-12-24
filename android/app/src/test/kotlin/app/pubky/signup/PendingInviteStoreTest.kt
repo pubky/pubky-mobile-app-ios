@@ -60,6 +60,12 @@ class PendingInviteStoreTest {
     }
 
     @Test
+    fun aFieldAddedByALaterBuildIsIgnored() {
+        val written = PendingInviteCoding.encode(invite).decodeToString()
+        assertEquals(invite, PendingInviteCoding.decode(written.replaceFirst("{", "{\"later\":[1],").encodeToByteArray()))
+    }
+
+    @Test
     fun aRecordOfAnotherFormIsNone() {
         val written = PendingInviteCoding.encode(invite).decodeToString()
         assertEquals(invite, PendingInviteCoding.decode(written.encodeToByteArray()))

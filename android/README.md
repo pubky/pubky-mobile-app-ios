@@ -679,6 +679,53 @@ under a higher number, and that code then meets data the bad release wrote: C. O
 Data stored under a name R8 picked is lost when the next build picks another. Before it installs anything the run therefore compares the mappings
 (`android_rust.py check-upgrade`): every class and field of the app that A renamed must have another name in B, and C must have exactly A's names.
 
+The steps run twice through B and C. First while a sign-in waits for the wallet: the next version waits for the same attempt, without a wallet, and
+the approval that comes then signs in. Then with something in every store (`fillsEveryStore`). Each later version
+(`findsWhatTheVersionBeforeLeft`) reads every store before the app starts, restores the account without a wallet and with one new bearer,
+sends the change the version before could not send, publishes the reply it left as a draft, and fills the stores as its own version. So C finds what
+A and B wrote.
+
+| Store | What the next version must find |
+|-------|--------------------------------|
+| Session (encrypted), its Keystore key | The same session; it restores, and writes go through |
+| Pending sign-in (encrypted) | The same attempt, which the approval then ends |
+| Migration record, profile mark | Both as they were, so neither is asked about again |
+| Viewer preferences | The settings and mutes, the switches every earlier version turned off, and the one change that was not sent |
+| Recent searches | Each version's, the newest first |
+| Read mark | The last version's |
+| Composer draft | A reply with its text and the whole post it answers |
+| Pending invite (encrypted) | The code. The engine removes it once somebody is signed in, so the step puts it there through its store |
+| Nexus cache | Home's first page with each version's post |
+
+Left out: the cached pictures and the picked files of an open composer, which are fetched again or deleted at the next start, and what Android
+itself saves of an activity, which no step here has: they draw nothing.
+
+What it cannot show yet:
+
+- **A changed format.** A, B and C are one source, as there is no released version to start from. The run shows that new names from R8, a new version
+  number and the installation itself lose nothing, not that code which stores something otherwise reads what older code left.
+- The signed release build: these are `shrunk` builds, signed with the debug key ([what that leaves open](#the-features-under-r8)).
+- An update through Play, arm64-v8a, and a Keystore in hardware.
+
+**At the first release**, record its commit and version number here and keep its APK and `mapping.txt`. From then on build A and C from that commit
+(`-Ppubky.shrunkVersionCode`, C's above B's) and B from the source under test. C is what a recovery build would be: the released code under a higher
+number. The steps come with each build, so change one only so that it still finds what the released one leaves. An APK of the release itself
+cannot be A: it holds no test code, and its signature is another.
+
+Until a store's format changes, unit tests hold what older code does with a newer version's data:
+
+| Store | A field it does not know | A form it does not know | Test |
+|-------|--------------------------|-------------------------|------|
+| Session | ignored | another schema: the session is kept, but the user has to sign out and in again | `RecordCodingTest` |
+| Pending sign-in, pending invite | ignored | another schema: as if there were none | `RecordCodingTest`, `PendingInviteStoreTest` |
+| Migration record | ignored | a later revision is trusted | `MigrationRecordStoreTest` |
+| Profile mark | only whether the file is there counts | – | `ProfileMarkStoreTest` |
+| Viewer preferences | ignored | **a switch it does not know: the whole copy counts as none.** Settings and mutes come from the homeserver again; a change that was not sent is lost, and offline there is no content until then | `ViewerPreferencesStoreTest` |
+| Recent searches | ignored | none | `RecentSearchStoreTest` |
+| Read mark | ignored | none; the homeserver's counts | `LastReadStoreTest` |
+| Composer draft | ignored, also in the post it is for | **a new kind of target: the text opens as a post of its own** | `ComposerDraftStoreTest` |
+| Nexus cache | ignored | another format is wiped and fetched again | `NexusCacheTest` |
+
 `:macrobenchmark` (`ReadingBenchmark`) installs the `benchmark` build and measures it from outside, as Macrobenchmark
 does: the release build, minified and not debuggable, over the [synthetic feed](#synthetic-feed-debug). Its posts and
 pictures are made up inside the app, answers take no time and no new post arrives, so no measurement waits for a network

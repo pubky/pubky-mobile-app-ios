@@ -49,6 +49,24 @@ class ComposerDraftStoreTest {
     }
 
     @Test
+    fun aFieldAddedByALaterBuildIsIgnoredAlsoInThePostItIsFor() = runTest {
+        val reply = draft.copy(target = ComposerDraft.Target.Reply(answered))
+        store().write(PUBKY, reply)
+        val file = directory.resolve("$PUBKY.json")
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],").replaceFirst("\"parent\":{", "\"parent\":{\"later\":{},"))
+        assertEquals(reply, store().read(PUBKY))
+    }
+
+    /** The file says nothing of a kind this build does not know, so the text stays and what it was for is lost. */
+    @Test
+    fun aDraftForWhatOnlyALaterBuildKnowsOpensAsAPost() = runTest {
+        store().write(PUBKY, draft)
+        val file = directory.resolve("$PUBKY.json")
+        file.writeText(file.readText().replaceFirst("{", "{\"laterTarget\":{\"id\":\"a\"},"))
+        assertEquals(draft, store().read(PUBKY))
+    }
+
+    @Test
     fun eachAccountHasItsOwn() = runTest {
         store().write(PUBKY, draft)
         store().write("another", draft.copy(text = "other"))
