@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -127,6 +128,7 @@ class EditProfileJourneyTest {
 
         // Nexus has not caught up yet, also when it is asked again.
         node(TestTags.PROFILE_NAME).performScrollTo().assertTextEquals("Elsewhere")
+        assertTrue("the initial in the bottom bar", showsInBar("E"))
         val action = node(TestTags.PROFILE_OVERVIEW).fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         compose.runOnUiThread { action.action() }
         compose.waitForIdle()
@@ -248,7 +250,7 @@ class EditProfileJourneyTest {
         restoration.setContent { WithPicker() }
         waitFor { exists(TestTags.HOME_LIST) }
         val own = publish()
-        assertFalse("the viewer has no picture yet", hasPicture(card(own)))
+        assertFalse("the viewer has no picture yet", hasPicture(card(own)) || hasPicture(TestTags.TAB_PROFILE))
         openForm()
         val photo = TestPictures.taggedJpeg(TestPictures.jpeg(TestPictures.marked(400, 300)))
         assertTrue("the original says where it was taken", TestPictures.metadata(photo).isNotEmpty())
@@ -274,7 +276,7 @@ class EditProfileJourneyTest {
         assertEquals(emptyList<String>(), TestPictures.metadata(uploaded.single()))
         assertEquals("the file, then the profile that names it", writes.sent.first().first, storedImage())
         assertEquals(2, writes.sent.size)
-        waitFor { hasPicture(TestTags.PROFILE_AVATAR) }
+        waitFor { hasPicture(TestTags.PROFILE_AVATAR) && hasPicture(TestTags.TAB_PROFILE) }
         node(TestTags.TAB_HOME).performClick()
         waitFor { exists(TestTags.HOME_LIST) }
         waitFor { hasPicture(card(own)) }
@@ -321,7 +323,7 @@ class EditProfileJourneyTest {
         press(TestTags.EDIT_PROFILE_SAVE)
         waitFor { exists(TestTags.SCREEN_PROFILE) && !exists(TestTags.SCREEN_EDIT_PROFILE) }
         assertEquals(null, storedImage())
-        assertFalse(hasPicture(TestTags.PROFILE_AVATAR))
+        assertFalse(hasPicture(TestTags.PROFILE_AVATAR) || hasPicture(TestTags.TAB_PROFILE))
         node(TestTags.TAB_HOME).performClick()
         waitFor { exists(TestTags.HOME_LIST) }
         assertFalse(hasPicture(card(own)))
@@ -420,6 +422,9 @@ class EditProfileJourneyTest {
     }
 
     private fun hasPicture(ancestor: String) = compose.onAllNodes(hasTestTag(TestTags.AVATAR_PICTURE) and hasAnyAncestor(hasTestTag(ancestor)), useUnmergedTree = true)
+        .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    private fun showsInBar(text: String) = compose.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag(TestTags.TAB_PROFILE_AVATAR)), useUnmergedTree = true)
         .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun show() {

@@ -15,6 +15,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,9 +35,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.pubky.R
 import app.pubky.navigation.TopLevelDestination
+import app.pubky.nexus.NexusUserDetails
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
@@ -44,7 +47,8 @@ import kotlin.math.ceil
 
 /**
  * Android's bottom navigation for the iPhone app's bottom bar: Material 3's navigation bar in the Pubky colours. The
- * selected item takes the secondary fill behind its icon, as the active round button does on iOS. Each item is a tab
+ * selected item takes the secondary fill behind its icon, as the active round button does on iOS. Profile's icon is the
+ * viewer's picture ([ProfileTabAvatar]), at the icons' size where iOS's is 48 pt. Each item is a tab
  * with its label as its name and its selected state announced, at least 48 dp in both directions; the bar pads itself
  * above the system navigation bar.
  *
@@ -59,6 +63,8 @@ fun PubkyBottomBar(
     modifier: Modifier = Modifier,
     /** iOS's badge on the viewer's profile; 0 shows none. */
     newNotifications: Int = 0,
+    /** Whose picture Profile shows; null, where there is no account, shows its icon. */
+    viewer: NexusUserDetails? = null,
 ) {
     // Material's NavigationBar, without the 8 dp it puts between items: with six items that gap left each one under
     // 48 dp wide on a 320 dp screen. The same row for every width; the items keep Material's tab role, selected state
@@ -92,7 +98,7 @@ fun PubkyBottomBar(
                         NavigationBarItem(
                             selected = destination == selected,
                             onClick = { onSelect(destination) },
-                            icon = { DestinationIcon(destination, badge) },
+                            icon = { DestinationIcon(destination, badge, viewer, isSelected = destination == selected) },
                             label = {
                                 Text(
                                     text = stringResource(destination.labelRes),
@@ -116,16 +122,30 @@ fun PubkyBottomBar(
 }
 
 @Composable
-private fun DestinationIcon(destination: TopLevelDestination, badge: Int) = BadgedBox(
+private fun DestinationIcon(destination: TopLevelDestination, badge: Int, viewer: NexusUserDetails?, isSelected: Boolean) = BadgedBox(
     modifier = Modifier.leavingRoomForThePill(),
     badge = {
         if (badge > 0) {
             Badge(containerColor = PubkyColors.Brand, contentColor = PubkyColors.Background) {
-                Text(if (badge > MOST_IN_BADGE) stringResource(R.string.notifications_badge_many) else badge.toString())
+                // No larger than by default, as the picture under it does not grow either: at twice that it would cover the item. TalkBack says it in words.
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1f))) {
+                    Text(
+                        text = if (badge > MOST_IN_BADGE) stringResource(R.string.notifications_badge_many) else badge.toString(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     },
-) { Icon(painter = painterResource(destination.iconRes), contentDescription = null) }
+) {
+    if (destination == TopLevelDestination.Profile && viewer != null) {
+        ProfileTabAvatar(viewer, isSelected)
+    } else {
+        Icon(painter = painterResource(destination.iconRes), contentDescription = null)
+    }
+}
 
 /**
  * Material makes the selected item's pill [PILL_PADDING] wider than its icon at each side, also in an item narrower than that, and the

@@ -88,6 +88,7 @@ import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.viewerInBar
 
 /** The shell of a build whose [container] has the feed, or none. */
 @Composable
@@ -182,6 +183,7 @@ fun PubkyApp(
                         selected = selected,
                         onSelect = { navController.select(it, alreadySelected = it == selected) },
                         newNotifications = newNotifications(feed?.notifications),
+                        viewer = viewerInBar(reader, selected),
                     )
                 },
             ) { padding ->

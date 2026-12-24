@@ -514,6 +514,10 @@ object TestTags {
     const val TAB_SETTINGS = "bottomBar.settings"
     const val TAB_PROFILE = "bottomBar.profile"
 
+    /** The viewer's picture on Profile's item, and the ring around it while Profile is selected. */
+    const val TAB_PROFILE_AVATAR = "bottomBar.profile.avatar"
+    const val TAB_PROFILE_RING = "bottomBar.profile.ring"
+
     // The first screen of each destination.
     const val SCREEN_HOME = "screen.home"
     const val SCREEN_SEARCH = "screen.search"
