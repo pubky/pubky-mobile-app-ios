@@ -3,6 +3,7 @@ package app.pubky.compose
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -617,7 +618,7 @@ class ComposerScreenTest {
 
     private fun assertCovered(preview: String, answering: (TimelinePost) -> ComposeContext) {
         val moderated = SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA)
-        show(ComposerRig { answering(post(moderated)) })
+        show(ComposerRig { answering(post(moderated)) }, hasKeyboard = false)
         val said = described(preview)
         assertTrue(said, string(R.string.post_moderated) in said && SyntheticNexus.HIDDEN_TEXT !in said)
         // The author's picture has been asked for, so the post's would have been by now.
@@ -636,7 +637,8 @@ class ComposerScreenTest {
 
     private fun pressBack() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
-    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false) {
+    /** Without the device's keyboard when it [hasOwnInsets]: while the keyboard moves, Compose holds back the other insets. */
+    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false, hasKeyboard: Boolean = !hasOwnInsets) {
         rig = shown
         compose.setContent {
             view = LocalView.current
@@ -644,14 +646,19 @@ class ComposerScreenTest {
                 // A window of its own does not take the size of what is around it.
                 if (size != null) {
                     val withInsets = if (hasOwnInsets) size then DeviceConfigurationOverride.WindowInsets(insets()) else size
-                    DeviceConfigurationOverride(withInsets) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                    DeviceConfigurationOverride(withInsets) {
+                        WithKeyboard(hasKeyboard) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                    }
                 } else if (isOpen) {
-                    Composer(rig.model, close = { isOpen = false })
+                    WithKeyboard(hasKeyboard) { Composer(rig.model, close = { isOpen = false }) }
                 }
             }
         }
         waitFor { exists(TestTags.COMPOSER_TEXT) }
     }
+
+    @Composable
+    private fun WithKeyboard(isShown: Boolean, content: @Composable () -> Unit) = if (isShown) content() else WithoutDeviceKeyboard(content)
 
     /** [tag] once it has been scrolled to: again, when the layout changed meanwhile and the focused field took its place. */
     private fun reach(tag: String, scroll: () -> Unit = { node(tag).performScrollTo() }): SemanticsNodeInteraction {

@@ -35,6 +35,7 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.assertShownWhole
 import app.pubky.settings.HelpCard
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -75,10 +76,12 @@ class FeedbackJourneyTest {
         writes.support.toRefuse.set(1)
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f)) {
-                PubkyTheme {
-                    CompositionLocalProvider(LocalSupport provides support) {
-                        val open = support.feedback
-                        if (open == null) Column(Modifier.verticalScroll(rememberScrollState())) { HelpCard(open = {}) } else FeedbackContent(open)
+                WithoutDeviceKeyboard {
+                    PubkyTheme {
+                        CompositionLocalProvider(LocalSupport provides support) {
+                            val open = support.feedback
+                            if (open == null) Column(Modifier.verticalScroll(rememberScrollState())) { HelpCard(open = {}) } else FeedbackContent(open)
+                        }
                     }
                 }
             }

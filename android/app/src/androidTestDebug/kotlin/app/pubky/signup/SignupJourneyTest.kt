@@ -6,8 +6,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +20,7 @@ import app.pubky.debug.DebugPubkyApplication
 import app.pubky.debug.ScriptedAccount
 import app.pubky.debug.ScriptedHomegateTransport
 import app.pubky.ui.TestTags
+import app.pubky.ui.tapInPlace
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -295,7 +294,7 @@ class SignupJourneyTest {
 
     private fun press(tag: String) {
         waitFor(tag)
-        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.tapInPlace(tag, scrollTo = true)
     }
 
     private companion object {

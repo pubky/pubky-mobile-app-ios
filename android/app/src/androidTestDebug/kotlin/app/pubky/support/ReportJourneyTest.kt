@@ -69,7 +69,7 @@ class ReportJourneyTest {
     @Test
     fun aReportIsRefusedOnceThenSentAndCopyrightLeadsToTheWebsForm() {
         writes.support.toRefuse.set(1)
-        compose.setContent { PubkyTheme { PubkyApp(container) } }
+        compose.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container) } } }
         waitFor { (compose.onAllNodesWithTag(TestTags.HOME_LIST).fetchSemanticsNodes().singleOrNull()?.config?.get(SemanticsProperties.IndexForKey)?.invoke(post) ?: -1) >= 0 }
 
         openReport()

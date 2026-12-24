@@ -57,6 +57,7 @@ import app.pubky.post.ROW_REPLIES
 import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
@@ -618,7 +619,7 @@ class CardActionsJourneyTest {
         compose.setContent {
             navigation = rememberNavController()
             view = LocalView.current
-            val shell: @Composable () -> Unit = { PubkyTheme { PubkyApp(container, navigation) } }
+            val shell: @Composable () -> Unit = { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, navigation) } } }
             if (size == null) shell() else DeviceConfigurationOverride(size, shell)
         }
         waitFor { exists(TestTags.HOME_LIST) && indexOf(TestTags.HOME_LIST, answered) >= 0 }

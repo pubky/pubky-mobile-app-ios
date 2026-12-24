@@ -50,6 +50,7 @@ import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.ArticleContent
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -291,7 +292,7 @@ class ArticleJourneyTest {
         writes.onUpload = { _, file -> uploaded += file.readBytes() }
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) }
+                WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController().also { navigation = it }) } }
             }
         }
         waitFor { exists(TestTags.HOME_COMPOSE) }

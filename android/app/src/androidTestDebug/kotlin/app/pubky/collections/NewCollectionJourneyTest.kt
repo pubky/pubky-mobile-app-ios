@@ -46,6 +46,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.assertTextsAreWhole
 import app.pubky.ui.assertTouchable
+import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -210,7 +211,7 @@ class NewCollectionJourneyTest {
     }
 
     private fun press(tag: String) {
-        node(tag).performScrollTo().performClick()
+        compose.tapInPlace(tag, scrollTo = true)
         compose.waitForIdle()
     }
 
