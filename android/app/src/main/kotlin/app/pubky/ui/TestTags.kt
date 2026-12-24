@@ -42,6 +42,26 @@ object TestTags {
 
     fun homeFeedTab(id: String): String = "home.feedTab.feed.$id"
 
+    const val HOME_FEED_CREATE = "home.feedCreate"
+    const val HOME_FEED_EDIT = "home.feedEdit"
+
+    // The form of a saved feed.
+    const val FEED_FORM = "feed.form"
+    const val FEED_CLOSE = "feed.close"
+    const val FEED_NAME = "feed.name"
+    const val FEED_TAG_FIELD = "feed.tagField"
+    const val FEED_TAG_MESSAGE = "feed.tagMessage"
+    const val FEED_ERROR = "feed.error"
+    const val FEED_DELETE = "feed.delete"
+    const val FEED_SAVE = "feed.save"
+
+    fun feedTag(label: String): String = "feed.tag.$label"
+
+    /** By its name ("reach", "sort", "layout", "content"), and one of its choices by the value it stores. */
+    fun feedMenu(name: String): String = "feed.menu.$name"
+
+    fun feedOption(name: String, value: String): String = "feed.option.$name.$value"
+
     const val FILTER_DRAWER = "filter.drawer"
     const val FILTER_SCRIM = "filter.scrim"
 

@@ -3,18 +3,12 @@ package app.pubky.feeds
 import app.pubky.feeds.SavedFeedsState.Phase
 import app.pubky.nexus.Fixtures
 import app.pubky.rustadapter.GrantException
-import app.pubky.session.FakeSession
-import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.builtins.ListSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -27,21 +21,8 @@ class SavedFeedsTest {
     @get:Rule
     val disk = TemporaryFolder()
 
-    private inner class Rig(test: TestScope, val session: FakeSession = FakeSession(Fixtures.VIEWER).holdFeeds()) {
-        private val io = StandardTestDispatcher(test.testScheduler)
-        val reading = ReaderRig(disk.root, io)
-        val holder = SessionHolder()
-        val scope = CoroutineScope(SupervisorJob() + io)
-        val saved = SavedFeeds(SavedFeedsService(holder, holder.install(session)), reading.reader, scope)
-        val state get() = saved.state.value
-        val names get() = state.feeds.map { it.name }
-
-        /** What a later process would find. */
-        suspend fun cached() = reading.cache.read(SavedFeeds.cacheKey(Fixtures.VIEWER), ListSerializer(CustomFeed.serializer()))?.value
-    }
-
-    private fun onRig(body: suspend TestScope.(Rig) -> Unit) = runTest {
-        val rig = Rig(this)
+    private fun onRig(body: suspend TestScope.(SavedFeedsRig) -> Unit) = runTest {
+        val rig = SavedFeedsRig(this, disk.root)
         try {
             body(rig)
         } finally {
@@ -49,7 +30,7 @@ class SavedFeedsTest {
         }
     }
 
-    private fun TestScope.appear(rig: Rig) {
+    private fun TestScope.appear(rig: SavedFeedsRig) {
         rig.saved.onAppear()
         runCurrent()
     }
@@ -86,12 +67,12 @@ class SavedFeedsTest {
     @Test
     fun freshOnesFromTheCacheAskNothingAndStaleOnesShowWhileTheyAreListedAgain() = onRig { first ->
         appear(first)
-        val fresh = Rig(this)
+        val fresh = SavedFeedsRig(this, disk.root)
         appear(fresh)
         assertEquals(listOf("Mining", "Bitcoin"), fresh.names)
         assertEquals(emptyList<String>(), fresh.session.reads)
 
-        val stale = Rig(this)
+        val stale = SavedFeedsRig(this, disk.root)
         stale.reading.time += 601_000
         val answer = CompletableDeferred<Unit>()
         stale.session.listing = { answer.await(); listOf("${feedsOf()}$BITCOIN.json") }
@@ -112,9 +93,9 @@ class SavedFeedsTest {
         assertEquals(SavedFeedsState(phase = Phase.FAILED), rig.state)
         assertEquals(null, rig.cached())
 
-        val online = Rig(this)
+        val online = SavedFeedsRig(this, disk.root)
         appear(online)
-        val offline = Rig(this, rig.session)
+        val offline = SavedFeedsRig(this, disk.root, rig.session)
         offline.reading.time += 601_000
         appear(offline)
         assertEquals(listOf("Mining", "Bitcoin"), offline.names)
@@ -125,14 +106,14 @@ class SavedFeedsTest {
     /** The engine drops the session, then ends the feed; the answer comes at every moment of that. */
     @Test
     fun anAnswerAfterTheLoginHasEndedIsNeitherShownNorStored() = onRig { first ->
-        val ends = listOf<Pair<String, suspend (Rig) -> Unit>>(
+        val ends = listOf<Pair<String, suspend (SavedFeedsRig) -> Unit>>(
             "session dropped" to { it.holder.drop() },
             "reader closed" to { it.reading.reader.close() },
             "cache wiped" to { it.reading.cache.removeAll() },
             "ended" to { it.saved.end() },
         )
         for ((name, end) in ends) for (heldAt in listOf("listing", "file")) {
-            val rig = Rig(this)
+            val rig = SavedFeedsRig(this, disk.root)
             val answer = CompletableDeferred<Unit>()
             if (heldAt == "listing") {
                 rig.session.listing = { answer.await(); listOf("${feedsOf()}$MINING.json") }

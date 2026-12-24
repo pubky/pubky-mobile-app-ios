@@ -186,7 +186,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             clock = FakeClock { test.currentTime },
             ioDispatcher = io,
         )
-        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers(), savedFeeds = graph.savedFeeds())
+        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers(), savedFeeds = graph.savedFeeds(FakeSocialObjects()))
             .also { graph.feed = it }
         val feed: Feed? get() = feeds.state.value.feed
 

@@ -48,7 +48,7 @@ import java.util.UUID
 data class PublishNotice(
     val kind: Kind,
     val someTagsFailed: Boolean,
-    /** The new post, a plain repost's original, or the post a reply answers; null after an edit, which is where it was, and for a profile. */
+    /** The new post, a plain repost's original, or the post a reply answers; null after an edit, which is where it was, and for a profile or a saved feed. */
     val target: PostLink.Post?,
     /** Two of the same words are two notices. */
     val id: String = UUID.randomUUID().toString(),
@@ -59,6 +59,9 @@ data class PublishNotice(
         REPOST(R.string.publish_notice_repost),
         EDIT(R.string.publish_notice_edit),
         PROFILE(R.string.publish_notice_profile),
+        FEED_CREATED(R.string.feed_created),
+        FEED_UPDATED(R.string.feed_updated),
+        FEED_DELETED(R.string.feed_deleted),
     }
 
     val message: Int @StringRes get() = if (someTagsFailed) R.string.publish_notice_tags_failed else kind.message

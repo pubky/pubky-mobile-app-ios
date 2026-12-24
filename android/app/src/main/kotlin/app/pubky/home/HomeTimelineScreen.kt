@@ -68,6 +68,7 @@ import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.compose.COMPOSE_BUTTON
 import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.feeds.FeedFormWindow
 import app.pubky.feeds.FeedTabsBar
 import app.pubky.feeds.SavedFeeds
 import app.pubky.feeds.SavedFeedsState
@@ -116,9 +117,10 @@ fun HomeTimelineRoute(
     filter: FeedFilter? = null,
     /** Null, where none can be read, leaves the drawer's tab alone. */
     savedFeeds: SavedFeeds? = null,
+    canEditFeeds: Boolean = false,
 ) {
     key(reader.viewer) {
-        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose, savedFeeds)
+        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose, savedFeeds, canEditFeeds)
     }
 }
 
@@ -141,16 +143,20 @@ internal fun HomeTimelineHost(
     modifier: Modifier = Modifier,
     compose: (() -> Unit)? = null,
     savedFeeds: SavedFeeds? = null,
+    canEditFeeds: Boolean = false,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     val saved = savedFeeds?.state?.collectAsStateWithLifecycle()?.value ?: NO_FEEDS
     LaunchedEffect(savedFeeds) { savedFeeds?.onAppear() }
-    LaunchedEffect(holder, saved) { holder.follow(saved) }
+    LaunchedEffect(holder, saved) {
+        holder.follow(saved)
+        saved.written?.let { savedFeeds?.hasShown(it) }
+    }
     var showsFilters by rememberSaveable { mutableStateOf(false) }
     val filtersButton = remember { FocusRequester() }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
         HomeTopBar(openFilters = { showsFilters = true }, filtersButton)
-        FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, holder::select)
+        FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, edit = savedFeeds?.takeIf { canEditFeeds }?.let { it::edit }, holder::select)
         Box(Modifier.fillMaxSize()) {
             TimelineList(
                 holder = holder,
@@ -166,6 +172,7 @@ internal fun HomeTimelineHost(
             if (compose != null) ComposeButton(compose, Modifier.align(Alignment.BottomEnd).padding(end = Spacing.s3))
         }
     }
+    savedFeeds?.form?.let { FeedFormWindow(it, close = savedFeeds::closeForm) }
     // A choice applies at once and leaves the drawer open, as on iOS.
     FilterDrawer(
         isOpen = showsFilters,

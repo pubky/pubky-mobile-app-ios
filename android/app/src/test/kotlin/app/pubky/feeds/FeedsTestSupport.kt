@@ -1,5 +1,6 @@
 package app.pubky.feeds
 
+import app.pubky.compose.FakeSocialObjects
 import app.pubky.home.FakeNexus
 import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.Fixtures
@@ -11,8 +12,15 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.session.FakeSession
+import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 /** The directory of [pubky]'s saved feeds. */
 internal fun feedsOf(pubky: String = Fixtures.VIEWER) = "pubky://$pubky/priv/social/v1/feeds/"
@@ -43,4 +51,35 @@ internal class ReaderRig(directory: File, io: CoroutineDispatcher, nexus: NexusT
         viewer,
         NexusRepository(NexusClient(nexus, io), NexusEndpoints(NexusConfiguration.PRODUCTION), CrateRulesV1MediaNames, cache),
     )
+}
+
+/** The cache's disk: runs on [io], or keeps what it is given while [isHeld]. */
+internal class HeldDisk(private val io: CoroutineDispatcher) : CoroutineDispatcher() {
+    private val held = mutableListOf<() -> Unit>()
+    val heldCount get() = held.size
+    var isHeld = false
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (isHeld) held += { io.dispatch(context, block) } else io.dispatch(context, block)
+    }
+
+    fun release() {
+        isHeld = false
+        held.toList().also { held.clear() }.forEach { it() }
+    }
+}
+
+/** One login's [SavedFeeds] over a made-up homeserver, which has [FEED_FILES], and the real cache in [directory]. End with `scope.cancel()`. */
+internal class SavedFeedsRig(test: TestScope, directory: File, val session: FakeSession = FakeSession(Fixtures.VIEWER).holdFeeds()) {
+    private val io = StandardTestDispatcher(test.testScheduler)
+    val disk = HeldDisk(io)
+    val reading = ReaderRig(directory, disk)
+    val holder = SessionHolder()
+    val scope = CoroutineScope(SupervisorJob() + io)
+    val saved = SavedFeeds(SavedFeedsService(holder, holder.install(session), FakeSocialObjects()), reading.reader, scope)
+    val state get() = saved.state.value
+    val names get() = state.feeds.map { it.name }
+
+    /** What a later process would find. */
+    suspend fun cached() = reading.cache.read(SavedFeeds.cacheKey(Fixtures.VIEWER), ListSerializer(CustomFeed.serializer()))?.value
 }
