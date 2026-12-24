@@ -57,6 +57,7 @@ import app.pubky.post.ROW_REPLIES
 import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
+import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -497,7 +498,7 @@ class CardActionsJourneyTest {
             waitFor { exists(TestTags.COMPOSER_TEXT) }
             waitFor { !isPlaying() }
             if (typed.isNotEmpty()) node(TestTags.COMPOSER_TEXT).performTextInput(typed)
-            node(TestTags.COMPOSER_CANCEL).performClick()
+            compose.tapInPlace(TestTags.COMPOSER_CANCEL)
             if (asksToDiscard) {
                 waitFor { exists(TestTags.COMPOSER_DISCARD) }
                 node(TestTags.COMPOSER_DISCARD).performClick()

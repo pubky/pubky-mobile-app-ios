@@ -39,6 +39,7 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.FeedReach
 import app.pubky.ui.TestTags
+import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -95,7 +96,8 @@ class SavedFeedWritesJourneyTest {
 
         // Refused: the form stays with what is in it, also in a rebuilt activity.
         writes.script = ScriptedWrites.Script.FAIL_ONCE
-        node(TestTags.FEED_SAVE).performScrollTo().assertIsEnabled().performClick()
+        node(TestTags.FEED_SAVE).assertIsEnabled()
+        compose.tapInPlace(TestTags.FEED_SAVE, scrollTo = true)
         waitFor { exists(TestTags.FEED_ERROR) }
         node(TestTags.FEED_ERROR).assertTextEquals(context.getString(R.string.feed_create_failed))
         restoration.emulateSavedInstanceStateRestore()
@@ -103,7 +105,7 @@ class SavedFeedWritesJourneyTest {
         node(TestTags.FEED_NAME).assertTextEquals("Pubky news")
         assertEquals(listOf(bitcoin, pubky), feeds.map { it.id })
 
-        node(TestTags.FEED_SAVE).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.FEED_SAVE, scrollTo = true)
         waitForNotice(R.string.feed_created)
         val created = feeds.last()
         assertEquals(listOf("pubky"), created.config.tags)
@@ -113,13 +115,13 @@ class SavedFeedWritesJourneyTest {
         node(TestTags.HOME_FEED_EDIT).performScrollTo().performClick()
         waitFor { exists(TestTags.FEED_FORM) }
         node(TestTags.FEED_NAME).performTextReplacement("News")
-        node(TestTags.FEED_SAVE).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.FEED_SAVE, scrollTo = true)
         waitForNotice(R.string.feed_updated)
         node(TestTags.homeFeedTab(created.id)).assertIsSelected().assertTextEquals("News")
 
         node(TestTags.HOME_FEED_EDIT).performScrollTo().performClick()
         waitFor { exists(TestTags.FEED_FORM) }
-        node(TestTags.FEED_DELETE).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.FEED_DELETE, scrollTo = true)
         waitForNotice(R.string.feed_deleted)
         waitFor { !exists(TestTags.homeFeedTab(created.id)) }
         node(TestTags.HOME_DRAWER_TAB).assertIsSelected()

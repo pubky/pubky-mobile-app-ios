@@ -58,6 +58,7 @@ import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
+import app.pubky.ui.tapInPlace
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -138,13 +139,13 @@ class ComposerScreenTest {
         show(ComposerRig())
         node(TestTags.COMPOSER_TEXT).performTextInput("Hello #world")
         waitFor { exists(TestTags.composerDerivedTag("world")) }
-        node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.COMPOSER_TAG_FIELD, scrollTo = true)
         node(TestTags.COMPOSER_TAG_FIELD).performTextInput("Art, x")
         node(TestTags.COMPOSER_TAG_FIELD).performImeAction()
         waitFor { exists(TestTags.composerTag("artx")) }
         node(TestTags.COMPOSER_TEXT).assertIsFocused()
         assertEquals("", node(TestTags.COMPOSER_TAG_FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        node(TestTags.composerTag("artx")).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.composerTag("artx"), scrollTo = true)
         waitFor { !exists(TestTags.composerTag("artx")) }
         assertTrue(exists(TestTags.composerDerivedTag("world")))
     }

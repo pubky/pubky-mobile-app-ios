@@ -55,6 +55,7 @@ import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.openProfile
 import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import java.io.File
 import java.util.UUID
@@ -239,13 +240,15 @@ class OwnProfileJourneyTest {
     fun theWordsOfEveryStatusBeginInOneLineAndTheWholeFieldStaysOverTheKeyboard() {
         val keyboard = mutableStateOf(0.dp)
         compose.setContent {
-            // In the place of the device's, which may show none.
+            // In the place of the device's, which may show none. While that one moves, Compose holds back any other insets.
             val insets = WindowInsetsCompat.Builder()
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, with(LocalDensity.current) { keyboard.value.roundToPx() }))
                 .build()
             DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets)) {
-                PubkyTheme {
-                    Box(Modifier.height(640.dp)) { StatusChoices(current = "", typed = rememberTextFieldState(), maxLength = 50, choose = {}) }
+                WithoutDeviceKeyboard {
+                    PubkyTheme {
+                        Box(Modifier.height(640.dp)) { StatusChoices(current = "", typed = rememberTextFieldState(), maxLength = 50, choose = {}) }
+                    }
                 }
             }
         }
@@ -254,6 +257,7 @@ class OwnProfileJourneyTest {
         assertEquals("$words", 1, words.distinct().size)
         val field = node(TestTags.STATUS_CUSTOM).performScrollTo().performClick().assertIsFocused()
         keyboard.value = 400.dp
+        compose.waitUntil("the field is over the keyboard", 10_000L) { field.getUnclippedBoundsInRoot().bottom <= 240.dp }
         compose.waitForIdle()
         val bounds = field.getUnclippedBoundsInRoot()
         assertEquals("all of it is seen", bounds, field.getBoundsInRoot())
