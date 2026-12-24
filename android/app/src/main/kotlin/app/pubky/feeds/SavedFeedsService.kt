@@ -15,6 +15,9 @@ interface SavedFeedsStore {
     /** All of them, the oldest first. */
     suspend fun list(): List<CustomFeed>
 
+    /** Whether the login these are the feeds of has not ended. */
+    val isCurrent: Boolean
+
     /** The crate's. */
     val limits: ComposeLimits
 
@@ -42,6 +45,7 @@ class SavedFeedsService(
     private val login: SessionLogin,
     private val objects: SocialObjects,
 ) : SavedFeedsStore {
+    override val isCurrent: Boolean get() = holder.isCurrent(login)
     override val limits = ComposeLimits.from(objects.validationLimitsJson())
     private val rules = FeedRules(limits)
 
@@ -52,7 +56,7 @@ class SavedFeedsService(
         val files = holder.write(login) { it.listAll("pubky://${login.owner}/priv/social/v1/feeds/") }
         val feeds = files.mapNotNull { url -> textOf(url)?.let { CustomFeed.parse(url, it) } }
         // An answer that was out while the login ended.
-        if (!holder.isCurrent(login)) throw WriteException.NotSignedIn()
+        if (!isCurrent) throw WriteException.NotSignedIn()
         return feeds.distinctBy { it.id }.sortedBy { it.createdAt }
     }
 

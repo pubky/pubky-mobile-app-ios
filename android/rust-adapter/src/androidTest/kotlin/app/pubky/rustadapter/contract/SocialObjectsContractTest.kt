@@ -275,6 +275,12 @@ class SocialObjectsContractTest {
         assertInvalid("a feed of an empty list") { objects.createFeed(AUTHOR, "A", "tag", config.copy(tags = emptyList())) }
         assertInvalid("a feed of six tags") { objects.createFeed(AUTHOR, "A", "tag", config.copy(tags = List(6) { "t$it" })) }
         assertInvalid("a reach there is not") { objects.createFeed(AUTHOR, "A", "tag", config.copy(reach = "everyone")) }
+        assertInvalid("a layout there is not") { objects.createFeed(AUTHOR, "A", "tag", config.copy(layout = "mosaic")) }
+        assertInvalid("a content there is not") { objects.createFeed(AUTHOR, "A", "tag", config.copy(content = "hologram")) }
+        assertInvalid("a content in another case") { objects.createFeed(AUTHOR, "A", "tag", config.copy(content = "IMAGE")) }
+        // By UTF-16 unit it would be the other way round.
+        val sorted = objects.createFeed(AUTHOR, "A", "tag", config.copy(tags = listOf("\uD83D\uDC4D", "\uFF61")))
+        assertTrue("sorted by code point", "\"tags\":[\"\uFF61\",\"\uD83D\uDC4D\"]" in sorted.json)
         assertInvalid("the end of no feed") { objects.feedDeletion(AUTHOR, "not-a-feed") }
         assertFalse("nothing of it is printed", "Olá" in "$feed" || "pubky" in "$config")
     }

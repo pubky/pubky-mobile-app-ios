@@ -9,7 +9,6 @@ import app.pubky.R
 import app.pubky.compose.ComposeLimits
 import app.pubky.compose.ComposeRules
 import app.pubky.compose.WriteException
-import app.pubky.compose.v1Kind
 import app.pubky.home.iconRes
 import app.pubky.home.titleRes
 import app.pubky.nexus.FeedReach
@@ -57,7 +56,7 @@ class FeedForm internal constructor(
         private set
 
     /** Null for all. */
-    var content: String? by mutableStateOf(start.content?.let(::v1Kind))
+    var content: String? by mutableStateOf(start.content?.let(::canonicalContent))
         private set
 
     /** Why the last tag was not added. */

@@ -2,7 +2,6 @@ package app.pubky.feeds
 
 import app.pubky.compose.ComposeLimits
 import app.pubky.compose.ComposeRules
-import app.pubky.compose.v1Kind
 import app.pubky.rustadapter.FeedConfigValue
 import java.util.Locale
 
@@ -52,7 +51,7 @@ class FeedRules(private val limits: ComposeLimits) {
         reach = draft.reach,
         layout = draft.layout,
         sort = draft.sort,
-        content = draft.content?.let(::v1Kind),
+        content = draft.content?.let(::canonicalContent),
     )
 
     /** [icon], one this app does not have included; what is no icon's name becomes the default instead of failing the write. */

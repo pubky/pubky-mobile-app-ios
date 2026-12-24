@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -89,8 +90,8 @@ class SavedFeeds(private val store: SavedFeedsStore, private val reader: NexusRe
     var notice: PublishNotice? by mutableStateOf(null)
         private set
 
-    /** The cache can have moved on a moment before [end] is called. */
-    private val isOver: Boolean get() = !reader.isOpen
+    /** The holder can have dropped the login, and the cache have moved on, a moment before [end] is called. */
+    private val isOver: Boolean get() = !own.isActive || !reader.isOpen || !store.isCurrent
 
     /** Every change of [state] goes through here. */
     private inline fun change(change: (SavedFeedsState) -> SavedFeedsState) {
@@ -103,12 +104,15 @@ class SavedFeeds(private val store: SavedFeedsStore, private val reader: NexusRe
     }
 
     private suspend fun load() {
-        val cached = try {
+        val before = writes
+        val known = try {
             reader.read { repository, _ -> repository.cache.localFirst(key, FEEDS, NexusPolicy.USER_TTL) }
         } catch (_: NexusException) {
             // The login has ended.
             return
         }
+        // What was written while they were looked up is not in them, so the homeserver is asked.
+        val cached = if (writes == before) known else LocalFirstRead.Miss
         when (cached) {
             is LocalFirstRead.Fresh -> return change { SavedFeedsState(cached.value, SavedFeedsState.Phase.LOADED) }
             is LocalFirstRead.Stale -> change { SavedFeedsState(cached.value, SavedFeedsState.Phase.LOADED) }

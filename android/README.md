@@ -867,7 +867,8 @@ feeds the viewer saved, on any client, the oldest first. Only the debug build re
   the file. Another config is a new file, and then the old one is deleted; that a failure of this is not told is iOS's choice. A write whose answer
   was lost says it failed, and the next try writes the same file again.
 - Nothing is optimistic: a tab changes once the homeserver has taken the write, in one step with the choice of it. A listing that began before a
-  write is dropped and asked for again, so it neither takes a new feed away nor brings a deleted one back. The same config is one tab.
+  write is dropped and asked for again, so it neither takes a new feed away nor brings a deleted one back. So is the cached list that was being
+  looked up when a feed was written. The same config is one tab.
 - The chosen tab goes by the feed's id, since two feeds can list the same and one what the drawer does. A feed that lists what is shown already
   moves the choice and leaves the list alone. Choosing one never changes the drawer's filter, which its tab goes back to.
 - After process death the chosen feed comes back with its place in the list once the saved feeds are known, which the cache tells at once. The

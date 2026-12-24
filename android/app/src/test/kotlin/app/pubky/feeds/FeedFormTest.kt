@@ -24,6 +24,7 @@ class FeedFormTest {
 
     private val store = object : SavedFeedsStore {
         override val limits = ComposeLimits.from(crate.validationLimitsJson())
+        override val isCurrent = true
         override suspend fun list() = emptyList<CustomFeed>()
         override fun storedLabel(label: String) = crate.tagLabel(label)
         override suspend fun save(draft: FeedDraft, old: CustomFeed?) = error("the form does not call it")
@@ -95,6 +96,29 @@ class FeedFormTest {
         assertNull(form(stored(content = "hologram")).contentOption)
         assertEquals(R.string.filter_content_posts, form(stored(content = "short")).contentOption?.title)
         assertEquals(listOf("all", "recent", "columns", null), form(stored(sort = "weird", layout = "")).values)
+    }
+
+    @Test
+    fun aKnownContentIsShownAndWrittenAsTheSpecsSpellIt() = runTest {
+        for ((raw, canonical) in mapOf("IMAGE" to "image", "Short" to "note", "LONG" to "article")) {
+            val form = form(stored(content = raw))
+            assertEquals(raw, canonical, form.contentOption?.value)
+            form.save()
+            runCurrent()
+            assertEquals(raw, canonical, written.last().content)
+            assertEquals(raw, canonical, rules.configOf(FeedDraft(content = raw)).content)
+        }
+        assertEquals("a picture for the Visual layout too", "image", form(stored(layout = "visual", content = "IMAGE")).content)
+    }
+
+    @Test
+    fun aContentThatIsNotKnownStaysAsItWasStored() = runTest {
+        val form = form(stored(content = "Hologram"))
+        assertNull(form.contentOption)
+        form.save()
+        runCurrent()
+        assertEquals("Hologram", written.single().content)
+        assertEquals("Hologram", rules.configOf(written.single()).content)
     }
 
     @Test

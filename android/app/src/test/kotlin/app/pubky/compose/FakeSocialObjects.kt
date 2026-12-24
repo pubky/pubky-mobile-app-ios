@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import java.util.Arrays
 
 /**
  * Stands in for the crate, which the JVM cannot load. Its addresses are made up on purpose: the service has to use what it is
@@ -156,13 +157,15 @@ internal class FakeSocialObjects : SocialObjects {
 
     override fun createProfile(author: String, profile: ProfileValue): ProfileObject = editProfile(author, "{}", profile)
 
-    /** At its real address, since the app lists that directory itself. The config alone decides the id, and the tags are sorted. */
+    /** At its real address, since the app lists that directory itself. The config alone decides the id, and the tags are sorted by code point. */
     override fun createFeed(author: String, name: String, icon: String, config: FeedConfigValue): FeedObject {
         val labels = config.tags.orEmpty() + config.domainTags.orEmpty()
-        val isKnown = config.reach in listOf("all", "following", "followers", "friends", "wot", "me") && config.sort in listOf("recent", "popularity")
+        val isKnown = config.reach in listOf("all", "following", "followers", "friends", "wot", "me") && config.sort in listOf("recent", "popularity") &&
+            config.layout in listOf("columns", "wide", "visual", "list", "cards") &&
+            config.content in listOf(null, "note", "article", "image", "video", "link", "file", "collection")
         if (!isKnown || config.tags?.isEmpty() == true || config.domainTags?.isEmpty() == true || labels.any { tagLabel(it) != it }) throw InvalidObjectException()
         val filters = buildJsonObject {
-            fun list(labels: List<String>) = buildJsonArray { labels.sorted().forEach { add(JsonPrimitive(it)) } }
+            fun list(labels: List<String>) = buildJsonArray { labels.distinct().sortedWith(BY_CODE_POINT).forEach { add(JsonPrimitive(it)) } }
             put("tags", config.tags?.let(::list) ?: JsonNull)
             config.domainTags?.let { put("domain_tags", list(it)) }
             put("reach", config.reach)
@@ -211,5 +214,8 @@ internal class FakeSocialObjects : SocialObjects {
         const val NO_PUBKY = "not-a-pubky"
 
         private val HEX = Regex("([0-9a-f]{2})+")
+
+        /** As Rust compares strings. [String.compareTo] goes by UTF-16 unit, which puts an emoji before U+FF61. */
+        private val BY_CODE_POINT = Comparator<String> { a, b -> Arrays.compare(a.codePoints().toArray(), b.codePoints().toArray()) }
     }
 }

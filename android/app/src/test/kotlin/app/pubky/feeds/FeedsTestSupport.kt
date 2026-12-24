@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 /** The directory of [pubky]'s saved feeds. */
 internal fun feedsOf(pubky: String = Fixtures.VIEWER) = "pubky://$pubky/priv/social/v1/feeds/"
@@ -52,10 +53,27 @@ internal class ReaderRig(directory: File, io: CoroutineDispatcher, nexus: NexusT
     )
 }
 
+/** The cache's disk: runs on [io], or keeps what it is given while [isHeld]. */
+internal class HeldDisk(private val io: CoroutineDispatcher) : CoroutineDispatcher() {
+    private val held = mutableListOf<() -> Unit>()
+    val heldCount get() = held.size
+    var isHeld = false
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (isHeld) held += { io.dispatch(context, block) } else io.dispatch(context, block)
+    }
+
+    fun release() {
+        isHeld = false
+        held.toList().also { held.clear() }.forEach { it() }
+    }
+}
+
 /** One login's [SavedFeeds] over a made-up homeserver, which has [FEED_FILES], and the real cache in [directory]. End with `scope.cancel()`. */
 internal class SavedFeedsRig(test: TestScope, directory: File, val session: FakeSession = FakeSession(Fixtures.VIEWER).holdFeeds()) {
     private val io = StandardTestDispatcher(test.testScheduler)
-    val reading = ReaderRig(directory, io)
+    val disk = HeldDisk(io)
+    val reading = ReaderRig(directory, disk)
     val holder = SessionHolder()
     val scope = CoroutineScope(SupervisorJob() + io)
     val saved = SavedFeeds(SavedFeedsService(holder, holder.install(session), FakeSocialObjects()), reading.reader, scope)

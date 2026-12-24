@@ -58,6 +58,9 @@ data class CustomFeedConfig(
 /** The kind a stored `content` names, in any case and by its 0.x name too (iOS `PostKind(wireValue:)`); null when it is not known. */
 private fun contentKind(stored: String): FeedKind? = v1Kind(stored.lowercase()).let { kind -> FeedKind.entries.firstOrNull { it.kind == kind } }
 
+/** [stored] as v1 spells it, for an edit (iOS `CustomFeedFormModel`); what is not known stays as it is. */
+internal fun canonicalContent(stored: String): String = contentKind(stored)?.kind ?: stored
+
 /** A feed the viewer saved, on any client (iOS `CustomFeed`): private, so it says nothing of itself. */
 @Immutable
 @Serializable

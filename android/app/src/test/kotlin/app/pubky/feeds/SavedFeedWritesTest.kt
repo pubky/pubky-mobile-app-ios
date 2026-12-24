@@ -267,6 +267,25 @@ class SavedFeedWritesTest {
         failing.scope.cancel()
     }
 
+    /** The cached list is fresh, so without the write nothing would be asked. */
+    @Test
+    fun aFeedWrittenWhileTheCacheIsLookedUpIsNotReplacedByTheOlderList() = onRig { first ->
+        assertEquals(listOf(MINING, BITCOIN), first.cached()?.map { it.id })
+        val rig = SavedFeedsRig(this, disk.root)
+        rig.disk.isHeld = true
+        rig.saved.onAppear()
+        runCurrent()
+        assertEquals("the lookup waits", 1, rig.disk.heldCount)
+        val feed = save(rig, rig.newForm("Early", "early"))
+        assertEquals(emptyList<String>(), rig.session.reads)
+        rig.disk.release()
+        runCurrent()
+        assertEquals(Phase.LOADED, rig.state.phase)
+        assertEquals(listOf(MINING, BITCOIN, feed.id), rig.ids)
+        assertEquals(rig.state.feeds, rig.cached())
+        rig.scope.cancel()
+    }
+
     // One tab for one file
 
     @Test
@@ -324,6 +343,34 @@ class SavedFeedWritesTest {
                 assertEquals(name, listOf(MINING, BITCOIN), rig.ids)
                 assertEquals(name, before, rig.cached())
             }
+            rig.scope.cancel()
+        }
+        assertEquals(listOf(MINING, BITCOIN), first.ids)
+    }
+
+    /** The holder drops the login first, and the reader is still open. The answer to the last write that is sent comes then. */
+    @Test
+    fun aWriteThatReturnsAfterTheSessionWasDroppedChangesNothing() = onRig { first ->
+        for (what in listOf("create", "update", "delete")) {
+            val rig = SavedFeedsRig(this, disk.newFolder())
+            rig.saved.onAppear()
+            runCurrent()
+            val before = rig.state
+            val answer = CompletableDeferred<Unit>()
+            rig.session.beforeWrite = { if (it.url != url(MINING, "pub")) answer.await() }
+            val form = if (what == "create") rig.newForm("New", "new") else rig.form(feed(MINING)) { pickSort("popularity") }
+            if (what == "delete") form.delete() else form.save()
+            runCurrent()
+            val sent = rig.session.writes.size
+            rig.holder.drop()
+            assertTrue(what, rig.reading.reader.isOpen)
+            answer.complete(Unit)
+            runCurrent()
+            assertFalse("$what: it has returned", form.isWorking)
+            assertEquals(what, before, rig.state)
+            assertNull(what, rig.saved.notice)
+            assertEquals(what, before.feeds, rig.cached())
+            assertEquals("$what: nothing more is sent", sent, rig.session.writes.size)
             rig.scope.cancel()
         }
         assertEquals(listOf(MINING, BITCOIN), first.ids)
