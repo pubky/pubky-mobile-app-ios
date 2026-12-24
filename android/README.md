@@ -1008,6 +1008,11 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
   links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
   have the [cards](#articles-and-collections) they have on Home.
+- A tap on the header's picture, or on the initial in its place, shows it enlarged (`EnlargedAvatar`, iOS's `AvatarZoomView`): a circle of 90 % of the
+  width, at most 362 dp, over the dimmed profile. A tap outside the circle, system back and TalkBack's dismiss close it. It is a dialog, a window of
+  its own, so nothing behind it can be reached. A [flagged](#moderation-and-mutes) picture that is still covered takes the header's first tap to be shown, and the next one enlarges it. TalkBack's
+  double tap opens it covered; there a touch on it shows it, in the header too.
+- The two top tags on a person's card, here and in Hot, have the border of the viewer's own and are said to be selected when the viewer gave that person the tag too.
 - Mute, or Unmute, stands beside Follow in another person's header where the viewer can write ([Changing](#changing)). Home and the lists of posts
   follow at once; the muted person's own profile still opens.
 - Links in the Links section: a web address opens in the browser, after ["Leave Pubky?"](#leave-pubky) unless it is on pubky.app, `mailto:` and `tel:` in the mail app and the dialler, and
@@ -1031,7 +1036,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- The avatar does not enlarge yet.
+- The enlarged picture is also held to 90 % of the height, for landscape; iOS measures the width only.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
@@ -1045,7 +1050,7 @@ Where it departs from iOS:
 - A web link whose host a browser would rewrite (`127.1`) has no row.
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
-and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
+and by `ProfileJourneyTest`, `ProfilePictureJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
 
 ### Hot
 
@@ -1286,7 +1291,7 @@ Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `OpenArticleTest`, `Post
 - Nothing covered can be opened: its pictures and files have no tap and no action (`rememberMediaOpener`), and a viewer open on a post
   that is covered closes.
 - A blurred post's pictures are not requested until it is shown, as on iOS.
-- The picture of someone the moderation account flagged is blurred by 4 dp under an eye-off icon until it is tapped, and the tap
+- The picture of someone the moderation account flagged is blurred by 4 dp, and by a sixteenth of its size above 64 dp, under an eye-off icon until it is tapped, and the tap
   does not open them. It is requested all the same, as on iOS. Before Android 12 (API 31) `Modifier.blur` does nothing, so the
   initial is drawn, faintly, in place of the picture, and none of the picture; the placeholder's filler is left out there.
 - Whom it flagged is noted from every user a fetch decodes and stores (`ModeratedUsers`), since an avatar is drawn from details that carry no
@@ -1298,13 +1303,13 @@ Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `OpenArticleTest`, `Post
   before. When everything has loaded and all of it is muted, the list says "Every post loaded here is from someone you muted."; if a
   page fails before any post shows, the error and its retry fill the screen.
 
-Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
+Where Android departs from iOS: iOS blurs a flagged picture by 4 pt at every size, under which an enlarged one could be made out; the parent shown above a reply, which iOS does not have, is covered too; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
 iOS keeps the set in the account's defaults.
 
 A flagged picture can only be shown by touch: avatars are hidden from accessibility services, as on iOS.
 
-Covered by `ProtectionsTest`, `ModeratedUsersTest`, `VisibleFeedTest`, `HomeTimelineViewModelTest` and `SyntheticNexusTest` (JVM)
-and by `ProtectionsJourneyTest` (emulator).
+Covered by `ProtectionsTest`, `AvatarTest`, `ModeratedUsersTest`, `VisibleFeedTest`, `HomeTimelineViewModelTest` and `SyntheticNexusTest` (JVM)
+and by `ProtectionsJourneyTest` and `ProfilePictureJourneyTest` (emulator).
 
 ### Synthetic feed (debug)
 

@@ -82,7 +82,7 @@ fun Avatar(
                 bitmap = picture.image,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_PICTURE).then(if (covered) Modifier.blur(AVATAR_BLUR) else Modifier),
+                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_PICTURE).then(if (covered) Modifier.blur(avatarBlur(size)) else Modifier),
             )
         } else if (initial != null) {
             // Sized with the circle, not the font scale: a larger initial would not fit it.
@@ -117,8 +117,13 @@ fun Avatar(
     }
 }
 
-/** iOS's blur of a flagged picture, and how faint the initial is under the icon where there is no blur. */
-private val AVATAR_BLUR = 4.dp
+/**
+ * The blur of a flagged picture [size] across: iOS's 4 dp, up to the 64 dp of a profile's header. Larger ones have it in the same
+ * proportion, so that the enlarged picture shows no more than the header does; under a fixed 4 dp it could be made out.
+ */
+internal fun avatarBlur(size: Dp): Dp = maxOf(4.dp, size / 16)
+
+/** How faint the initial is under the icon where there is no blur. */
 private const val COVERED_ALPHA = 0.3f
 
 /** `Modifier.blur` does nothing before Android 12. */

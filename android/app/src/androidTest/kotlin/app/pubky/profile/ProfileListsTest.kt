@@ -7,9 +7,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -24,6 +31,7 @@ import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.home.LocalOpenTag
+import app.pubky.home.tagColour
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -54,6 +62,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.abs
 
 /** A profile's lists alone, over answers written here: what the synthetic Nexus has no reason to answer. */
 @RunWith(AndroidJUnit4::class)
@@ -231,7 +240,50 @@ class ProfileListsTest {
         waitFor(TestTags.profileTag("late"))
     }
 
+    /** As Nexus says it now, by who applied it, and as its older answers did. Both in the way the chips of a post and a profile have it. */
+    @Test
+    fun aTagTheViewerGaveAPersonIsMarkedInAListOfPeople() {
+        val people = UserListViewModel(
+            reader {
+                listOf(
+                    user("first", tag("mine", "someone", "viewer"), tag("theirs", "someone")),
+                    user("second", """{"label":"older","taggers":[],"taggers_count":3,"relationship":true}"""),
+                )
+            },
+            UserStreamSource.FOLLOWERS,
+            PUBKY,
+        )
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalOpenTag provides { opened += it }) { PubkyTheme { UserList(people, tags, "", "") {} } }
+        }
+        waitFor(TestTags.userCard("second"))
+        for ((label, isOwn) in mapOf("mine" to true, "theirs" to false, "older" to true)) {
+            val chip = compose.onNodeWithTag(TestTags.tagChip(label)).assertIsDisplayed()
+            val said = chip.fetchSemanticsNode().config
+            assertEquals(label, if (isOwn) true else null, said.getOrNull(SemanticsProperties.Selected))
+            assertEquals(label, Role.Button, said[SemanticsProperties.Role])
+            assertEquals("$label has the border", isOwn, hasBorder(chip, tagColour(label)))
+        }
+        compose.onNodeWithTag(TestTags.tagChip("mine")).performClick()
+        compose.runOnIdle { assertEquals("it still opens the tag", listOf("mine"), opened) }
+    }
+
     // Helpers
+
+    /** Whether [colour] itself is drawn above the letters of [chip], where the label's ground is a darker shade of it. */
+    private fun hasBorder(chip: SemanticsNodeInteraction, colour: Color): Boolean {
+        val pixels = chip.captureToImage().toPixelMap()
+        // The label is 32 dp high in the middle of 48, and its letters begin 6 dp in.
+        val above = with(compose.density) { 12.dp.toPx() }.toInt()
+        return (0 until above).any { y ->
+            val drawn = pixels[pixels.width / 2, y]
+            maxOf(abs(drawn.red - colour.red), abs(drawn.green - colour.green), abs(drawn.blue - colour.blue)) < 0.1f
+        }
+    }
+
+    private fun tag(label: String, vararg taggers: String): String =
+        """{"label":"$label","taggers":[${taggers.joinToString(",") { "\"$it\"" }}],"taggers_count":${taggers.size}}"""
 
     private fun assertTargets(label: String, taggers: List<String>) {
         val targets = taggers.map { bounds(TestTags.tagger(label, it)) }
@@ -255,10 +307,10 @@ class ProfileListsTest {
     /** A user Nexus knows, whose view carries no tags. */
     private fun known(): NexusUser = NexusClient.json.decodeFromString(NexusUser.serializer(), user(PUBKY))
 
-    private fun user(id: String): String =
+    private fun user(id: String, vararg tags: String): String =
         """{"details":{"id":"$id","name":"Someone","indexed_at":0},""" +
             """"counts":{"tagged":0,"tags":0,"unique_tags":0,"posts":0,"replies":0,"collections":0,"following":0,""" +
-            """"followers":0,"friends":0},"tags":[],"relationship":{"following":false,"followed_by":false}}"""
+            """"followers":0,"friends":0},"tags":[${tags.joinToString(",")}],"relationship":{"following":false,"followed_by":false}}"""
 
     /** Reads whose answers are the entries [answer] gives for a request's address. */
     private fun reader(answer: (url: String) -> List<String>): NexusReader {
