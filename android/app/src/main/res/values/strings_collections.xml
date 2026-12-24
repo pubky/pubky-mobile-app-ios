@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Collections (app.pubky.collections): the iPhone app's words (`CollectionsView`, `PostDetailView`, `CollectionHeroActions`, `BookmarkCopy.collection`). -->
+<resources>
+    <!-- The destination's sections. -->
+    <string name="collections_mine">My Collections</string>
+    <string name="collections_followed">Followed Collections</string>
+    <string name="collections_discover">Discover Collections</string>
+    <string name="collections_discover_empty">No collections to discover yet.</string>
+    <string name="collections_more">Show more</string>
+
+    <!-- A collection's own page. -->
+    <string name="collection_title">Collection</string>
+    <string name="collection_items">Posts (%d)</string>
+    <string name="collection_empty">This collection is empty.</string>
+    <string name="collection_unavailable">The posts in this collection aren\'t available.</string>
+
+    <!-- Its button, and what a press came to. A refused one is told in the words of a bookmark, which it is. -->
+    <string name="collection_follow">Follow</string>
+    <string name="collection_unfollow">Unfollow</string>
+    <string name="collection_followed">You are now following this collection.</string>
+    <string name="collection_unfollowed">You\'ve unfollowed this collection</string>
+</resources>

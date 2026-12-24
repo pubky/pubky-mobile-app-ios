@@ -69,6 +69,7 @@ class Bookmarks(
 
     private var opened by mutableStateOf<TimelinePost?>(null)
     private var told by mutableStateOf<BookmarkNotice?>(null)
+    private var followTold by mutableStateOf<BookmarkNotice?>(null)
 
     // Reading
 
@@ -180,10 +181,22 @@ class Bookmarks(
         if (told == shown) told = null
     }
 
+    /** How the last [follow] ended, wherever the viewer is by now, until [dismissFollowNotice]. */
+    val followNotice: BookmarkNotice? get() = followTold?.takeIf { reader.isOpen }
+
+    fun dismissFollowNotice(shown: BookmarkNotice) {
+        if (followTold == shown) followTold = null
+    }
+
     // Writing
 
+    /** Follows the collection [post], or ends that: it is a bookmark, told in other words and by the app ([followNotice]), as no sheet is open. */
+    fun follow(post: TimelinePost) = toggle(post, follows = true)
+
     /** Saves [post], or removes it: the other of what [isSaved] says. Nothing while its last write is on its way. */
-    fun toggle(post: TimelinePost) {
+    fun toggle(post: TimelinePost) = toggle(post, follows = false)
+
+    private fun toggle(post: TimelinePost, follows: Boolean) {
         val id = post.id
         if (!reader.isOpen || id in pending) return
         val previous = entries[id]
@@ -213,7 +226,8 @@ class Bookmarks(
                 }
             }
             if (isAccepted) list(id, adds)
-            if (opened?.id == id) told = notice(adds, isAccepted)
+            if (follows) followTold = notice(adds, isAccepted, R.string.collection_followed, R.string.collection_unfollowed)
+            else if (opened?.id == id) told = notice(adds, isAccepted)
             if (isAccepted) reader.forget(bookmarkKeys(id, reader.viewer))
         }
     }
@@ -222,9 +236,9 @@ class Bookmarks(
         listed = listed?.let { if (isSaved) it + id else it - id }
     }
 
-    private fun notice(adds: Boolean, isAccepted: Boolean) = BookmarkNotice(
+    private fun notice(adds: Boolean, isAccepted: Boolean, @StringRes added: Int = R.string.bookmark_added, @StringRes removed: Int = R.string.bookmark_removed) = BookmarkNotice(
         message = when {
-            isAccepted -> if (adds) R.string.bookmark_added else R.string.bookmark_removed
+            isAccepted -> if (adds) added else removed
             else -> if (adds) R.string.bookmark_add_failed else R.string.bookmark_remove_failed
         },
         isError = !isAccepted,
@@ -256,6 +270,7 @@ class Bookmarks(
         entries = emptyMap()
         listed = null
         hold = null
+        followTold = null
         closeSheet()
     }
 

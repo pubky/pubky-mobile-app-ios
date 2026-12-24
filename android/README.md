@@ -12,7 +12,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#bookmarks) in the debug build only;
+  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#collections) in the debug build only;
   elsewhere these five show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
@@ -37,6 +37,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
 - The viewer's bookmarks (`app.pubky.bookmarks`), in the debug build only, on the same synthetic data: saving a post from its card, and the list of
   what is saved, opened from Collections (see [Bookmarks](#bookmarks)).
+- The Collections destination (`app.pubky.collections`), in the debug build only, and a collection's own page with its posts and Follow (see
+  [Collections](#collections)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -940,7 +942,7 @@ Where it departs from iOS:
 - The parent is read after the post it belongs to and shares its row, so it does not arrive out of sight above it.
 - iOS asks for the post, then the replies; here both are asked for at once.
 - The reposted post is a separate button for VoiceOver; here it is an action of the card's one item.
-- A collection's screen shows its card and replies, without its members; see [Articles and collections](#articles-and-collections).
+- A collection's screen is its own page; see [Collections](#collections).
 
 Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
 and `PostCardSemanticsTest` (emulator).
@@ -1206,7 +1208,6 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
 Where Android departs from iOS:
 
 - A cover, and a picture in a body, on any other host than the CDN's is not shown, and nothing stands in for it. iOS loads them from any host.
-- A collection's own page is a later slice: its screen shows the card and the replies, without its members, and is titled "Post".
 - The card above a reply, which iOS does not have, is an article's or a collection's too.
 - A table is one line of text to a row, HTML stays as typed and footnotes are not read. A bulleted list inside a numbered one keeps its bullets;
   iOS numbers it.
@@ -1344,7 +1345,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2486,8 +2487,8 @@ Tests: `OwnTagsTest`, `DeletedPostsTest`, `ComposerModelTest`, `ProfileViewModel
 ### Bookmarks
 
 A post is saved from the last pill of its card, which opens the "Save post" sheet, and found again under Collections, in Bookmarks: iOS's `BookmarkModel`,
-`PostSaveSheet`, `BookmarksCard` and `BookmarksScreen`, with their words. The sheet has its Bookmarks row; the viewer's collections, the rows below it on iOS, and the
-collections in the Collections destination come in later slices. A shell that cannot write has no pill, and its Collections stays "Coming soon".
+`PostSaveSheet`, `BookmarksCard` and `BookmarksScreen`, with their words. The sheet has its Bookmarks row; the viewer's collections, the rows below it on iOS,
+come in a later slice. A shell that cannot write has no pill, and its Collections stays "Coming soon".
 
 - **Bookmarks are private.** They are read and written only through the signed-in session, under `/priv/social/v1/bookmarks/`, and Nexus is never asked for a list of
   them. The app reads the whole directory, turns it into addresses and asks Nexus for those posts by id (`NexusRepository.fetchBookmarked`), newest post first, ten to a
@@ -2520,6 +2521,28 @@ the list is refreshed.
 
 Tests: `BookmarksTest`, `BookmarksListTest`, `BookmarkServiceTest`, `FeedFilterTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and `BookmarksJourneyTest`
 and `CardActionsJourneyTest` (CI's emulator).
+
+### Collections
+
+The Collections destination, a collection's own page and Follow: iOS's `CollectionsView`, the collection's part of `PostDetailView`, and `CollectionHeroActions`, with
+their words. Creating, changing and deleting a collection come in a later slice, so there is no New Collection and no Delete.
+
+- **The destination** has three sections, each a list of its own with Home's holder and paging rules: My Collections, under the [Bookmarks](#bookmarks) card and with the
+  viewer's picture; Followed Collections, the bookmarks that are collections; and Discover Collections, everybody's by popularity. A section loads, fails and shows ten more
+  ("Show more") by itself. Only Discover says that it is empty. A page that failed leaves "Show more" to ask again, and pulling down asks for all of them.
+- Its place is kept over a rotation, and after process death it returns to the row that was at the top when the first pages have it, else to the top.
+- **A collection's page** is what its card opens anywhere, and a link to it. It is titled "Collection" and has the card, "Posts" with how many the collection names, and
+  those posts in its order, all at once. What Nexus does not know is left out. It has no replies and no reply bar. The posts are cached for five minutes under the
+  collection (`NexusRepository.fetchCollectionItems`).
+- **Follow** is in the card on that page, for somebody else's collection. Following is saving it as a bookmark, so all of [Bookmarks](#bookmarks) holds for it, privacy
+  included. The app's banner says how it ended, also when the page has been left.
+
+Where it departs from iOS: when a collection's refreshed post names other posts than the cached one did, they are asked for at once, where iOS shows the cached ones until
+they are stale. A failure of a section is read out by TalkBack.
+
+Where nothing can be written there is no Follow, and Collections stays "Coming soon".
+
+Tests: `CollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and `CollectionsJourneyTest` (CI's emulator).
 
 ### What Nexus does not know yet
 

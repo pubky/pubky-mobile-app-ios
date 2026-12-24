@@ -106,6 +106,19 @@ object TestTags {
 
     // Collections and, opened from its card, Bookmarks (iOS's identifiers).
     const val COLLECTIONS_LIST = "collections.list"
+    const val COLLECTIONS_MINE = "collections.mine"
+    const val COLLECTIONS_FOLLOWED = "collections.followed"
+    const val COLLECTIONS_DISCOVER = "collections.discover"
+
+    /** A section's "Show more" and what it says in place of collections; [section] is one of the three above. */
+    fun collectionsMore(section: String): String = "$section.more"
+    fun collectionsStatus(section: String): String = "$section.status"
+
+    // A collection's own page and the notice after a press on Follow.
+    const val COLLECTION_ITEMS = "collection.items"
+    const val COLLECTION_FOLLOW = "collection.follow"
+    const val FOLLOW_NOTICE = "collection.notice"
+
     const val BOOKMARKS_CARD = "collections.bookmarks"
     const val SCREEN_BOOKMARKS = "screen.bookmarks"
     const val BOOKMARKS_BACK = "bookmarks.back"
