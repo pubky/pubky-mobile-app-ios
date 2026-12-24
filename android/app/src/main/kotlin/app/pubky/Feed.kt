@@ -35,7 +35,7 @@ class Feed(
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)
 
-    /** Its composer, which only the debug build has yet. */
+    /** Its composer; null for a feed that is only read, as the benchmark build's. */
     val composers: Composers? = composers?.composers(reader, ownPosts, login)
 
     /** What its viewer searched for. */

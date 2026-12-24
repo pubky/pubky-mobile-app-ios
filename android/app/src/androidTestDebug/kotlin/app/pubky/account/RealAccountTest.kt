@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 import java.util.UUID
 
 /**
- * The real account as the debug build opens it: the real graph, on the device, up to the sign-in screen. Nothing is saved
+ * The real account as the debug build opens it: the graph and feed the release build has, on the device, up to the sign-in screen. Nothing is saved
  * when it starts and no wallet button is pressed, which are its only reasons to make a request.
  */
 @RunWith(AndroidJUnit4::class)

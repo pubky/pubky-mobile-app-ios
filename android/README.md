@@ -11,22 +11,23 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole and whose selected pill is never wider than its item, with the viewer's picture for Profile's icon where there is an account (see [The picture on Profile](#the-picture-on-profile)), one `NavHost` with a saved back stack per destination, system back and state restored
-  after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug and benchmark builds only (below) and
-  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) and [Collections](#collections) in the debug build only;
-  elsewhere these five show one shared "Coming soon" screen. Only the debug build
-  signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
+  after rotation and process death (`app.pubky.navigation`). The release and minified builds show it once an account is signed in. The debug and
+  benchmark builds show it at once, over a [synthetic feed](#synthetic-feed-debug); in the benchmark build, whose feed is only read, [Settings](#settings) and [Collections](#collections)
+  are a "Coming soon" screen.
+- The [real account](#real-account): what the release and minified builds are, and the debug build on request. It signs in with a wallet, reads the real Nexus and
+  writes to its homeserver. It has not met a real wallet, the public relay or a public homeserver yet, and under R8 no more than its sign-in screen has been tried.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
-  restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
-- Home's feed, in the debug and benchmark builds only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
+  restoring, and what can go wrong. The debug build shows them on request, over a scripted account or the real one.
+- Home's feed, a signed-in account's or, in the debug and benchmark builds, a synthetic Nexus's with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures, which open in a full-screen viewer, its videos and audio, which play, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
-  its reading view (see [Articles and collections](#articles-and-collections)). In the debug build the same screens show the real
-  feed of a [real account](#real-account-debug), under its own mutes and blur setting. A post's
+  its reading view (see [Articles and collections](#articles-and-collections)). A [real account's](#real-account) feed is under
+  its own mutes and blur setting. A post's
   first web link has a card (see [Link previews](#link-previews)); players for YouTube and Vimeo, and X posts, are missing.
-  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or, in the debug build, one of their saved feeds
+  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
   in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
 - Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
@@ -36,18 +37,18 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
-- The viewer's bookmarks (`app.pubky.bookmarks`), in the debug build only, on the same synthetic data: saving a post from its card, and the list of
+- The viewer's bookmarks (`app.pubky.bookmarks`): saving a post from its card, and the list of
   what is saved, opened from Collections (see [Bookmarks](#bookmarks)).
-- The Collections destination (`app.pubky.collections`), in the debug build only, as are Follow and the viewer's own collections made,
+- The Collections destination (`app.pubky.collections`), Follow and the viewer's own collections made,
   filled and deleted; and a collection's own page with its posts, wherever there is a feed (see [Collections](#collections)).
-- A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
+- A post's own screen (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The Nexus client (`app.pubky.nexus`), which reads, and asks Nexus to index the viewer after their first profile or when it does not know them, behind the screens that read Nexus in the debug and benchmark builds, over a synthetic
-  transport or, for the debug build's real account, the real one: the iPhone app's Nexus v1 transport, its
+- The Nexus client (`app.pubky.nexus`), which reads, and asks Nexus to index the viewer after their first profile or when it does not know them, behind the screens that read Nexus, over the real
+  transport or, in the debug and benchmark builds, a synthetic one: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
   tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
@@ -56,8 +57,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
-  [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
-  `SocialObjects` (the crate's builders of posts, tags, follows, mutes and bookmarks; see [Writing posts](#writing-posts)), which only the debug build uses.
+  [Grant client and session holder](#grant-client-and-session-holder)), which the account engine uses, and
+  `SocialObjects` (the crate's builders of posts, tags, follows, mutes and bookmarks; see [Writing posts](#writing-posts)).
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -77,24 +78,22 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 - The wallet hand-off (`app.pubky.auth`): opening Pubky Ring or Bitkit with an authorization link, and receiving Ring's
-  callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
-- The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
-  Only the debug build constructs it (see [Account engine](#account-engine)).
+  callback links (see [Wallet hand-off](#wallet-hand-off)).
+- The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state
+  (see [Account engine](#account-engine)).
 - Signing up (`app.pubky.signup`): "New here?", the phone number, the SMS code and the invite code they earn, with which Ring or Bitkit
-  makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
+  makes the pubky (see [Signing up](#signing-up)).
 - The onboarding of an account without a profile (`app.pubky.onboarding`): the profile, tags of interest, people to follow and the welcome at
-  Home. Only the debug build shows it (see [Onboarding](#onboarding)).
+  Home (see [Onboarding](#onboarding)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
-- Deleting the account's data from its homeserver (`app.pubky.deletion`), in the debug build only, from [Settings](#deleting-the-account). It has not met a real homeserver yet.
-- The viewer's notifications (`app.pubky.notifications`), in the debug build only: a tab on their own profile, a badge in the bottom bar and the
+- Deleting the account's data from its homeserver (`app.pubky.deletion`), from [Settings](#deleting-the-account). It has not met a real homeserver yet.
+- The viewer's notifications (`app.pubky.notifications`): a tab on their own profile, a badge in the bottom bar and the
   read mark shared with web and iPhone (see [Notifications](#notifications)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
-  one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
-  [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
+  one in, or an article with a cover. The [real account](#real-account) writes to its own homeserver; over the debug build's synthetic feed
+  the homeserver is in the app's own process (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
-- The real account in the debug build, on request, with the real Nexus behind Home and the other screens that read it (see [Real account](#real-account-debug)). It has not
-  met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
   [The account against a testnet](#the-account-against-a-testnet)).
 
@@ -106,9 +105,10 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/account/` | The account: its engine and screens, and `RealAccount`, which starts the one the app is for. |
 | `app/src/main/kotlin/app/pubky/acknowledgements/` | The [licence notices](#licence-notices): their list and texts, opened from Settings. |
-| `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post or an article, the service that writes it, and the composer. Only the debug build constructs the service. |
-| `app/src/main/kotlin/app/pubky/linkpreview/` | The cards of web links: what they are asked of, what is remembered, and the card. Only the debug and benchmark builds have a source for them. |
+| `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post or an article, the service that writes it, and the composer. |
+| `app/src/main/kotlin/app/pubky/linkpreview/` | The cards of web links: what they are asked of, what is remembered, and the card. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
@@ -118,15 +118,15 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/support/` | The forms to Pubky's support desk and the service that sends them. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
-| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and the real one, in `app.pubky.debug`. |
+| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and what a launch's extras ask for, in `app.pubky.debug`. |
 | `app/src/synthetic/` | The synthetic Nexus behind Home's feed, its pictures and its cache, also in `app.pubky.debug`. Compiled into the debug and benchmark builds only. |
 | `app/src/benchmark/` | The benchmark build only: `BenchmarkPubkyApplication`, whose Home shows the synthetic feed. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/` and `app/src/synthetic/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
-| `app/src/androidTestDebug/` | Tests on the device, most of them Compose UI tests, of what the minified and release builds do not show or use, such as Home's feed and threads; the minified test APK leaves them out. |
+| `app/src/androidTestDebug/` | Tests on the device, most of them Compose UI tests, that need the debug build's synthetic feed or scripted account, or call code R8 would have renamed; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
-| `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
+| `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call by name, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
 | `rust-adapter/src/androidTest/` | The adapter's instrumented tests: they reach its internal API and the generated bindings, so they live in the module and run from its own test APK, which holds the module. `kotlin/app/pubky/rustadapter/testhooks/` drives the test library; the test APK's own manifest and resources (a device admin, a service in a process of its own, a network security config) are here too, never in the app. |
@@ -143,9 +143,9 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 
 | Build type | Application ID | R8 | Signed with | For |
 |------------|----------------|----|-------------|-----|
-| `debug` | `app.pubky.mobile.debug` | off | the local debug key | development; installs beside a release build |
+| `debug` | `app.pubky.mobile.debug` | off | the local debug key | development, over the synthetic feed unless a launch asks for the [real account](#real-account); installs beside a release build |
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
-| `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest` |
+| `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest`, and the start on the sign-in screen |
 | `benchmark` | `app.pubky.mobile.benchmark` | on (copies `release`) | the local debug key | the [performance measurements](#performance-measurements): the release build over the synthetic feed, profileable and not debuggable. Never distributed |
 
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
@@ -153,14 +153,16 @@ synthetic feed (`src/synthetic/`, which the benchmark build shares) and the scri
 [Scripted account](#scripted-account-debug)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
-manifest for strings the minified and release builds must not hold (among them the feed's `.invalid` host, its cache directory name, a fixture author's
-name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
-secret, the address of the relay the account engine signs in through, and the directory of the real account's pictures). Finding no relay address shows only that the
-string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
-account too. The minified and release
-builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
-looks for, and a variant with no APK to search fails. The `benchmark` build is the one exception, by its name: it
-must hold the feed's four markers and fails on any of the account's or the debug application's. It finds those strings, not every trace of debug code. Its result is in
+manifest for strings that only one part of the code has and that R8 does not rename.
+
+| Build | Must hold | Fails on |
+|-------|-----------|----------|
+| `release`, `minified` | the real account's: the relay the account engine signs in through, Homegate's address and the directory of the real feed's pictures | the synthetic feed's and the debug build's |
+| `benchmark` | the synthetic feed's: its `.invalid` host, its cache directory name, a fixture author's name and its clips' | the real account's, which would make requests, and the debug build's |
+| `debug` | all of them, among them the debug code's package and application class and the scripted account's directory and secret | nothing, so the search is known to find what it looks for |
+
+A variant with no APK to search fails. It finds those strings, not every trace of debug code, and that the real account is
+in an APK does not show that it works there. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -323,7 +325,7 @@ checkout (and again after any change under `../rust/`):
 | The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 | Measure performance on a running emulator | see [Performance measurements](#performance-measurements) |
-| Check that only the debug and benchmark APKs hold the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`, `checkBenchmarkSyntheticFeed`) |
+| Check which app each APK holds, the real account or the synthetic feed ([Build types](#build-types)) | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`, `checkBenchmarkSyntheticFeed`) |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `check-test-apk` on both and `check-apk` on the debug and minified APKs |
 
@@ -592,9 +594,10 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `NexusDecodingTest` against the minified build (R8), then
   `rust-adapter`'s own test APK twice (`ci-android-emulator.sh instrument-self`, as it instruments itself): debug, and
   release with R8 over the whole test APK (`androidTest.enableMinification`; consumer-rules.pro and
-  `proguard-test.pro`), then a cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
-  (`ci-android-emulator.sh crashed`: a crash of another process on the emulator is not blamed on it), with a
-  screenshot. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
+  `proguard-test.pro`), then a cold start of the minified app that must show the real account's sign-in screen and still be running with no crash record of its own in logcat
+  (`ci-android-emulator.sh launch`; `crashed`: a crash of another process on the emulator is not blamed on it), with a
+  screenshot. It finds the screen from outside, by its test tag, which the app hands to the system as a resource ID (`uiautomator dump`), so no keep
+  rule is needed for it. With nothing saved the app makes no request to get there. It presses nothing: nothing past that screen has run under R8. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
 - it installs the APKs `android-build` uploaded (the app's in `android-apks`, the adapter's test APKs in
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
@@ -719,7 +722,7 @@ given.
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
 | Coil (`coil-core`, `coil-network-okhttp`) | 3.7.0 | Maven Central (`io.coil-kt.coil3`), the newest release. Decodes, scales and caches pictures. Its Compose and `ImageView` modules are not used. It moves Okio to 3.18.2 and adds AndroidX ExifInterface 1.4.2. |
-| Media3 (`media3-exoplayer`, `media3-datasource-okhttp`) | 1.11.2 | Google Maven (`androidx.media3`), the newest stable (1.12.0-rc02 is a release candidate), looked up on 23 December 2026. Plays videos and audio, over the OkHttp above; its UI and session modules are not used. It adds Guava 33.3.1, and 1.0 MB to the benchmark APK, the minified build that has a feed (0.5 MB compressed). |
+| Media3 (`media3-exoplayer`, `media3-datasource-okhttp`) | 1.11.2 | Google Maven (`androidx.media3`), the newest stable (1.12.0-rc02 is a release candidate), looked up on 23 December 2026. Plays videos and audio, over the OkHttp above; its UI and session modules are not used. It adds Guava 33.3.1, and 1.0 MB to the benchmark APK (0.5 MB compressed). |
 | Macrobenchmark (`benchmark-macro-junit4`), UI Automator (`:macrobenchmark` only, never in the app) | 1.5.0; 2.4.1 | Google Maven (`androidx.benchmark`, `androidx.test.uiautomator`), the newest stable of each, looked up on 22 December 2026. |
 | libphonenumber | 9.0.46 | Maven Central (`com.googlecode.libphonenumber:libphonenumber`), the newest release, looked up on 23 December 2026. Google's own phone number rules, for [signing up](#signing-up); no dependencies. Its data for short numbers and for finding numbers in text is left out of the APK. It adds about 115 KB to the minified APK: 87 KB of number formats and 27 KB of code once a screen calls it. |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
@@ -789,8 +792,7 @@ The texts are shown as they stand, a paragraph at a time in a lazy list. No buil
 
 `app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
 and iOS default) and lists what its [filters](#filters) or a [saved feed](#saved-feeds) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
-states, and `PostCard` is `PostCardView`. Only the debug and benchmark builds have a feed to show, the benchmark build the [synthetic](#synthetic-feed-debug) one alone; the minified
-and release builds show the app's name on Home until they get sign-in.
+states, and `PostCard` is `PostCardView`. The feed is the signed-in [real account's](#real-account); the debug and benchmark builds have a [synthetic](#synthetic-feed-debug) one, the benchmark build that alone.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
@@ -909,7 +911,7 @@ Covered by `HomeTimelineViewModelTest`, `FeedFilterTest` and `SyntheticNexusTest
 ### Saved feeds
 
 `app.pubky.feeds` has the tabs under Home's top bar (`FeedTabsBar`, iOS's): the drawer's own list first, named after its reach, then the
-feeds the viewer saved, on any client, the oldest first. Only the debug build reads them; the benchmark build has the drawer's tab alone.
+feeds the viewer saved, on any client, the oldest first. The benchmark build reads none and has the drawer's tab alone.
 
 - A saved feed is a private file of the viewer's, `/priv/social/v1/feeds/<id>.json`, listed and read through the signed-in session alone
   (`SavedFeedsService`, as the feed's login). A file that cannot be read, or is no feed, is left out and hides none of the others.
@@ -997,8 +999,9 @@ Where it departs from iOS:
 
 A web link somebody else wrote opens only after a question, as iOS's `ExternalLinkGate`: "Leave Pubky?", the whole address, "Open
 <host>" and "Cancel". The address is the destination itself, because the words of a link, an article's or a profile's, need not
-say where it goes. `ExternalLinkGate` (`app.pubky.navigation`) wraps the shell, and `LocalExternalLinks` is the only thing in it that
-opens web links: those of post text, articles, bios and a profile's Links section, and a post's files.
+say where it goes. `ExternalLinkGate` (`app.pubky.navigation`) wraps the shell, and `LocalExternalLinks` opens the web links other people
+wrote: those of post text, articles, bios and a profile's Links section, and a post's files. The app's own pages do not go through it: [Settings](#settings) opens
+the ones it links to with `openInBrowser`, without a question.
 
 - It follows the viewer's `privacy.showConfirm`, on unless they turned it off ([Viewer preferences](#viewer-preferences)), and reads it
   at each tap. [Settings](#settings) changes it.
@@ -1013,7 +1016,7 @@ Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJo
 ### Post detail
 
 `app.pubky.post` is the iPhone app's `PostDetailView` and `PostDetailModel`: `PostDetailViewModel` loads the
-thread and `PostDetailScreen.kt` draws it. Only the debug and benchmark builds can reach it, as only they have a feed.
+thread and `PostDetailScreen.kt` draws it.
 
 - What it shows: under "Replying to", the post a reply answers, drawn as a reposted post is; the post with all its text and
   its full date and time under it; then "Replies · N", N being the replies loaded, oldest first, or "No replies yet.". A
@@ -1061,7 +1064,7 @@ and `PostCardSemanticsTest` (emulator).
 `app.pubky.profile` is a user's profile, where only [following](#following), muting and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status) and [edit](#edit-profile): the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
-Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug and benchmark builds can reach it.
+Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list.
 
 - The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count (under the pubky where both do not fit on a line), "Follows you", the bio
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
@@ -1090,7 +1093,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
   position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
   cache or Nexus; a position past the first page is not kept.
-- The viewer's own profile starts with a [Notifications](#notifications) tab, in the debug build; it opens on the overview all the same.
+- The viewer's own profile starts with a [Notifications](#notifications) tab, except in the benchmark build; it opens on the overview all the same.
 - Accessibility: each tab says its title, its count and whether it is selected. A person's card is one button, and Follow on it another.
 
 Where it departs from iOS:
@@ -1114,7 +1117,7 @@ and by `ProfileJourneyTest`, `ProfilePictureJourneyTest`, `ProfileListsTest`, `P
 ### Hot
 
 `app.pubky.hot` is the iPhone app's `HotView` with `HotModel` (`HotViewModel`) and `HotFilterDrawerView`: three tabs under one
-filter. Only the debug and benchmark builds can reach it, and it only reads.
+filter. It only reads.
 
 - Tags: the first three hot tags as cards, with their place, up to three of the people who applied them and how many posts carry
   them, then the rest, up to 40 in all, as chips with their counts. Users: ten people, on the cards of a profile's lists. Posts: the most
@@ -1148,7 +1151,7 @@ Covered by `HotViewModelTest` and `SyntheticNexusTest` (JVM) and by `HotJourneyT
 
 ### Search
 
-`app.pubky.search` is the iPhone app's `SearchView` with `SearchModel` (`SearchViewModel`). Only the debug and benchmark builds can reach it, and of the
+`app.pubky.search` is the iPhone app's `SearchView` with `SearchModel` (`SearchViewModel`). Of the
 network it only reads.
 
 - With nothing typed it offers the last eight searches, with Clear, and three hot tags. A text is searched for 300 ms after the last letter, or at
@@ -1504,9 +1507,9 @@ app's activity).
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
-([Nexus cache](#nexus-cache)). Only the debug and benchmark builds build it: both in `AppContainer` over the synthetic
-transport ([Home feed](#home-feed)); the debug build also in `ScriptedNexus` over that transport, for a [scripted account](#scripted-account-debug) without a
-profile, and in `RealNexus` over the real one for the [real account](#real-account-debug), the only one whose requests leave the app.
+([Nexus cache](#nexus-cache)). `RealAccount` builds it over the real transport for the [real account](#real-account), the only one whose requests leave the app. The debug and benchmark builds build one in `AppContainer` over the synthetic
+transport ([Home feed](#home-feed)), and the debug build another in `ScriptedNexus` over that transport, for a [scripted account](#scripted-account-debug) without a
+profile.
 Android does not use Nexus's `v1/bootstrap` yet. Nexus is never asked what the viewer saved: that is private, and on their homeserver ([Bookmarks](#bookmarks)).
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
@@ -1583,8 +1586,8 @@ Android does not use Nexus's `v1/bootstrap` yet. Nexus is never asked what the v
   one does not: a cached page of Home, or of a post's replies, without a post turns into the error, as there is nothing to keep.
 - A real account is restored with its homeserver, as on iOS: opened offline, it shows "Couldn't restore your session" and none of
   this until Retry works.
-- `AppContainer` builds the instance over the synthetic feed's directory, in the debug and benchmark builds. The debug build alone has two more: `RealNexus`'s over
-  `nexus-cache/`, and `ScriptedNexus`'s in a directory of its own. Each is built at most once per process. When
+- `AppContainer` builds the instance over the synthetic feed's directory, in the debug and benchmark builds, `RealAccount` the real account's over
+  `nexus-cache/`, and the debug build's `ScriptedNexus` one in a directory of its own. Each is built at most once per process. When
   Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
   `RUNNING_LOW` and `RUNNING_CRITICAL`), the application has them run `trimMemory()`, as iOS does on a memory warning.
 
@@ -1606,8 +1609,8 @@ Where Android departs from iOS, and why:
 ## Notifications
 
 `Notifications` (`app.pubky.notifications`) is iOS's `NotificationsModel`: one login's notifications and until when they are read. It is
-made with the login's `Feed` and over with it; an answer that comes later is neither shown, saved nor written. Only the debug build makes one,
-over the synthetic feed and for the [real account](#real-account-debug); elsewhere there is no tab and no badge.
+made with the login's `Feed` and over with it; an answer that comes later is neither shown, saved nor written. The [real account](#real-account) has one, and
+the debug build's synthetic feed; the benchmark build has no tab and no badge.
 
 - **Reading.** `v1/user/{pubky}/notifications`, 20 a page, the first one cached as iOS caches it. A malformed entry is left out and the
   rest of its page kept; a type the app does not know is kept too. After each page one request asks who the people of the rows shown are,
@@ -1655,9 +1658,8 @@ Tests (`src/test/`): `NotificationsLastReadTest` (the mark, two devices in turn,
 ## Session storage
 
 `app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Only the
-[account engine](#account-engine) calls it. Only the debug build constructs that: the [real account](#real-account-debug) over
-the files below, the [scripted account](#scripted-account-debug) over files and keys of its own. R8 removes the package from the
-minified and release builds. It needs no R8 rule: the JSON is read and written by hand, with no generated serializer.
+[account engine](#account-engine) calls it: the [real account's](#real-account) over
+the files below, the debug build's [scripted account's](#scripted-account-debug) over files and keys of its own. It needs no R8 rule: the JSON is read and written by hand, with no generated serializer.
 
 - `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
   writes. `PendingFlowStore` / `EncryptedPendingFlowStore`: one `PendingFlowRecord`, iOS's fields; `createdAt` is epoch
@@ -1702,12 +1704,12 @@ is hardware-backed where the device has it.
 
 Tests: `src/test/` covers the formats, the redaction and every mapping above with a fake key source, and reads checked-in
 files made outside the app's code (`src/test/resources/session/`). `EncryptedStoresKeystoreTest`
-(`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: until the app uses the stores,
-the minified build has none to test. In-memory stores for other tests are in `src/test/`.
+(`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: they have not run
+under R8. In-memory stores for other tests are in `src/test/`.
 
 ## Grant client and session holder
 
-Only the [account engine](#account-engine) uses them, and only the debug build constructs that.
+Only the [account engine](#account-engine) uses them.
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
@@ -1737,8 +1739,8 @@ checks that a crate that is not initialised answers `Network`; it makes no flow 
 
 `app.pubky.auth` is M3's boundary with the wallets, built from
 [`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Only the
-[account engine](#account-engine) calls `WalletOpener` and reads callbacks. Only the debug build's
-[real account](#real-account-debug) opens the real wallets; its [scripted account](#scripted-account-debug) stands in for them.
+[account engine](#account-engine) calls `WalletOpener` and reads callbacks. The
+[real account](#real-account) opens the real wallets; the debug build's [scripted account](#scripted-account-debug) stands in for them.
 
 **Opening a wallet.** `WalletOpener.open(signer, link)` sends the SDK's `pubkyauth://` link, unchanged, to one package. For
 Ring that is `app.pubkyring` if installed, otherwise `to.pubky.ring`; for Bitkit, `to.bitkit`.
@@ -1773,7 +1775,7 @@ depends on what the engine last told it (`setPending`):
 
 | Told | Kept |
 |------|------|
-| Nothing yet: the launch is still deciding, or no engine runs (no real account was opened) | The first eight different callbacks; none is delivered until the engine decides. The first, because the one that started the app is Ring's. |
+| Nothing yet: the launch is still deciding, or no engine runs (the debug build's feed without an account) | The first eight different callbacks; none is delivered until the engine decides. The first, because the one that started the app is Ring's. |
 | A pending attempt | Only that attempt's, so another app's flood cannot push out Ring's cancel. |
 | No pending attempt | One: they are all stale and mean the same. |
 
@@ -1781,22 +1783,21 @@ What is left: a flood that began before Ring's callback, while the launch is und
 costs navigation only, as above.
 
 `singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
-launcher or by a callback. A post's web link (`ExternalLinks.kt`, only in a build with a feed) opens the browser with
+launcher or by a callback. A post's web link (`ExternalLinks.kt`) opens the browser with
 `FLAG_ACTIVITY_NEW_TASK`, in a task of its own, so starting Pubky again does not close it. The system's pickers, for pictures and
 files, and the share sheet are opened without that flag, so one that stays in this app's task is closed that way. A later browser
 tab in this task has to allow for it too.
 
 Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the parser with the debug scheme
 (`src/testDebug/`); the merged manifest, the package manager and delivery to the activity on an emulator
-(`src/androidTestDebug/`, debug only, as the minified build has no caller).
+(`src/androidTestDebug/`, debug only).
 
 ## Account engine
 
 `AccountEngine` (`app.pubky.account`) joins the stores, the wallet hand-off, the grant client and the session holder: iOS's
 `AppSessionModel` and `PubkyAuthService`. Its reference is `../docs/architecture.md` ("Sign-in: the grant flow", "Session
-restore", "Grant sessions"). **Only the debug build constructs it**, for a [real](#real-account-debug) or a
-[scripted](#scripted-account-debug) account: `AppContainer`, `PubkyApplication` and `MainActivity` do not, so R8 removes it from
-the other builds.
+restore", "Grant sessions"). `AccountGraph` constructs it for the [real account](#real-account), and the debug build for a
+[scripted](#scripted-account-debug) one too. The benchmark build has none: its application starts no account, so R8 removes the engine.
 
 `AccountGraph` joins it to everything it needs, and to the [viewer preferences](#viewer-preferences) and the [drafts](#drafts) as its `AccountData`.
 `AccountGraph.on` is the real one: `RustGrantClient`, the encrypted stores, the wallets on the device, the container's
@@ -1866,7 +1867,7 @@ to. The engine must be given a scope on the main thread, one per process.
 Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
 
 1. `AccountData.activate(pubky)`: what is kept for another account goes. [`ViewerPreferences`](#viewer-preferences)
-   and the [real account's](#real-account-debug) `AccountFeed` implement it. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+   and the [real account's](#real-account) `AccountFeed` implement it. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
 2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
    `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
    kept costs a read.
@@ -1899,8 +1900,8 @@ refusals, the mark, sign-out, process death and the end of an onboarding. `AuthC
 ## Signing up
 
 `app.pubky.signup` is iOS's Fair Access (`PubkyApp/Signup/`; `../docs/architecture.md`, "Sign-up and onboarding"): a phone number, the
-code texted to it, and the invite code Homegate hands out for it, which a wallet then makes a pubky with. Only the debug build shows it, over the
-[scripted account](#scripted-account-debug) or the [real one](#real-account-debug), **where "Send Code" texts a real phone.**
+code texted to it, and the invite code Homegate hands out for it, which a wallet then makes a pubky with. The [real account](#real-account) has it, **where "Send Code" texts a real phone**, and the debug
+build's [scripted account](#scripted-account-debug).
 
 - **`Signup`** is `FairAccessModel` with the part of `RootView` that keeps it. One per process beside the engine, so a rotation finds
   a request in flight, and every action changes the state before it suspends, so a second tap finds the first one's. Its state holds
@@ -1946,7 +1947,7 @@ Homegate: it would text somebody.**
 `profile.json` creates one, picks up to five tags of interest, follows suggested people and lands on Home, where it is welcomed.
 
 - **`Onboarding`** is `OnboardingModel`: the three steps, all in one object, so Back and Continue find each as it was left. There is one per login,
-  made by [`AccountFeed`](#real-account-debug) at `ProfileMissing` with that login's one `Feed`, whose reader, overlays and follows it uses. The feed is
+  made by [`AccountFeed`](#real-account) at `ProfileMissing` with that login's one `Feed`, whose reader, overlays and follows it uses. The feed is
   published when the onboarding has finished and the preferences are known. So nothing is handed over: the profile as saved, and the follows
   Nexus does not have yet, are the feed's already. `Feed.arrival` holds the rest of iOS's `SessionCarryOver`: All in place of My network
   when nobody was followed, and the welcome. A sign-out, a refused grant and another login end it with the feed: nothing more is written, shown or told.
@@ -2037,7 +2038,7 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.MainActivity --es pubk
 
 It is the real engine, records and Keystore encryption over `ScriptedAccount` (`src/debug/`), which stands in for the
 relay, the homeserver, the wallets, Homegate and the profile read. It makes no request and opens no wallet or store. Its records are in
-`noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account-debug), and a
+`noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account), and a
 fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. With an
 ordinary script that shell has no control to sign out. A script without a profile has a feed and a homeserver of its own instead (`ScriptedNexus`, `ScriptedHomeserver`): what its
 onboarding and then its shell write is there until the next fresh launch, and its Profile tab signs out. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
@@ -2070,9 +2071,14 @@ that start signed out every one but `signUp` has a profile for either.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 
-### Real account (debug)
+### Real account
 
-The debug build signs in with a real wallet when a launch asks for it:
+`RealAccount` (`app.pubky.account`) is what the app is for: the account graph, the feed over production's Nexus with its cache and pictures, what writes to
+the user's homeserver, and the support desk. The release and minified builds show it and nothing else: `PubkyApplication` starts it with the
+process's first activity and keeps it, so a later activity finds the same engine, and there is one graph and one `NexusCache` per process. They
+read no launch extra.
+
+The debug build starts the same one, when a launch asks for it:
 
 ```sh
 ACTIVITY=app.pubky.mobile.debug/app.pubky.MainActivity
@@ -2082,7 +2088,7 @@ adb shell am start -S -n $ACTIVITY --es pubky.account feed          # back to th
 adb shell am start -S -n app.pubky.mobile.debug/app.pubky.debug.AdbActivity --es pubky.account realSignOut
 ```
 
-**The real account is remembered** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
+**The debug build remembers it** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
 after its process was killed and brings no extra. While it is, every launch without the extra opens the real account: a
 callback, the launcher icon, a plain `am start`. An extra for the [synthetic feed](#synthetic-feed-debug) (any `pubky.synthetic.*`) without `pubky.account` asks
 for that feed, as `feed` does, so what is meant for scripted writes is never published; with both, `pubky.account` decides. A launch that asks for anything else (`feed`, a script, an unknown name)
@@ -2102,7 +2108,7 @@ so stop the app first (`-S`).
   refused during a publish ends the login as any refusal does: the sign-in screen, as on iOS. The [draft](#drafts) last saved stays for the
   same account; what was typed since is lost with the composer, as on iOS.
 - **One feed per login** (`AccountFeed`, `app.pubky.account`). The cache, its repository and the pictures are one each per process
-  (`RealNexus`, `src/debug/`), whatever becomes of the account, the engine or the activity. Each login gets a `NexusReader` and
+  (`RealAccount`), whatever becomes of the account, the engine or the activity. Each login gets a `NexusReader` and
   `Protections` of its own, the same pubky signing in again too. When a login ends, however it does, its reader is closed and the cache's epoch
   moves on, so a late answer of Nexus is neither shown nor stored. (A picture still loading after a refused grant may be kept: pictures are
   public, are found by their address alone, and stay for the same account anyway.)
@@ -2118,14 +2124,14 @@ so stop the app first (`-S`).
   Collections, which suggests that Nexus lists them under All; the cards can show them. Not checked against the real Nexus.
 - **Signing out** is a button on the viewer's own profile, as on iOS: `AccountEngine.signOut`, at once and without a question. Only this account's shell has it
   (`AccountShell`); over the synthetic feed nobody is signed in.
-- **`realSignOut`** signs out from a computer, also where there is no profile to open. It waits until the restore has ended, since the engine
+- **`realSignOut`**, in the debug build, signs out from a computer, also where there is no profile to open. It waits until the restore has ended, since the engine
   takes no sign-out before, then calls `AccountEngine.signOut` (or `signOutFromMigration` while an account is being
   migrated). Offline it therefore waits for the restore to fail, and
   as long as a restore that hangs does. Any app can start `MainActivity`, so there the name means nothing and shows the feed, as
   an unknown one; `AdbActivity`, an alias in the debug manifest, needs a permission that the adb shell has and ordinary apps
   cannot get. Without a session it does nothing; a sign-in that still waits
   for its wallet is ended by its own Cancel. It happens once: a rotation or a return from Recents does not repeat it.
-- **One engine per process**, built by the first launch that shows the real account and kept, also while a later launch in
+- **One engine per process**, built by the process's first activity, in the debug build by the first launch that shows the real account, and kept, there also while a later launch in
   that process shows something else.
 
 Tests: `AccountGraphTest` (`src/test/`: withholding, retry, the reads on a return, account switch, sign-out, a grant refused during
@@ -2201,7 +2207,7 @@ where `force-stop` and `-S` do not.
 
 ### The account against a testnet
 
-`TestnetAccountTest` (`src/androidTestDebug/`, `app.pubky.testnet`) runs `AccountGraph.on` as the debug build does, the engine,
+`TestnetAccountTest` (`src/androidTestDebug/`, `app.pubky.testnet`) runs `AccountGraph.on` as the app does, with `RealAccount`'s feed, in the debug build: the engine,
 stores, Keystore, holder, preferences, `RustGrantClient` and the account's feed with its composers, overlays and drafts included,
 against a pubky homeserver that exists only for the run. The wallet and Nexus are stand-ins.
 `../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
@@ -2288,10 +2294,9 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 
 ## Writing posts
 
-`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts of text, pictures and files, and for articles. Only the debug build constructs `PostWriteService`: for the
-[synthetic feed](#synthetic-feed-debug), over a session that is a map in its own process, and for the [real account](#real-account-debug), over that
-login's session. So only the debug build, launched for the real account, can write to a real homeserver; the release, minified and
-benchmark builds have none of it.
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts of text, pictures and files, and for articles. `PostWriteService` is constructed for the [real account](#real-account), over that
+login's session, which writes to a real homeserver, and in the debug build for the
+[synthetic feed](#synthetic-feed-debug), over a session that is a map in its own process. The benchmark build has none of it.
 
 **`ComposeRules`** are iOS's: a composer counts UTF-16 units of the text as typed and takes the part of an insertion that fits,
 cut between characters, while the write path checks what the specs count, code points of the trimmed text. The first link of a
@@ -2461,7 +2466,7 @@ nothing was tried with TalkBack speaking.
 
 `Composers` is iOS's `ComposePresenter` and `PublishNoticeCenter`: the one composer a login can have open, the notice of what it published, and the
 [deletions](#the-more-menu-editing-and-deleting). A
-`Feed` has it when it was given a `Composers.Factory`, which only the debug build's two feeds are. It ends with the login: the composer
+`Feed` has it when it was given a `Composers.Factory`, which the [real account's](#real-account) is and, of the synthetic ones, the debug build's. It ends with the login: the composer
 closes, a publish sends nothing more, and an answer that comes late records nothing and shows no notice.
 
 - **The "+"** floats over Home as on iOS. What Home scrolls ends above it, so that it covers nothing of the last card for good.
@@ -2479,7 +2484,7 @@ Tests: `ComposersTest` (JVM); `ComposerJourneyTest`, `ComposerRecreationTest` in
 ### Replies, reposts and quotes
 
 A card and a post's own screen open the same composer, as on iOS. `PostActions` (`app.pubky.home`) is iOS's `compose` environment. A shell without
-composers provides none, and there the counts are plain figures and there is no reply bar: so in the release, minified and benchmark builds.
+composers provides none, and there the counts are plain figures and there is no reply bar: so in the benchmark build.
 
 - **The pills** are the counts of replies and reposts, in every list, on a post's own screen and at the end of an open article. They act on what
   the card's tags and counts belong to (`actionTarget`): for the viewer's own plain repost, the original. With that one deleted, missing or a
@@ -2568,7 +2573,7 @@ Tests: `FollowsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, a
 ### Own profile and status
 
 The Profile destination, and a link to oneself, show the viewer's own profile as iOS does: titled "You", with its own empty texts, without Follow, with
-[Sign out](#real-account-debug) where an account is signed in (also when the profile cannot be loaded), and with the status as a button at the end of the
+[Sign out](#real-account) where an account is signed in (also when the profile cannot be loaded), and with the status as a button at the end of the
 header. Where nothing can be written, the status is a line as on any profile.
 
 - **Every change of the profile** goes through `ProfileWriteService.update`, iOS's `publishedProfile` and `profileObject` under
@@ -2810,11 +2815,11 @@ Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 ## Attachments
 
 `app.pubky.attachments` turns a picked photo or file into what a post uploads: iOS's `PubkyApp/Media/` and
-`AttachmentIntake`. Only the debug build picks and uploads: to the map of its synthetic feed, or to a [real account](#real-account-debug)'s homeserver.
+`AttachmentIntake`. It uploads to the [real account's](#real-account) homeserver, or to the map of the debug build's synthetic feed.
 
 **`AttachmentScratch`** is the drafts' files, in `noBackupFilesDir/attachments` under random names. A file is deleted when its
 attachment is dropped (`remove`). `purge` empties the directory and also stops the copies under way. That works within one instance, so
-there is one per process (`AttachmentScratch.of`). The debug build's application purges it when the process starts, and `AccountGraph` at an
+there is one per process (`AttachmentScratch.of`). `PubkyApplication` purges it when the process starts, and `AccountGraph` at an
 explicit sign-out, after the drafts and before the cached feed. A login that ends by itself leaves the files to whoever holds them.
 
 **`AttachmentIntake`** takes a pick (`UriContent`) and answers with an attachment or a typed refusal.
@@ -2989,8 +2994,7 @@ media store, with what staging 100 MiB allocates, and `PicturePreparerTest`, whi
 
 An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
 `app.pubky.migration` is iOS's `PubkyApp/Migration/`: the copying is the crate's (`run_social_v1_migration`), the
-decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build
-does yet.
+decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it.
 
 A sign-up skips steps 1 to 4, as on iOS: the account is only marked, without a screen, by the run of step 3 that stops at old data. Only if that run
 finds some is the user asked. The run reads the flag itself, so a flag or old data that cannot be read is a run to retry (step 5), never a question. If an
@@ -3046,7 +3050,7 @@ a small display.
 whether a web link asks ["Leave Pubky?"](#leave-pubky) and which notifications they switched off, and changes all of it. A signed-in Home needs
 the mutes and the blur before it may show anything. It is iOS's `PreferencesModel` and `PreferencesSyncService`, without `last_read`.
 `AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
-on each return to the front; only the debug build's [real account](#real-account-debug) does so yet. The shell shows only
+on each return to the front. The shell shows only
 once it is `Known` for the signed-in account ([Account screens](#account-screens)).
 
 ### Reading
@@ -3157,7 +3161,7 @@ Covered by `SettingsJourneyTest`, `HelpAndLegalJourneyTest` and `Acknowledgement
 ## Feedback
 
 [Reporting a post](#reporting-a-post) shares all of this but what is said there. "Send feedback" under Settings' FAQ opens iOS's form (`app.pubky.support`): the viewer, a field, a counter once something is typed, and Send once
-that is more than spaces, then "Feedback Received". It is there where the viewer can write, so in the debug build only.
+that is more than spaces, then "Feedback Received". It is there where the viewer can write, so not in the benchmark build.
 
 - **What is sent** (`SupportService`) is one POST to `https://pubky.app/api/feedback`, the web app's own route, which files it in Pubky's support desk:
   the JSON `{pubky, comment, name}` and nothing else, so no cookie, session or credential. It goes through the client Homegate's messages do, which
@@ -3170,7 +3174,7 @@ that is more than spaces, then "Feedback Received". It is there where the viewer
 - **Closing** with unsent text asks "Do you want to close it?". Neither Cancel nor Back does anything while the message is on its way.
 - **It belongs to the login** (`Support`, part of `Composers`). A rotation keeps the form, its text and a message on its way. The end of the process drops them, as on iOS: the text
   is in no draft and not in Android's saved state. When the login ends the form goes, a message already on its way still arrives, and nobody is told of it.
-- **Nothing made up reaches the real desk.** Only the debug build's real account gets a `SupportService` over the network (`DebugPubkyApplication`). The synthetic feed and the
+- **Nothing made up reaches the real desk.** Only the [real account](#real-account) gets a `SupportService` over the network (`RealAccount`). The synthetic feed and the
   scripted account have `ScriptedSupport`, which answers in the process and names a host that never resolves; any other graph has none, and then there is no button. No test sends to pubky.app.
 
 Differs from iOS: it covers the screen as the composer does, where iOS has a sheet; and iOS has a second way to it, a card in its discovery drawer, which Android does not have.
@@ -3194,7 +3198,7 @@ Tests: `ReportModelTest`, `PostMenuTest`, `PostActionsTest` and the four above (
 
 "Delete your account" at the end of Settings' Account tab opens a sheet that asks and, once confirmed, deletes everything the app keeps on the
 viewer's homeserver, then signs out. It is iOS's `DeleteAccountModel` and `AccountDeletionService`, in iOS's words (`app.pubky.deletion`,
-`strings_account_deletion.xml`). The account at the homeserver and the key stay: the key signs in again, to an account without a profile. Only the debug build has it,
+`strings_account_deletion.xml`). The account at the homeserver and the key stay: the key signs in again, to an account without a profile. It is there
 wherever the viewer can write. Over the [synthetic feed](#synthetic-feed-debug) it empties the map in the process and closes. There is no account to sign out, but the made-up login ends as a real one: until the app is started again nothing more can be written.
 
 - **What goes** (`AccountDeletionService`): every file under `/pub/pubky.app/`, `/pub/social/v1/`, `/priv/social/v1/` and `/priv/app.pubky/v1/`, and nothing else. All four are listed

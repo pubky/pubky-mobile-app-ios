@@ -197,7 +197,7 @@ fun PubkyApp(
                         navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
                             composable(destination.startRoute) {
                                 when {
-                                    // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
+                                    // The app's name only without a feed, as in a test's empty container: no build's shell is without one.
                                     destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
                                     destination == TopLevelDestination.Home && feed != null && reader != null ->
                                         HomeTimelineRoute(

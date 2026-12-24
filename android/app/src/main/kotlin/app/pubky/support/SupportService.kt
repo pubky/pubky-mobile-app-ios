@@ -32,7 +32,7 @@ sealed interface SupportOutcome {
 /**
  * iOS `SupportService`: messages to Pubky's support desk through the web app's own routes, which hold its credential. One POST each, without
  * a session or a cookie, and never a second one: [http] is the client Homegate's sends go through, which neither repeats a request nor
- * follows a redirect. Whatever is sent lands on somebody's desk, so only the debug build's real account has one over the network.
+ * follows a redirect. Whatever is sent lands on somebody's desk, so only [app.pubky.account.RealAccount] has one over the network.
  */
 class SupportService(private val http: HomegateTransport, private val webUrl: String = WEB_URL) {
     /** The body has web's keys. */

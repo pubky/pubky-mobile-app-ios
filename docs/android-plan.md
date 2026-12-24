@@ -48,7 +48,7 @@ wait for. [`android/README.md`](../android/README.md) has the Android layout, pi
 | M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Not started |
 | M5 · New users and media | Onboard, follow, edit a profile, attach media and publish articles | M4 | Not started |
 | M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Not started |
-| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | Not started |
+| M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app; its features have not been tried under R8 |
 
 M2 and M3 can run in parallel and join at M4. Forecast dates from actual delivery after M2 and again after M4, not
 before.

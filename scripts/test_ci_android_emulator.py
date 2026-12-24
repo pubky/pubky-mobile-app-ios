@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -137,6 +138,53 @@ class InstrumentTests(unittest.TestCase):
         self.assertEqual(
             calls[-1], f"shell am instrument -w -e class app.pubky.RustCrateSmokeTest {PACKAGE}.test/{RUNNER}"
         )
+
+
+TEST_TAGS = SCRIPT.parent.parent / "android/app/src/main/kotlin/app/pubky/ui/TestTags.kt"
+# Stands in for adb at a launch: the app runs, and $FAKE_WINDOW is on the screen.
+FAKE_LAUNCH_ADB = """#!/usr/bin/env bash
+case "$*" in
+  "shell pidof"*) echo "$FAKE_PID" ;;
+  *"uiautomator dump"*) printf '%s' "$FAKE_WINDOW" ;;
+esac
+"""
+
+
+class LaunchTests(unittest.TestCase):
+    def launch(self, window: str, pid: str = "3415") -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            adb = root / "sdk" / "platform-tools" / "adb"
+            adb.parent.mkdir(parents=True)
+            adb.write_text(FAKE_LAUNCH_ADB)
+            adb.chmod(0o755)
+            (root / "out").mkdir()
+            # The same script with less patience.
+            script = root / "script.sh"
+            text = SCRIPT.read_text().replace("LAUNCH_TIMEOUT_SECONDS=60", "LAUNCH_TIMEOUT_SECONDS=1")
+            script.write_text(text.replace("  sleep 5\n", ""))
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "PUBKY_EMULATOR_SDK": str(root / "sdk"),
+                "PUBKY_EMULATOR_OUT": str(root / "out"),
+                "FAKE_WINDOW": window,
+                "FAKE_PID": pid,
+            }
+            return subprocess.run(["bash", str(script), "launch", "app.apk", PACKAGE], capture_output=True, text=True, env=env)
+
+    def test_only_the_signed_out_screen_of_a_running_app_is_a_pass(self) -> None:
+        tag = re.search(r'const val SCREEN_SIGN_IN = "(.+)"', TEST_TAGS.read_text())[1]
+        signed_out = f'<hierarchy><node index="0" resource-id="{tag}" class="android.view.View" /></hierarchy>'
+        completed = self.launch(signed_out)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        for what, window, pid in (
+            ("another screen", signed_out.replace(tag, "screen.home"), "3415"),
+            ("a longer tag", signed_out.replace(tag, f"{tag}.other"), "3415"),
+            ("no dump", "", "3415"),
+            ("no process", signed_out, ""),
+        ):
+            with self.subTest(what):
+                self.assertEqual(self.launch(window, pid).returncode, 1)
 
 
 TESTNET_CLASS = "app.pubky.testnet.TestnetAccountTest"

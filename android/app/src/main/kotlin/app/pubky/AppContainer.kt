@@ -31,9 +31,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Where Home's posts come from, in a build that has a feed. Only the debug and benchmark builds supply one: the synthetic
- * Nexus (`src/synthetic/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none and
- * Home shows the app's name. A signed-in account's feed is not made from this but per login ([app.pubky.account.AccountFeed]).
+ * Where the posts of a feed without an account come from. Only the debug and benchmark builds supply one: the synthetic
+ * Nexus (`src/synthetic/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none.
+ * A signed-in account's feed is not made from this but per login ([app.pubky.account.AccountFeed]).
  */
 class HomeFeedSource(
     /** The account the feed is read as. */
@@ -71,8 +71,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
     private val maintenance = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
-     * The shared Rust crate's public reads, once [PubkyApplication] has initialised the crate. Only the minified smoke test
-     * calls them so far.
+     * The shared Rust crate's public reads, once [PubkyApplication] has initialised the crate: the real account's.
      */
     val publicReads: PublicReads by lazy { PublicReads() }
 
@@ -87,7 +86,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
      */
     val nexusCache: NexusCache? by nexusCacheHolder
 
-    /** Home's reads, as the feed's viewer; null in a build without a feed. */
+    /** Home's reads, as the feed's viewer; null without a feed. */
     val homeReader: NexusReader? by lazy {
         val source = homeFeedSource ?: return@lazy null
         val repository = NexusRepository(
@@ -117,7 +116,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
 
     private var builtFeed: Feed? = null
 
-    /** What the shell shows; null in a build without a feed. */
+    /** What the shell shows without an account; null without a feed. */
     @Synchronized
     fun feed(context: Context): Feed? = builtFeed ?: homeFeedSource?.let { source ->
         Feed(
@@ -144,7 +143,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
         if (nexusCacheHolder.isInitialized()) nexusCache?.let { trimMemory(it, level) }
     }
 
-    /** The same for a cache built elsewhere. */
+    /** The same for a cache built elsewhere, as the real account's is ([app.pubky.account.RealAccount]). */
     fun trimMemory(cache: NexusCache, level: Int) {
         if (trimsNexusMemory(level)) maintenance.launch { cache.trimMemory() }
     }
