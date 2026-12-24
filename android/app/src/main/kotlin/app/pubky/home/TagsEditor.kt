@@ -150,12 +150,10 @@ internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>
         BoxWithConstraints {
             // What scrolls is measured without a width, of which [TagLabel] would give its label none.
             val chip = Modifier.widthIn(max = maxWidth)
-            Row(
-                horizontalArrangement = spacing,
-                verticalAlignment = Alignment.CenterVertically,
-                // An item of its own, which says its tags, or the card would be said to scroll.
-                modifier = Modifier.testTag(TestTags.TAG_ROW).semantics(mergeDescendants = true) {}.horizontalScroll(rememberScrollState()),
-            ) { chips(chip) }
+            val scroll = rememberScrollState()
+            // An item of its own, which says its tags, or the card would be said to scroll. Without any it would say nothing, and there is nothing to scroll.
+            val item = if (tags.isEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) {}.horizontalScroll(scroll)
+            Row(horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(TestTags.TAG_ROW).then(item)) { chips(chip) }
         }
     } else {
         FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) { chips(Modifier) }

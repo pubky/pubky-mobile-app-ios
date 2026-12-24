@@ -2645,7 +2645,7 @@ opens by tag yet. A shell that cannot write shows labels, as before.
   the people. On a profile the chips and the "+" are items too.
 - **A collection's card** has no pill, as on iOS, so its panel opens only with the action, "Show this collection's tags". A repost of a collection offers it beside
   its own "Show this post's tags". On the collection's page the row of chips is an item that says the tags, after the card's: part of the card's item, it would make
-  TalkBack say that the card scrolls. Its chips are no controls there either.
+  TalkBack say that the card scrolls. Its chips are no controls there either. Without a tag the row is no item, as it would say nothing.
 - **The card above a reply**, which iOS does not have, and the preview in the composer show a collection's tags as labels.
 - The keyboard makes the screens above the bottom bar shorter (`imePadding`), so the field stays in sight.
 
