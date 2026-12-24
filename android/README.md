@@ -111,6 +111,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/notifications/` | The viewer's notifications and the read mark they share with web and the iPhone. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
+| `app/src/main/kotlin/app/pubky/support/` | The forms to Pubky's support desk and the service that sends them. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and the real one, in `app.pubky.debug`. |
@@ -1367,7 +1368,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, and `pubky.synthetic.failSearch` for a search, three requests
-  for a text. `pubky.synthetic.failNotifications` does it for the newest notifications, which are asked for as soon as the app shows. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  for a text. `pubky.synthetic.failNotifications` does it for the newest notifications, which are asked for as soon as the app shows. `pubky.synthetic.failSupport`
+  has the made-up support desk refuse the next messages. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 - Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
@@ -1377,6 +1379,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with two [saved feeds](#saved-feeds), Bitcoin and Pubky, and the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
   Settings and mutes begin anew with each process.
+- Messages to the support desk (`ScriptedSupport`) are taken in the process and go nowhere; see [Feedback](#feedback).
 
 Where Android departs from iOS, and why:
 
@@ -1390,7 +1393,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2981,7 +2984,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 | Platform notifications | Nine switches. They are only stored: Android has no list of notifications yet |
 | Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
 | Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
-| FAQ | iOS's questions, each showing its answer when tapped, the User Guide and Support (Telegram), and the app's version |
+| FAQ | iOS's questions, each showing its answer when tapped, "Send feedback" ([the form](#feedback)), the User Guide and Support (Telegram), and the app's version |
 | Terms of Service & Privacy | Both pages of pubky.app |
 
 - Every change is [`ViewerPreferences`](#changing)' to make. One that fails is told in the banner every failed write has, and the text says whether it was taken back or kept.
@@ -2993,7 +2996,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 
 Where it departs from iOS:
 
-- No "Delete your account" (parity row S6), and under the FAQ no "Send feedback" (S5) and none of the network diagnostics of iOS's debug build.
+- No "Delete your account" (parity row S6), and under the FAQ none of the network diagnostics of iOS's debug build.
 - The legal pages open in the browser, where iOS shows them in a sheet of its own; Back returns to the app. An open answer survives a rotation.
 - A question says whether it is open as Android does (expanded, collapsed); on iOS it is "selected".
 - When Ring is missing or does not open, a notice says so, and for a missing one offers its Google Play page; iOS does nothing.
@@ -3001,6 +3004,29 @@ Where it departs from iOS:
 - Before the synthetic feed has read its preferences, for a moment after the start, the tabs that need them are empty.
 
 Covered by `SettingsJourneyTest` and `HelpAndLegalJourneyTest` (emulator).
+
+## Feedback
+
+"Send feedback" under Settings' FAQ opens iOS's form (`app.pubky.support`): the viewer, a field, a counter once something is typed, and Send once
+that is more than spaces, then "Feedback Received". It is there where the viewer can write, so in the debug build only.
+
+- **What is sent** (`SupportService`) is one POST to `https://pubky.app/api/feedback`, the web app's own route, which files it in Pubky's support desk:
+  the JSON `{pubky, comment, name}` and nothing else, so no cookie, session or credential. It goes through the client Homegate's messages do, which
+  never repeats a request and follows no redirect; iOS's system client does follow them.
+- **What comes of it.** A 2xx is sent. Otherwise the form shows the route's own `error`, else "Request failed with status <n>", and without an answer "Could not submit feedback.
+  Try again."; the text stays, and the next tap is another message. After a lost answer the first may have arrived. A tap while one is on its way does nothing.
+- **The name** is the one saved last in this login, else Nexus's, read when the form opens and once more by Send if that failed. Without one, "Could not load profile", and nothing is sent.
+- **The field** holds 1,000 UTF-16 units and never cuts a character; the counter shows code points. What a keyboard is still composing is held to the limit
+  when that ends, or by Send, as in [the composer](#the-composers-state).
+- **Closing** with unsent text asks "Do you want to close it?". Neither Cancel nor Back does anything while the message is on its way.
+- **It belongs to the login** (`Support`, part of `Composers`). A rotation keeps the form, its text and a message on its way. The end of the process drops them, as on iOS: the text
+  is in no draft and not in Android's saved state. When the login ends the form goes, a message already on its way still arrives, and nobody is told of it.
+- **Nothing made up reaches the real desk.** Only the debug build's real account gets a `SupportService` over the network (`DebugPubkyApplication`). The synthetic feed and the
+  scripted account have `ScriptedSupport`, which answers in the process and names a host that never resolves; any other graph has none, and then there is no button. No test sends to pubky.app.
+
+Differs from iOS: it covers the screen as the composer does, where iOS has a sheet; and iOS has a second way to it, a card in its discovery drawer, which Android does not have.
+
+Tests: `SupportServiceTest`, `SupportFormTest`, `SupportTest` and `ScriptedSupportTest` (JVM); `FeedbackJourneyTest` and `HelpAndLegalJourneyTest` (CI's emulator).
 
 ## Never committed
 

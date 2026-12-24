@@ -31,6 +31,7 @@ import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.SessionHolder
 import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +82,9 @@ class ScriptedWrites(
     /** The made-up viewer's login, which the feed has to have too. */
     val login = holder.install(session)
 
+    /** Where its messages to the support desk end. */
+    val support = ScriptedSupport(latencyMillis)
+
     /** Each file asked to be stored, in order, whatever came of it: address and text, which a file has none of. */
     val sent: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
 
@@ -91,14 +95,21 @@ class ScriptedWrites(
     @Volatile var onUpload: (url: String, file: File) -> Unit = { _, _ -> }
 
     /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached, nor an avatar picked. */
-    fun composers(drafts: ComposerDraftStore, scope: CoroutineScope, scratch: AttachmentScratch? = null) = Composers.Factory { reader, ownPosts, _ ->
-        val posts = SyntheticPosts(PostWriteService(holder, login, RustSocialObjects))
+    fun composers(
+        drafts: ComposerDraftStore,
+        scope: CoroutineScope,
+        scratch: AttachmentScratch? = null,
+        /** The JVM tests, which cannot load the crate, bring a stand-in. */
+        objects: SocialObjects = RustSocialObjects,
+    ) = Composers.Factory { reader, ownPosts, _ ->
+        val posts = SyntheticPosts(PostWriteService(holder, login, objects))
         val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
         Composers(
             posts, reader, ownPosts, drafts, scope,
-            SocialWriteService(holder, login, RustSocialObjects), ProfileWriteService(holder, login, RustSocialObjects), tools,
+            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
-            bookmarkStore = BookmarkService(holder, login, RustSocialObjects),
+            bookmarkStore = BookmarkService(holder, login, objects),
+            support = support.service,
         )
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
+import app.pubky.support.SupportTags
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
@@ -128,6 +130,17 @@ class HelpAndLegalJourneyTest {
         waitFor { exists(SettingsTags.section(SettingsSection.HELP)) }
         node(SettingsTags.tab(SettingsSection.HELP)).assertIsSelected()
         question(1).assert(hasText(string(FAQ.first().questions[1].answer)))
+
+        // So does what is typed in the feedback form, a window over it.
+        node(SupportTags.SEND_FEEDBACK).performScrollTo().performClick()
+        waitFor { exists(SupportTags.FEEDBACK_TEXT) }
+        node(SupportTags.FEEDBACK_TEXT).performTextInput("Half a thought")
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor { exists(SupportTags.FEEDBACK_TEXT) }
+        node(SupportTags.FEEDBACK_TEXT).assert(hasText("Half a thought"))
+        node(SupportTags.FEEDBACK_CANCEL).performClick()
+        node(SupportTags.FEEDBACK_DISCARD).performClick()
+        waitFor { !exists(SupportTags.FEEDBACK) }
     }
 
     @Test

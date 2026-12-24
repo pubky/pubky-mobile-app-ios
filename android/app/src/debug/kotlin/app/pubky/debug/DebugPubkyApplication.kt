@@ -24,6 +24,8 @@ import app.pubky.preferences.ViewerPreferences
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.search.RecentSearchStore
+import app.pubky.signup.OkHttpHomegateTransport
+import app.pubky.support.SupportService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -43,7 +45,7 @@ import java.io.File
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail, and
  * `pubky.synthetic.failHot` the next N requests for hot tags or active people, and `pubky.synthetic.failNotifications` those for the newest
  * notifications. `pubky.synthetic.failSearch` makes the next N
- * requests of a search fail: a text makes three. See android/README.md, "Synthetic feed".
+ * requests of a search fail: a text makes three. `pubky.synthetic.failSupport` has the made-up support desk refuse the next N messages. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
@@ -138,8 +140,9 @@ class DebugPubkyApplication : PubkyApplication() {
         val scope = realScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { realScope = it }
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
-            // The one place where a build writes to a real homeserver.
-            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches, it.notifications(), it.savedFeeds(RustSocialObjects))
+            // The one place where a build writes to a real homeserver, and to Pubky's support desk.
+            val composers = it.composers(RustSocialObjects, support = SupportService(OkHttpHomegateTransport()))
+            it.feed = realNexus.value.accountFeed(composers, it.recentSearches, it.notifications(), it.savedFeeds(RustSocialObjects))
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
@@ -193,6 +196,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_HOT)) script.hotToFail.set(extras.getInt(EXTRA_FAIL_HOT))
             if (extras.containsKey(EXTRA_FAIL_NOTIFICATIONS)) script.notificationsToFail.set(extras.getInt(EXTRA_FAIL_NOTIFICATIONS))
             if (extras.containsKey(EXTRA_FAIL_SEARCH)) script.searchesToFail.set(extras.getInt(EXTRA_FAIL_SEARCH))
+            if (extras.containsKey(EXTRA_FAIL_SUPPORT)) scriptedWrites.support.toRefuse.set(extras.getInt(EXTRA_FAIL_SUPPORT))
             extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
         }
 
@@ -251,5 +255,6 @@ class DebugPubkyApplication : PubkyApplication() {
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"
         const val EXTRA_FAIL_SEARCH = "pubky.synthetic.failSearch"
+        const val EXTRA_FAIL_SUPPORT = "pubky.synthetic.failSupport"
     }
 }

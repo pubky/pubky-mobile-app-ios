@@ -33,6 +33,8 @@ import app.pubky.BuildConfig
 import app.pubky.R
 import app.pubky.account.FooterLink
 import app.pubky.home.CardShape
+import app.pubky.support.LocalSupport
+import app.pubky.support.SupportTags
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -45,7 +47,7 @@ internal enum class SettingsPage(val url: String) {
     PRIVACY(FooterLink.PRIVACY.url),
 }
 
-/** iOS `HelpCard` without its feedback form, which does not exist here yet. */
+/** iOS `HelpCard`. Its feedback section is there where the viewer can send any ([LocalSupport]). */
 @Composable
 internal fun HelpCard(open: (SettingsPage) -> Unit) {
     SettingsCard(SettingsSection.HELP, R.string.settings_help_detail) {
@@ -56,6 +58,14 @@ internal fun HelpCard(open: (SettingsPage) -> Unit) {
             }
         }
         Divider()
+        LocalSupport.current?.let { support ->
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
+                IconHeading(R.string.feedback_section, R.drawable.ic_message_square)
+                Paragraph(R.string.feedback_section_detail)
+                SettingsButton(R.string.feedback_open, R.drawable.ic_send, Modifier.testTag(SupportTags.SEND_FEEDBACK), support::openFeedback)
+            }
+            Divider()
+        }
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
             IconHeading(R.string.settings_guide_title, R.drawable.ic_file_text)
             Paragraph(R.string.settings_guide_detail)

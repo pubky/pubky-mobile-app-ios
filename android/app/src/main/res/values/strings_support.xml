@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The forms to Pubky's support desk and the ways to them, worded as iOS's FeedbackView, SupportRules and SettingsView. -->
+<resources>
+    <string name="feedback_section">Feedback</string>
+    <string name="feedback_section_detail">We\'d love to hear your thoughts on Pubky. Share your feedback with us!</string>
+    <string name="feedback_open">Send feedback</string>
+    <string name="feedback_title">Provide Feedback</string>
+    <string name="feedback_placeholder">What do you think about Pubky? Any suggestions?</string>
+    <string name="feedback_send">Send</string>
+    <string name="feedback_no_answer">Could not submit feedback. Try again.</string>
+    <string name="feedback_discard_title">Do you want to close it?</string>
+    <string name="feedback_discard_detail">If you do, you will lose the content.</string>
+    <string name="feedback_discard">Discard</string>
+    <string name="feedback_sent_title">Feedback Received</string>
+    <string name="feedback_sent">Thank you for helping us improve Pubky.</string>
+
+    <string name="support_cancel">Cancel</string>
+    <string name="support_done">You\'re welcome!</string>
+    <string name="support_no_name">Could not load profile</string>
+    <!-- %1$s is an HTTP status, e.g. 502. -->
+    <string name="support_refused">Request failed with status %1$s</string>
+</resources>

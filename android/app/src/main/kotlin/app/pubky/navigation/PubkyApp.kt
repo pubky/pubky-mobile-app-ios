@@ -75,6 +75,8 @@ import app.pubky.settings.PreferencesErrorBanner
 import app.pubky.settings.SettingsRoute
 import app.pubky.social.LocalFollows
 import app.pubky.social.LocalTagging
+import app.pubky.support.LocalSupport
+import app.pubky.support.SupportForms
 import app.pubky.ui.Announcements
 import app.pubky.ui.Announcer
 import app.pubky.ui.LocalAnnouncer
@@ -143,6 +145,7 @@ fun PubkyApp(
         LocalTagging provides composers?.tagging,
         LocalBookmarks provides bookmarks,
         LocalOwnProfile provides composers?.profile,
+        LocalSupport provides composers?.support,
         LocalViewerPreferences provides preferences,
         LocalNotifications provides feed?.notifications,
         LocalAnnouncer provides announcer,
@@ -157,6 +160,7 @@ fun PubkyApp(
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {
+            composers?.support?.let { SupportForms(it) }
             Scaffold(
                 // Tags double as resource IDs, so UI Automator finds what Compose tests find.
                 modifier = Modifier.semantics { testTagsAsResourceId = true },

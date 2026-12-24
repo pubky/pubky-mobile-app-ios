@@ -20,6 +20,8 @@ import app.pubky.session.SessionLogin
 import app.pubky.social.Follows
 import app.pubky.social.SocialWrites
 import app.pubky.social.Tagging
+import app.pubky.support.Support
+import app.pubky.support.SupportService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -52,6 +54,8 @@ class Composers(
     private val files: LegacyFileDeletion? = null,
     /** Null saves nothing. */
     bookmarkStore: BookmarkStore? = null,
+    /** Null sends nothing to Pubky's support desk, and shows no way to. */
+    support: SupportService? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
@@ -75,6 +79,9 @@ class Composers(
     /** The onboarding of the login's account, which has no profile, or had none when the app was killed ([saved]). */
     internal fun onboarding(arrival: Arrival, saved: OnboardingSnapshot?, hasProfile: Boolean, onFinish: () -> Unit) =
         Onboarding(reader, follows, profile, InterestsModel(reader, scope, writes.limits.tagLength, writes::storedLabel), arrival, scope, saved, hasProfile, onFinish)
+
+    /** The forms to Pubky's support desk. */
+    val support = support?.let { Support(it, reader, ownPosts.profile, scope) }
 
     private val drafts = ComposerDrafts(store, reader, scope)
 
@@ -179,6 +186,7 @@ class Composers(
         deletion = null
         profile.end()
         bookmarks?.end()
+        support?.end()
         ownPosts.deleteFiles()
         ownPosts.profile.end()
     }
