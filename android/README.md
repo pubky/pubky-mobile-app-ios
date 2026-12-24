@@ -720,10 +720,10 @@ Until a store's format changes, unit tests hold what older code does with a newe
 | Pending sign-in, pending invite | ignored | another schema: as if there were none | `RecordCodingTest`, `PendingInviteStoreTest` |
 | Migration record | ignored | a later revision is trusted | `MigrationRecordStoreTest` |
 | Profile mark | only whether the file is there counts | – | `ProfileMarkStoreTest` |
-| Viewer preferences | ignored | **a switch it does not know: the whole copy counts as none.** Settings and mutes come from the homeserver again; a change that was not sent is lost, and offline there is no content until then | `ViewerPreferencesStoreTest` |
+| Viewer preferences | ignored | a switch it does not know is skipped, and so is lost a change of it that was not sent. Mutes, the other switches and their changes that were not sent are kept. The copy then replaces no settings file on the homeserver: that one counts, with only those changes on top. Where there is no file, what is known is sent | `ViewerPreferencesStoreTest`, `PreferenceChangesTest` |
 | Recent searches | ignored | none | `RecentSearchStoreTest` |
 | Read mark | ignored | none; the homeserver's counts | `LastReadStoreTest` |
-| Composer draft | ignored, also in the post it is for | **a new kind of target: the text opens as a post of its own** | `ComposerDraftStoreTest` |
+| Composer draft | ignored, also in the post it is for | a kind of target it does not know: as if there were none. The file stays until the next draft is written or removed | `ComposerDraftStoreTest` |
 | Nexus cache | ignored | another format is wiped and fetched again | `NexusCacheTest` |
 
 ## Performance measurements
