@@ -1537,7 +1537,7 @@ It differs from iOS in these points:
 
 | Android | iOS | Why |
 |---------|-----|-----|
-| An older page is asked for with `start` = the oldest time. | `end` = the oldest time - 1. | Nexus answers `end` with the first page again (checked by hand on 23 December 2026), so iOS shows no notification older than its first page. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
+| When as many entries share one time as a page holds, the next page starts a millisecond earlier. | It stops there. | Both ask for an older page with `start` = the oldest time and leave out what they have, so the same page would come again and again. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
 | Right before a write the latest mark the homeserver ever answered with in this login counts. | The answer of the read before that write. | An older answer that comes late would let a later mark be written over. |
 | A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
 | Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |

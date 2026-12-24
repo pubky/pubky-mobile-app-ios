@@ -126,8 +126,8 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     fun userDetails(pubky: String): String = nexus("v1/user/$pubky/details")
 
     /**
-     * [pubky]'s notifications, newest first; [start] is the newest `timestamp` to return (inclusive), as web's `userApi.notifications` pages.
-     * iOS pages by `end`, which is the oldest to return: Nexus answers that with the first page again.
+     * [pubky]'s notifications, newest first; [start] is the newest `timestamp` to return (inclusive), as web's `userApi.notifications` and iOS page.
+     * `end` would be the oldest to return: Nexus answers that with the first page again.
      */
     fun notifications(pubky: String, limit: Int, start: Long? = null): String =
         nexus("v1/user/$pubky/notifications", listOfNotNull("limit" to limit.toString(), start?.let { "start" to it.toString() }))
