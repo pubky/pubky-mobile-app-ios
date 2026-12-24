@@ -1343,10 +1343,12 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
   card (`cardPart`). The place in it is kept as in the thread: by row over a rotation, and after process death as long as the
   article still has that block. One block is never split: a single paragraph of 50,000 characters, or a body shown as typed, is laid out whole.
 - A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
-  cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
+  cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts and no pills, as on iOS. Where the
+  viewer can write, its tags are chips with a "+" (see [Tagging](#tagging)), also in a repost; on its own page they are one row that scrolls sideways.
+  What takes the taps on the owner's picture is 48 dp high but only 40 dp wide, the picture and the gap on either side, as it is near the middle of a narrow card.
 - Covers and pictures come only from where every picture does (`PictureUrls.allows`).
-- TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt and the
-  profile of a collection's owner are actions. On an article's own screen the title, the cover and each block are items of
+- TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt, the
+  profile of a collection's owner and its tags are actions. On an article's own screen the title, the cover and each block are items of
   their own after the card's, headings are headings, and a block offers its own links. The card's item says the date and time, the tags and the counts
   first, as before the body became rows; where they are drawn, after the body, they are an item once more.
 
@@ -1494,7 +1496,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `CollectionTagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -2619,7 +2621,7 @@ Tests: `ProfileFormRulesTest`, `EditProfileModelTest`, `SavedProfileTest` and `C
 
 ### Tagging
 
-iOS's `TagModel` and `TagsEditor`, on every card with pills, at the end of an open article, in a profile's "Tagged as" and in its Tagged tab. Nothing
+iOS's `TagModel` and `TagsEditor`, on every card with pills, on a collection's card, at the end of an open article, in a profile's "Tagged as" and in its Tagged tab. Nothing
 opens by tag yet. A shell that cannot write shows labels, as before.
 
 - **A chip** adds the viewer's tag or removes it. It is bordered when it is the viewer's too, and faded while its write is out. The "+" opens a field for
@@ -2641,13 +2643,17 @@ opens by tag yet. A shell that cannot write shows labels, as before.
 - **For TalkBack** a card stays one item, and its chips and "+" are no controls of their own: "Show this post's tags" is one more action, out of those its links
   and files share. What it opens is after the card, each an item: the field, the chips, whose double tap is said to "add your tag" or "remove your tag", and
   the people. On a profile the chips and the "+" are items too.
+- **A collection's card** has no pill, as on iOS, so its panel opens only with the action, "Show this collection's tags". A repost of a collection offers it beside
+  its own "Show this post's tags". On the collection's page the row of chips is an item that says the tags, after the card's: part of the card's item, it would make
+  TalkBack say that the card scrolls. Its chips are no controls there either.
+- **The card above a reply**, which iOS does not have, and the preview in the composer show a collection's tags as labels.
 - The keyboard makes the screens above the bottom bar shorter (`imePadding`), so the field stays in sight.
 
 Where it departs from iOS: the "x" that closes the field stands beside it, in a target of 48 dp. An add that is refused goes back to what was shown, where iOS
-goes back to Nexus's word and can show a tag the viewer has just removed. A collection's card has labels only, as it has no pills here yet.
+goes back to Nexus's word and can show a tag the viewer has just removed.
 
 Tests: `OwnTagsTest`, `DeletedPostsTest`, `ComposerModelTest`, `ProfileViewModelsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and
-`TagJourneyTest` (CI's emulator).
+`TagJourneyTest` and `CollectionTagJourneyTest` (CI's emulator).
 
 ### Bookmarks
 

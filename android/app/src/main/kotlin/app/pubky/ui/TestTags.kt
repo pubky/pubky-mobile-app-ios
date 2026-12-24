@@ -186,6 +186,9 @@ object TestTags {
     fun tagChip(label: String): String = "tag.$label"
 
     const val TAG_ADD = "tag.add"
+
+    /** The chips of a collection on its own page, on one row. */
+    const val TAG_ROW = "tagRow"
     const val TAG_FIELD = "tag.addField"
     const val TAG_CANCEL = "tag.cancel"
     val TAG_LIST = ListTags("tag.panel")

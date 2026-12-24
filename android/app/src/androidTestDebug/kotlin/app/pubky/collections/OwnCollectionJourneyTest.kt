@@ -1,6 +1,5 @@
 package app.pubky.collections
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -10,7 +9,6 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -23,7 +21,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -121,8 +118,7 @@ class OwnCollectionJourneyTest {
         node(TestTags.TAB_COLLECTIONS).performClick()
         waitFor { hasRow(TestTags.COLLECTIONS_LIST, "${TestTags.COLLECTIONS_MINE}:$collection") }
         node(TestTags.COLLECTIONS_LIST).performScrollToKey("${TestTags.COLLECTIONS_MINE}:$collection")
-        // Its upper edge, over the name: in large letters a tap in the middle can go to the owner's picture, which opens their profile.
-        node(TestTags.postCard(collection)).performTouchInput { click(Offset(centerX, 12.dp.toPx())) }
+        node(TestTags.postCard(collection)).performClick()
         waitFor { exists(TestTags.POST_DETAIL_LIST) }
         waitFor { hasRow(TestTags.POST_DETAIL_LIST, post) }
         node(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_POST)

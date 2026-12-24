@@ -3,10 +3,12 @@ package app.pubky.home
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -16,9 +18,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -90,40 +94,43 @@ internal class PostTagging(
     val nexus: List<NexusTag>,
     val isOpen: Boolean,
     val toggle: () -> Unit,
+    /** Only for what an accessibility service is told: a repost can offer its own tags and those of the collection in it. */
+    val isCollection: Boolean = false,
 )
 
 /** For [post], the one the card's tags and counts belong to ([actionTarget]); null without one, and where nothing can be written. */
 @Composable
-internal fun rememberPostTagging(post: TimelinePost?): PostTagging? {
+internal fun rememberPostTagging(post: TimelinePost?, isCollection: Boolean = false): PostTagging? {
     var isOpen by rememberSaveable(post?.id) { mutableStateOf(false) }
     val tagging = LocalTagging.current
-    return if (tagging == null || post == null) null else PostTagging(tagging, TagTarget.of(post), post.post.tags, isOpen) { isOpen = !isOpen }
+    return if (tagging == null || post == null) null else PostTagging(tagging, TagTarget.of(post), post.post.tags, isOpen, { isOpen = !isOpen }, isCollection)
 }
 
 /**
  * The tags of a card's post (iOS `TagsEditor`): labels where nothing can be written, else what [PostTagging] says. The chips have no semantics
- * but their text, as every control of a card: for an accessibility service the panel, which the card offers as one action, has them all.
+ * but their text, as every control of a card: for an accessibility service the panel, which the card offers as one action, has them all. With
+ * [isSingleRow] the chips are on one row ([TagChips]).
  */
 @Composable
-internal fun PostTags(post: TimelinePost, tagging: PostTagging?, openProfile: ((PostLink.Profile) -> Unit)?) {
+internal fun PostTags(post: TimelinePost, tagging: PostTagging?, openProfile: ((PostLink.Profile) -> Unit)?, isSingleRow: Boolean = false) {
     when {
         tagging == null -> if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
         tagging.isOpen -> TagPanel(tagging, openProfile)
-        else -> TagChips(tagging.tagging, tagging.target, tagging.nexus, isPartOfCard = true)
+        else -> TagChips(tagging.tagging, tagging.target, tagging.nexus, isPartOfCard = true, isSingleRow = isSingleRow)
     }
 }
 
 /**
  * A chip for each tag of [target], of which Nexus gave [nexus]: a tap adds the viewer's tag or removes it, and the "+" at the end opens a field
- * for another. No more than [limit] of them, and then how many are left out.
+ * for another. No more than [limit] of them, and then how many are left out. They wrap, or with [isSingleRow] stay on one row that scrolls sideways,
+ * each no wider than the row.
  */
 @Composable
-internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>, isPartOfCard: Boolean, limit: Int = Int.MAX_VALUE) {
+internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>, isPartOfCard: Boolean, limit: Int = Int.MAX_VALUE, isSingleRow: Boolean = false) {
     val tags = tagging.own.shown(target, nexus)
     var isAdding by rememberSaveable(target) { mutableStateOf(false) }
-    // Each chip brings the space above and below it.
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2), itemVerticalAlignment = Alignment.CenterVertically) {
-        for (tag in tags.take(limit)) TagChip(tagging, target, tag, nexus, TestTags.tagChip(tag.label), isPartOfCard)
+    val chips = @Composable { chip: Modifier ->
+        for (tag in tags.take(limit)) TagChip(tagging, target, tag, nexus, TestTags.tagChip(tag.label), chip, isPartOfCard)
         if (tags.size > limit) {
             Text(
                 stringResource(R.string.profile_more_taggers, tags.size - limit),
@@ -137,16 +144,32 @@ internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>
             AddTagButton(isPartOfCard) { isAdding = true }
         }
     }
+    // Each chip brings the space above and below it.
+    val spacing = Arrangement.spacedBy(Spacing.s2)
+    if (isSingleRow) {
+        BoxWithConstraints {
+            // What scrolls is measured without a width, of which [TagLabel] would give its label none.
+            val chip = Modifier.widthIn(max = maxWidth)
+            Row(
+                horizontalArrangement = spacing,
+                verticalAlignment = Alignment.CenterVertically,
+                // An item of its own, which says its tags, or the card would be said to scroll.
+                modifier = Modifier.testTag(TestTags.TAG_ROW).semantics(mergeDescendants = true) {}.horizontalScroll(rememberScrollState()),
+            ) { chips(chip) }
+        }
+    } else {
+        FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) { chips(Modifier) }
+    }
 }
 
 /** A tag that is a button (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch, bordered when it is the viewer's too, and faded while its write is out. */
 @Composable
-internal fun TagChip(tagging: Tagging, target: TagTarget, tag: NexusTag, nexus: List<NexusTag>, testTag: String, isPartOfCard: Boolean = false) {
+internal fun TagChip(tagging: Tagging, target: TagTarget, tag: NexusTag, nexus: List<NexusTag>, testTag: String, modifier: Modifier = Modifier, isPartOfCard: Boolean = false) {
     val isOwn = tagging.own.isOwn(tag)
     val hint = stringResource(if (isOwn) R.string.tag_a11y_remove else R.string.tag_a11y_add)
     val spoken = tagPhrase(tag)
     val interactions = remember { MutableInteractionSource() }
-    Box(if (isPartOfCard) Modifier.testTag(testTag).spokenText(spoken) else Modifier) {
+    Box(if (isPartOfCard) modifier.testTag(testTag).spokenText(spoken) else modifier) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -306,7 +329,7 @@ private fun TagPanel(shown: PostTagging, openProfile: ((PostLink.Profile) -> Uni
             val taggers = remember(tags) { tags.flatMapTo(LinkedHashSet()) { it.taggers.take(TAGGERS_SHOWN) } }
             LaunchedEffect(holder, taggers) { holder.loadTaggers(taggers) }
             LoadMoreAtEnd(listState, generation = 0, lastKey = if (state.hasLoaded) nexus.lastOrNull()?.label else null, progress = state.consumed) { holder.loadMore() }
-            val name = stringResource(R.string.post_a11y_tag_list)
+            val name = stringResource(if (shown.isCollection) R.string.collection_a11y_tag_list else R.string.post_a11y_tag_list)
             LazyColumn(
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(Spacing.s2),
@@ -326,7 +349,15 @@ private fun TagPanel(shown: PostTagging, openProfile: ((PostLink.Profile) -> Uni
 
 /** The tag pill as an action of the card's one accessibility item. It comes out of the actions its links and files share ([actionCount]). */
 @Composable
-internal fun PostTagging?.actionLabel(): String? = this?.let { stringResource(if (it.isOpen) R.string.post_a11y_hide_tags else R.string.post_a11y_show_tags) }
+internal fun PostTagging?.actionLabel(): String? = this?.let {
+    stringResource(
+        when {
+            it.isCollection -> if (it.isOpen) R.string.collection_a11y_hide_tags else R.string.collection_a11y_show_tags
+            it.isOpen -> R.string.post_a11y_hide_tags
+            else -> R.string.post_a11y_show_tags
+        },
+    )
+}
 
 /** How many of a card's actions it takes. */
 internal val PostTagging?.actionCount: Int get() = if (this == null) 0 else 1
