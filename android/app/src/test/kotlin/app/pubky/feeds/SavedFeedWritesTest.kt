@@ -305,7 +305,7 @@ class SavedFeedWritesTest {
     }
 
     @Test
-    fun aWriteThatWaitsForTheLookupWhenTheLoginEndsChangesNothing() = onRig { first ->
+    fun aWriteThatWaitsForTheLookupWhenTheLoginEndsChangesNothing() = onRig {
         val ends = listOf<Pair<String, (SavedFeedsRig) -> Unit>>(
             "session dropped" to { it.holder.drop() },
             "reader closed" to { it.reading.reader.close() },
@@ -325,8 +325,11 @@ class SavedFeedWritesTest {
             assertFalse("$name: nothing hangs", form.isWorking)
             assertEquals(name, SavedFeedsState(), rig.state)
             assertNull(name, rig.saved.notice)
-            assertEquals(name, listOf(MINING, BITCOIN), first.cached()?.map { it.id })
-            rig.scope.cancel()
+            // From the disk: the first rig still has them in memory.
+            val later = SavedFeedsRig(this, disk.root)
+            later.reading.cache.activate(Fixtures.VIEWER)
+            assertEquals(name, listOf(MINING, BITCOIN), later.cached()?.map { it.id })
+            listOf(rig, later).forEach { it.scope.cancel() }
         }
     }
 
