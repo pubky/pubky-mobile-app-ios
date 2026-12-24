@@ -256,6 +256,20 @@ class NexusCacheTest {
         assertEquals("the format is recorded: the next launch keeps the cache", listOf("b"), next.get("k"))
     }
 
+    @Test
+    fun aFieldAddedByALaterBuildIsIgnoredBesideTheValueAndInIt() = test {
+        val (cache, directory) = activeCache()
+        val pages = OffsetPage.serializer(String.serializer())
+        val page = OffsetPage(listOf("a"), returned = 2)
+        cache.write("k", pages, page, cache.epoch())
+        val file = entryFiles(directory).single()
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],").replaceFirst("\"value\":{", "\"value\":{\"later\":{},"))
+        assertEquals("both are in the file", 2, file.readText().split("later").size - 1)
+
+        val relaunched = cache(directory).also { it.activate(VIEWER) }
+        assertEquals(CacheEntry(page, now), relaunched.read("k", pages))
+    }
+
     /** What an older build finds that was put over a newer one. */
     @Test
     fun filesOfALaterFormatAreWipedToo() = test {

@@ -40,14 +40,17 @@ import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.migration.MigrationStage
+import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
-import app.pubky.nexus.TimelinePage
 import app.pubky.nexus.TimelinePost
 import app.pubky.notifications.LastReadStore
 import app.pubky.onboarding.Onboarding
@@ -277,11 +280,14 @@ class TestnetAccountTest {
         val reply = onMain { screens.composers.open!! }
         assertEquals(replyOf(last), onMain { reply.textField.text.toString() })
         val parent = (reply.context as ComposeContext.Reply).parent
+        // By the homeserver, which knows nothing of the draft.
+        val answered = homeserver.posts(me).values.single { homeserver.post(it.last()).content == postOf(last) }.single().substringBeforeLast('/')
+        assertEquals("the post it answers", answered to compositeId(answered), parent.details.uri to parent.id)
         assertEquals(postOf(last), parent.details.content)
         assertEquals(Phase.Published, reply.send())
         val written = wire.posts.single()
         assertEquals("the bytes on the homeserver", written.text, homeserver.text(written.url))
-        assertEquals(parent.details.uri, homeserver.post(written.url).parent)
+        assertEquals(answered, homeserver.post(written.url).parent)
         eventually("the draft is gone") { draft(me) == null }
 
         fillStores(screens)
@@ -330,14 +336,19 @@ class TestnetAccountTest {
     /** The switch the [n]th version to fill the stores turns off, and all after it find off. */
     private fun switchOf(n: Int): ViewerSetting = ViewerSetting.notifications[n]
 
-    /** The first page of Home as the cache's files have it, before the app has a cache of its own: there may be one only. */
+    /**
+     * The first page of Home as the cache's files have it, before the app has a cache of its own: there may be one only. Activated as the app
+     * does it: files without the record of flagged people are wiped then, and the app would fetch the page again as if nothing had been lost.
+     */
     private suspend fun cachedHome(pubky: String): List<String> {
         val cache = NexusCache(File(context.cacheDir, NexusCache.DIRECTORY_NAME))
         // Otherwise the activation would wipe them.
         assertTrue("the cache is the account's, in this version's format", cache.isOwnedBy(pubky))
-        cache.activate(pubky)
-        val page = cache.read(NexusRepository.Key.timeline(FeedFilter(), pubky), TimelinePage.serializer())
-        return page?.value?.posts.orEmpty().map { it.details.content }
+        val production = NexusConfiguration.PRODUCTION
+        val repository =
+            NexusRepository(NexusClient(nexus.transport), NexusEndpoints(production), CrateV1MediaNames, cache, moderationRules = production.moderation)
+        repository.activate(pubky)
+        return repository.cachedTimeline(FeedFilter(), pubky).valueOrNull?.posts.orEmpty().map { it.details.content }
     }
 
     // Migration

@@ -492,9 +492,17 @@ class TestnetTests(unittest.TestCase):
                 self.assertEqual(len(self.steps(completed)), 38)
 
 
-def upgrade_steps() -> list[str]:
-    """The script's UPGRADE_STEPS."""
-    return re.search(r"^UPGRADE_STEPS=\((.*?)^\)", SCRIPT.read_text(), re.S | re.M).group(1).split()
+# What an upgrade run does, written out: read from the script, a check missing there would be missing here too.
+SIGNED_IN_CHECK = "findsWhatTheVersionBeforeLeft"
+UPGRADE_CALLS = [
+    # While the wallet has the sign-in.
+    *("uninstall", "install -t ./a.apk", "clear", "pendingBeforeKill", "install -r -t ./b.apk", "approvedAfterKill"),
+    *("clear", "pendingBeforeKill", "install -r -t ./c.apk", "approvedAfterKill"),
+    # With every store filled.
+    *("uninstall", "install -t ./a.apk", "clear", "signIn", "fillsEveryStore"),
+    *("install -r -t ./b.apk", "install -r -t ./a.apk", SIGNED_IN_CHECK),
+    *("install -r -t ./c.apk", SIGNED_IN_CHECK),
+]
 
 
 def upgrade_builds(versions: str = "123", names: str = "xyx") -> dict[str, bytes]:
@@ -522,14 +530,6 @@ class UpgradeTests(unittest.TestCase):
     def test_each_version_is_installed_over_the_one_before_whose_data_it_keeps(self) -> None:
         completed, calls = self.upgrade()
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        expected = []
-        for step in upgrade_steps():
-            what, _, version = step.partition(":")
-            if version:
-                options = "-t" if what == "new" else "-r -t"
-                expected += ["uninstall"] * (what == "new") + [f"install {options} ./{version}.apk"]
-            else:
-                expected += ["clear"] * (not step.startswith("+")) + [step.lstrip("+")]
         found = []
         for call in calls:
             if match := re.search(r" (install .*)", call):
@@ -540,16 +540,17 @@ class UpgradeTests(unittest.TestCase):
                 found.append("clear")
             elif "am instrument" in call:
                 found.append(call.split("Test#")[1].split()[0])
-        self.assertEqual(found, expected)
+        self.assertEqual(found, UPGRADE_CALLS)
         self.assertEqual({call.split()[-1] for call in calls if "am instrument" in call}, {f"{SHRUNK_APP}/{TESTNET_RUNNER}"})
         self.assertIn("REFUSED  a over version 2, as an older one", completed.stdout)
         self.assertIn("OVER     c, version 3 over version 2", completed.stdout)
 
-    def test_a_session_that_is_lost_fails_it(self) -> None:
-        after_an_update = next(step for step, before in zip(upgrade_steps()[1:], upgrade_steps()) if step[0] == "+" and ":" in before)
-        completed, _ = self.upgrade(fails=after_an_update[1:])
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn(f"FAIL     {after_an_update[1:]}", completed.stdout)
+    def test_a_version_that_does_not_find_what_was_left_fails_it(self) -> None:
+        for check in ("approvedAfterKill", SIGNED_IN_CHECK):
+            with self.subTest(check):
+                completed, _ = self.upgrade(fails=check)
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn(f"FAIL     {check}", completed.stdout)
 
     def test_a_version_that_is_not_installed_or_should_not_have_been_ends_it(self) -> None:
         for what, settings, error in (

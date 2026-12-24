@@ -726,6 +726,8 @@ Until a store's format changes, unit tests hold what older code does with a newe
 | Composer draft | ignored, also in the post it is for | **a new kind of target: the text opens as a post of its own** | `ComposerDraftStoreTest` |
 | Nexus cache | ignored | another format is wiped and fetched again | `NexusCacheTest` |
 
+## Performance measurements
+
 `:macrobenchmark` (`ReadingBenchmark`) installs the `benchmark` build and measures it from outside, as Macrobenchmark
 does: the release build, minified and not debuggable, over the [synthetic feed](#synthetic-feed-debug). Its posts and
 pictures are made up inside the app, answers take no time and no new post arrives, so no measurement waits for a network
