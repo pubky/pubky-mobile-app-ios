@@ -92,7 +92,6 @@ import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.settings.SettingsTags
 import app.pubky.social.LocalTagging
 import app.pubky.social.TagTarget
-import app.pubky.ui.Avatar
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
@@ -228,7 +227,7 @@ private fun ProfileHeader(
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         Sharing(large, Spacing.s4) {
-            Avatar(name = details.name.trim().ifEmpty { null }, size = 64.dp, user = details, modifier = Modifier.testTag(TestTags.PROFILE_AVATAR))
+            HeaderAvatar(details)
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s1)) {
                 Text(
                     text = shownName(details),

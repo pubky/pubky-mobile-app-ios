@@ -266,6 +266,10 @@ object TestTags {
     const val PROFILE_BACK = "profile.back"
     const val PROFILE_OVERVIEW = "profile.overview"
     const val PROFILE_AVATAR = "profile.avatar"
+
+    /** The picture enlarged, and the dimmed profile around it. */
+    const val PROFILE_AVATAR_ENLARGED = "profile.avatar.zoom"
+    const val PROFILE_AVATAR_BACKDROP = "profile.avatar.zoomBackdrop"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_PUBKY = "profile.pubky"
     const val PROFILE_FOLLOWERS = "profile.followers"
