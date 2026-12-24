@@ -47,6 +47,8 @@ final class HomeTimelineModel {
     /// popularity feed. Its ranking shifts between requests, so a page can repeat posts already shown; counting
     /// only the ones kept would ask for the overlap again.
     private var consumed = 0
+    /// By time, what Nexus has above this is listed; nil until a page of repeats made it say so (`loadNextPage`).
+    private var listedDownTo: NexusTimestamp?
 
     init(repository: NexusRepository, viewer: String, filter: FeedFilter = .default) {
         self.repository = repository
@@ -170,6 +172,7 @@ final class HomeTimelineModel {
     private func replaceList(with newPosts: [TimelinePost]) {
         posts = newPosts
         consumed = newPosts.count
+        listedDownTo = nil
         generation += 1
         isLoadingMore = false
         pagingError = nil
@@ -184,20 +187,38 @@ final class HomeTimelineModel {
         // page load may be running and must not be marked finished by the stale one.
         defer { if requested == generation { isLoadingMore = false } }
         let filter = filter
+        // The smallest time listed, not the last post's: an edit raises the time a post reports and leaves it in its
+        // place. The smallest can be too high as well, never too low: posts repeat, none is skipped.
+        var before = (posts.map(\.details.indexedAt) + [listedDownTo].compactMap { $0 }).min()
         do {
-            let older = try await repository.fetchMoreTimeline(filter, viewer: viewer, before: posts.last?.details.indexedAt, skip: consumed)
-            // The cursor came from the list as it was when the page was asked for; if a refresh or a filter
-            // change has replaced it since, this page does not continue the list on screen.
-            guard requested == generation, self.filter == filter else { return }
-            let known = Set(posts.map(\.id))
-            let fresh = older.filter { !known.contains($0.id) }
-            posts.append(contentsOf: fresh)
-            consumed += older.count
-            // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking shifted)
-            // is not, and a failed request is not: the next row that asks tries again.
-            if older.count < NexusPolicy.postsPerPage { reachedEnd = true }
-            lastError = nil
-            pagingError = nil
+            while true {
+                let older = try await repository.fetchMoreTimeline(filter, viewer: viewer, before: before, skip: consumed)
+                // The cursor came from the list as it was when the page was asked for; if a refresh or a filter
+                // change has replaced it since, this page does not continue the list on screen.
+                guard requested == generation, self.filter == filter else { return }
+                let known = Set(posts.map(\.id))
+                let fresh = older.filter { !known.contains($0.id) }
+                // A full page of repeats, as where every post of it was edited: on from where Nexus says it ends.
+                if fresh.isEmpty, older.count >= NexusPolicy.postsPerPage, !filter.pagesByOffset, !filter.bookmarks, let asked = before {
+                    let place = try await repository.lastPlaceInTimeline(filter, viewer: viewer, before: asked)
+                    guard requested == generation, self.filter == filter else { return }
+                    // From that place on, itself included, so that a post a deletion has just moved up to it is not
+                    // skipped. When that is no lower (a page of posts in one millisecond), the page stands as it is.
+                    if let place, place + 1 < asked {
+                        listedDownTo = place + 1
+                        before = place + 1
+                        continue
+                    }
+                }
+                posts.append(contentsOf: fresh)
+                consumed += older.count
+                // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking shifted)
+                // is not, and a failed request is not: the next row that asks tries again.
+                if older.count < NexusPolicy.postsPerPage { reachedEnd = true }
+                lastError = nil
+                pagingError = nil
+                return
+            }
         } catch {
             // A row scrolling away cancels its task and the request with it: nothing failed, and the row
             // asks again when it returns. Nor is a failure of a page nobody is waiting for worth showing.

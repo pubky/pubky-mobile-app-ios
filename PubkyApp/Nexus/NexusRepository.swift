@@ -166,6 +166,13 @@ struct NexusRepository: Sendable {
         return try await hydrate(posts, viewer: viewer)
     }
 
+    /// Where Nexus has the last post of the page `fetchMoreTimeline` answers with for `before`, by time (`NexusPostKeys`).
+    func lastPlaceInTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp) async throws(NexusError) -> NexusTimestamp? {
+        var query = filter.query(viewer: viewer)
+        query.start = before - 1
+        return try await client.get(NexusPostKeys.self, from: endpoints.postKeys(query)).lastPostScore
+    }
+
     /// Reads the viewer's private bookmarks from their homeserver and hydrates matching posts via `v1/stream/posts/by_ids`.
     private func fetchBookmarkedTimeline(
         _ filter: FeedFilter,

@@ -149,6 +149,11 @@ struct NexusEndpoints: Sendable {
         nexus("v1/stream/posts", query: query.queryItems)
     }
 
+    /// The ids of the page `postStream` answers with, and where Nexus has the last of them (`NexusPostKeys`).
+    func postKeys(_ query: PostStreamQuery) -> URL {
+        nexus("v1/stream/posts/keys", query: query.queryItems)
+    }
+
     var postsByIDs: URL { nexus("v1/stream/posts/by_ids") }
 
     /// `v1/stream/users?source=…&user_id=…` (recommended, influencers, followers, …). `reach` and
