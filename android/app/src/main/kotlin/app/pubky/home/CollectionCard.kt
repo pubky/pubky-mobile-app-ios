@@ -51,7 +51,7 @@ internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, n
     val cover = remember(collection, urls) { urls?.let { PostCovers(it).collection(collection) } }
     val count = collection.items.size
     Box(modifier.fillMaxWidth().clip(CardShape).background(PubkyColors.Card).testTag(TestTags.COLLECTION_CARD)) {
-        val picture = rememberPicture(cover, PICTURE_POINTS)
+        val picture = rememberPicture(cover, PICTURE_POINTS, localFile(collection.coverImage))
         if (picture is PicturePhase.Loaded) {
             Image(picture.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().testTag(TestTags.COLLECTION_COVER))
             // Keeps the text readable on any picture.

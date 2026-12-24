@@ -53,6 +53,11 @@ internal sealed interface CollectionsRow {
         override val key get() = "${section.tag}.status"
     }
 
+    /** The dashed card that opens the New Collection sheet. */
+    data object New : CollectionsRow {
+        override val key get() = "new"
+    }
+
     data class Empty(val section: CollectionsSection) : CollectionsRow {
         override val key get() = "${section.tag}.empty"
     }
@@ -65,10 +70,11 @@ internal sealed interface CollectionsRow {
 
 /**
  * The rows of [states], whose collections are shown as [shown] leaves them. As on iOS only Discover says that it is empty: the first section always
- * has the Bookmarks card, and a page that failed leaves "Show more" to ask again.
+ * has the Bookmarks card, and a page that failed leaves "Show more" to ask again. [canCreate] puts New Collection under the viewer's own.
  */
 internal fun collectionsRows(
     states: Map<CollectionsSection, HomeTimelineState>,
+    canCreate: Boolean = false,
     shown: (HomeTimelineState) -> List<TimelinePost>,
 ): List<CollectionsRow> = buildList {
     for ((section, state) in states) {
@@ -87,5 +93,6 @@ internal fun collectionsRows(
                 }
             }
         }
+        if (canCreate && section == CollectionsSection.MINE) add(CollectionsRow.New)
     }
 }

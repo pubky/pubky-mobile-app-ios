@@ -69,6 +69,14 @@ class CollectionsDestinationTest {
     }
 
     @Test
+    fun newCollectionIsUnderTheViewersOwnWhateverCameOfThem() {
+        for (mine in listOf(state(reachedEnd = false), state(LoadPhase.Loading, 0), state(LoadPhase.Failed(NexusException.Network()), 0))) {
+            val keys = collectionsRows(CollectionsSection.entries.associateWith { if (it == CollectionsSection.MINE) mine else state() }, canCreate = true) { it.posts }.map { it.key }
+            assertEquals(keys.indexOf("collections.followed.title") - 1, keys.indexOf("new"))
+        }
+    }
+
+    @Test
     fun nothingOfAFollowedCollectionIsInAText() {
         val states = mapOf(CollectionsSection.FOLLOWED to state(reachedEnd = false))
         val rows = collectionsRows(states) { it.posts }

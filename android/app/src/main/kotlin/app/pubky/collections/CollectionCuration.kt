@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.viewModelScope
 import app.pubky.R
+import app.pubky.attachments.PreparedAttachment
 import app.pubky.bookmarks.BookmarkNotice
 import app.pubky.bookmarks.Bookmarks
 import app.pubky.compose.ComposeRules
@@ -57,6 +58,10 @@ class CollectionCuration(
     private val ownPosts: OwnPosts,
     private val bookmarks: Bookmarks,
     private val scope: CoroutineScope,
+    /** Null leaves the form without a background. */
+    private val covers: CoverPicker? = null,
+    /** The form's collection was stored: the notice that says so. */
+    private val onCreated: () -> Unit = {},
 ) {
     private val own = ownPosts.collections
 
@@ -119,7 +124,7 @@ class CollectionCuration(
     /** Whether what is typed is a name, as the specs trim it, and none is on its way. */
     val canCreate: Boolean get() = !isCreating && ComposeRules.trimmed(newName.text.toString()).isNotEmpty()
     private var asked: String? = null
-    private var opening: Job? = null
+    private var asking: Job? = null
 
     /** The sheet of [post] is open: also called for a rebuilt activity. Asks for the viewer's collections itself, unless they are there, and says when
      * that fails: once for each opening. */
@@ -127,8 +132,8 @@ class CollectionCuration(
         if (asked == post.id || !reader.isOpen) return
         asked = post.id
         newName = TextFieldState()
-        opening?.cancel()
-        opening = scope.launch {
+        asking?.cancel()
+        asking = scope.launch {
             val phase = list.state.value.phase
             if (phase is LoadPhase.Failed || phase == LoadPhase.Loading) list.retry().join() else list.onAppear()
             list.state.first { it.phase != LoadPhase.Idle && it.phase != LoadPhase.Loading }
@@ -180,11 +185,58 @@ class CollectionCuration(
         return true
     }
 
+    /** The New Collection sheet, while it is open. */
+    var form: NewCollectionModel? by mutableStateOf(null)
+        private set
+
+    /** Opens it, with the intro for somebody who has no collection: so not while that is not known. */
+    fun openForm() {
+        if (form != null || isLoading || !reader.isOpen) return
+        form = NewCollectionModel(needsIntro = collections.isEmpty(), limits, covers, scope, ::createFrom)
+    }
+
+    /** What was typed is gone, and the picked cover. Not while it is being saved, as on iOS. */
+    fun closeForm() {
+        val open = form?.takeUnless { it.isSaving } ?: return
+        form = null
+        open.discard()
+    }
+
+    /** The collection the form made, whose page opens, until it [hasOpened]. */
+    var opening: PostLink.Post? by mutableStateOf(null)
+        private set
+
+    fun hasOpened() {
+        opening = null
+    }
+
+    private fun createFrom(filled: NewCollectionModel) = write(FORM) {
+        try {
+            // Its file is the published posts' from here on.
+            val created = create(filled.name, filled.description, filled.layout, items = emptyList(), filled.cover)
+            if (created != null && reader.isOpen) {
+                form = null
+                opening = created.link
+                onCreated()
+            }
+        } catch (error: CollectionException) {
+            filled.failed(error.createMessage)
+        } finally {
+            if (!reader.isOpen) filled.discard()
+        }
+    }
+
     /** The new collection as it is shown from now on, or null when the login has ended. In its turn ([write]). */
-    private suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<TimelinePost>): TimelinePost? {
-        val post = writes.create(name, description, layout, items.map { it.ref })
+    private suspend fun create(
+        name: String,
+        description: String,
+        layout: CollectionLayout,
+        items: List<TimelinePost>,
+        cover: PreparedAttachment? = null,
+    ): TimelinePost? {
+        val stored = writes.create(name, description, layout, items.map { it.ref }, cover)
         // The cached profile is what the card shows, and recording drops it.
-        val created = ownPosts.published.record(post, writtenTags = emptyList(), author = cachedViewer()) ?: return null
+        val created = ownPosts.published.record(stored.post, writtenTags = emptyList(), author = cachedViewer(), uploads = listOfNotNull(stored.cover)) ?: return null
         own.recordCreated(created, items)
         reader.forget(items.map { Key.post(it.id, reader.viewer) })
         return created
@@ -263,7 +315,7 @@ class CollectionCuration(
 
     /** The login has ended. */
     fun end() {
-        opening?.cancel()
+        asking?.cancel()
         following?.cancel()
         if (lazyList.isInitialized()) list.viewModelScope.cancel()
         listState = HomeTimelineState()
@@ -271,6 +323,10 @@ class CollectionCuration(
         asked = null
         leaving = null
         deletion = null
+        // One being saved goes with its write, which has the file in its hands.
+        form?.takeUnless { it.isSaving }?.discard()
+        form = null
+        opening = null
         own.end()
     }
 
@@ -278,6 +334,7 @@ class CollectionCuration(
 
     private companion object {
         const val CREATE = "create"
+        const val FORM = "form"
 
         val TimelinePost.ref get() = PostRef(details.author, details.id)
 

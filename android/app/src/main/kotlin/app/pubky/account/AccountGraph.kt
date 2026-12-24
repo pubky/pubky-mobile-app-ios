@@ -187,7 +187,7 @@ class AccountGraph(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
-            BookmarkService(holder, login, objects), CollectionWriteService(holder, login, objects),
+            BookmarkService(holder, login, objects), CollectionWriteService(holder, login, objects, tools.publisher::uploadAlone),
             support,
         )
     }

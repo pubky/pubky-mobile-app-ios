@@ -2,6 +2,9 @@ package app.pubky.collections
 
 import androidx.annotation.StringRes
 import app.pubky.R
+import app.pubky.attachments.PreparationException
+import app.pubky.attachments.PreparedAttachment
+import app.pubky.attachments.UploadedAttachment
 import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
@@ -31,6 +34,12 @@ sealed class CollectionException(@param:StringRes val membershipMessage: Int, @p
     /** What is on the homeserver is no collection. */
     class InvalidContent : CollectionException(R.string.collection_invalid, R.string.collection_create_failed)
 
+    /** Its cover was not stored, and nothing was sent after it. */
+    class Cover(isSignedOut: Boolean) : CollectionException(
+        R.string.collection_update_failed,
+        if (isSignedOut) R.string.collection_session_expired else R.string.collection_cover_failed,
+    )
+
     /** The specs, the homeserver or the session refused. */
     class Write(val error: WriteException) : CollectionException(
         R.string.collection_update_failed,
@@ -43,12 +52,15 @@ data class MembershipWrite(val content: String, val isChanged: Boolean) {
     override fun toString(): String = "MembershipWrite(<redacted>)"
 }
 
+/** A new collection, and its cover as it was uploaded. */
+class CreatedCollection(val post: PreparedPost, val cover: UploadedAttachment?)
+
 /** Creates collections and changes what is in them. [CollectionWriteService] is the app's. Failures are [CollectionException]s. */
 interface CollectionWrites {
     val limits: CollectionLimits
 
-    /** Stores a new collection holding [items], in this order. */
-    suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>): PreparedPost
+    /** Stores a new collection holding [items], in this order, and before it its [cover]. */
+    suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>, cover: PreparedAttachment? = null): CreatedCollection
 
     /** Puts [item] into the viewer's collection [id], or takes it out. */
     suspend fun setMembership(item: PostRef, id: String, isMember: Boolean): MembershipWrite
@@ -64,18 +76,35 @@ class CollectionWriteService(
     private val holder: SessionHolder,
     private val login: SessionLogin,
     private val objects: SocialObjects,
+    /** [app.pubky.attachments.AttachmentPublisher.uploadAlone] of the login. Null uploads no cover. */
+    private val uploadCover: (suspend (PreparedAttachment) -> String)? = null,
 ) : CollectionWrites {
     override val limits = CollectionLimits.from(objects.validationLimitsJson())
     private val rules = CollectionRules(limits)
 
-    override suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>): PreparedPost {
+    /**
+     * What the form says is checked first, so that nothing is uploaded for a collection that is refused. A cover that was uploaded stays when the
+     * post is refused, as on web and iOS: another post can have the same file, and the next try finds it there.
+     */
+    override suspend fun create(name: String, description: String, layout: CollectionLayout, items: List<PostRef>, cover: PreparedAttachment?): CreatedCollection {
         val members = writing { items.map { CollectionEnvelope.Item(postUrl(it)) } }
-        val envelope = ruled { rules.normalize(CollectionEnvelope(name, description, members, cover = null, layout)) }
+        val uncovered = ruled { rules.normalize(CollectionEnvelope(name, description, members, cover = null, layout)) }
+        val uploaded = cover?.let { upload(it) }
+        val envelope = if (uploaded == null) uncovered else ruled { rules.normalize(uncovered.copy(cover = uploaded.url)) }
         return writing {
             val post = prepared(built { objects.createCollection(login.owner, envelope.toValue()) })
             put(post)
-            post
+            CreatedCollection(post, uploaded)
         }
+    }
+
+    private suspend fun upload(cover: PreparedAttachment): UploadedAttachment = try {
+        // It stays whatever comes after it, so whether it was there before does not matter.
+        UploadedAttachment(login, cover, checkNotNull(uploadCover)(cover), wasAbsent = false)
+    } catch (error: WriteException) {
+        throw CollectionException.Cover(isSignedOut = error is WriteException.NotSignedIn)
+    } catch (_: PreparationException) {
+        throw CollectionException.Cover(isSignedOut = false)
     }
 
     /**

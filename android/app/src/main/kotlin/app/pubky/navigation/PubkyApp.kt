@@ -39,6 +39,7 @@ import app.pubky.bookmarks.SaveSheet
 import app.pubky.collections.CollectionDeletion
 import app.pubky.collections.CollectionsRoute
 import app.pubky.collections.LocalCollectionCuration
+import app.pubky.collections.NewCollectionSheet
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composer
 import app.pubky.compose.Composers
@@ -160,7 +161,10 @@ fun PubkyApp(
             DeletionConfirmation(it)
         }
         bookmarks?.let { SaveSheet(it, collections) }
-        collections?.let { CollectionDeletion(it, leave = navController::closePost) }
+        collections?.let {
+            CollectionDeletion(it, leave = navController::closePost)
+            NewCollectionSheet(it, open = openPost)
+        }
         feed?.notifications?.let { NotificationsHost(it) }
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
