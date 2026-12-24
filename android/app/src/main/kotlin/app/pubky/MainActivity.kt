@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        pubky.onLaunch()
         pubky.container.authCallbacks.onCreate(intent, savedInstanceState)
         setContent {
             PubkyTheme {

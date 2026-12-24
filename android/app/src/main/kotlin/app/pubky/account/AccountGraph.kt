@@ -67,8 +67,8 @@ import kotlinx.coroutines.withContext
  * files picked for them.
  * One per process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
  *
- * Only the debug build constructs one, when asked to. It is not in [app.pubky.AppContainer], which every build has: the
- * minified and release builds must not contain the engine yet (`check<Variant>SyntheticFeed` in app/build.gradle.kts).
+ * [RealAccount] builds the app's. It is not in [app.pubky.AppContainer], which every build has: the benchmark build must not
+ * contain the engine (`checkBenchmarkSyntheticFeed` in app/build.gradle.kts).
  */
 class AccountGraph(
     private val scope: CoroutineScope,

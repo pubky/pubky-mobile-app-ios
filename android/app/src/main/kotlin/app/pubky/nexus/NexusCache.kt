@@ -87,7 +87,7 @@ sealed interface LocalFirstRead<out T> {
  *
  * There must be exactly one live instance per [directory] in the process: the lock, the owner and the epoch belong to
  * the instance, so two instances on one directory could mix accounts. `AppContainer` creates the one of the
- * synthetic feed, and the debug application the one of real accounts.
+ * synthetic feed, and [app.pubky.account.RealAccount] the one of real accounts.
  */
 class NexusCache(
     private val directory: File,

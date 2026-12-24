@@ -21,7 +21,7 @@ interface SocialWrites {
 
 /**
  * Follows and tags to the signed-in user's homeserver: that part of iOS's `SocialWriteService`. As [app.pubky.compose.PostWriteService] it is
- * made for one [login] and sends nothing once that has ended, and only the debug build constructs one.
+ * made for one [login] and sends nothing once that has ended.
  */
 class SocialWriteService(
     private val holder: SessionHolder,

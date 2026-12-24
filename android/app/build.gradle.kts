@@ -180,16 +180,16 @@ dependencies {
 }
 
 /**
- * A marker-based check that the debug build's code (src/debug/) and the synthetic feed (src/synthetic/) are in no other
- * APK: every dex file and the manifest of each minified and release APK is searched for strings only that code holds,
- * and the build fails if any is there. The benchmark build is the one exception, by its name: it must hold the feed's
- * own markers and none of the debug build's others. The markers are the feed's `.invalid` Nexus host, its cache
- * directory name, a fixture author's name and its clips' (content, which R8 does not rename); then the package, the debug build's
- * application class, the scripted account's directory and secret, and, as no other build runs the account engine yet,
- * the relay it signs in through and the directory of the real feed's pictures. The debug APK is searched too and must
- * hold all of them, so the search is shown to find what it looks for; a variant with no APK to search fails. Runs with
- * every `assemble` of the variant, so CI's `assembleMinified` runs it. It is a search for known strings, not a proof
- * that no other debug code is present.
+ * A marker-based check of which app an APK holds: every dex file and the manifest are searched for strings that only one
+ * part of the code has, and that R8 does not rename. The minified and release builds must hold the real account's (the
+ * relay it signs in through, the service a sign-up asks for its code, the directory of its feed's pictures) and none of the debug build's code
+ * (src/debug/) or the synthetic feed (src/synthetic/). The benchmark build, by its name, is the other way round: it must hold
+ * the feed's own markers, and none of the real account's, which would make requests, or of the debug build's others. The
+ * feed's are its `.invalid` Nexus host, its cache directory name, a fixture author's name and its clips'; the debug
+ * build's its package and application class, the scripted account's directory and secret, the scripted writes' drafts and the
+ * file that remembers the real account. The debug APK must hold all of them, so the search is shown to find what it looks for; a
+ * variant with no APK to search fails. Runs with every `assemble` of the variant, so CI's `assembleMinified` runs it. It
+ * is a search for known strings: neither a proof that no other debug code is present nor that the real account works.
  */
 abstract class SyntheticFeedCheck : DefaultTask() {
     @get:InputFiles
@@ -228,10 +228,10 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             }
             val missing = required.get().filter { marker -> found.none { it.endsWith(": $marker") } }
             if (missing.isNotEmpty()) {
-                throw GradleException("${apk.name} should hold the synthetic feed but lacks: $missing. Update MARKERS in app/build.gradle.kts.")
+                throw GradleException("${apk.name} lacks code this build must hold (the markers of app/build.gradle.kts): $missing")
             }
             val unwanted = found.filter { entry -> forbidden.get().any { entry.endsWith(": $it") } }
-            if (unwanted.isNotEmpty()) throw GradleException("${apk.name} contains code of the debug build or the synthetic feed: $unwanted")
+            if (unwanted.isNotEmpty()) throw GradleException("${apk.name} contains code this build must not hold (the markers of app/build.gradle.kts): $unwanted")
             lines += "${apk.name}: holds the ${required.get().size} markers it must and none of the ${forbidden.get().size} it must not"
         }
         report.get().asFile.writeText(lines.joinToString("\n", postfix = "\n"))
@@ -252,22 +252,20 @@ abstract class SyntheticFeedCheck : DefaultTask() {
         /** The synthetic feed's own, which the benchmark build holds too: kept in step with SyntheticNexus. */
         val FEED_MARKERS = listOf("synthetic-nexus.invalid", "nexus-cache-synthetic", "Fixture Ada", "synthetic-media")
 
+        /** The real account's: kept in step with SignInPolicy, HomegateService and RealAccount. */
+        val REAL_MARKERS = listOf("httprelay.pubky.app/inbox", "homegate.pubky.app", "real-account-pictures")
+
         /** The package of the feed and of the debug build's code. */
         const val PACKAGE_MARKER = "app/pubky/debug/"
 
-        /** What only the debug build holds: kept in step with DebugPubkyApplication, ScriptedAccount, RealNexus and ScriptedWrites too. */
-        val MARKERS = FEED_MARKERS + PACKAGE_MARKER + listOf(
+        /** All of them, which only the debug build holds: kept in step with DebugPubkyApplication, ScriptedAccount, ScriptedWrites and AccountLaunches too. */
+        val MARKERS = FEED_MARKERS + REAL_MARKERS + PACKAGE_MARKER + listOf(
             "account-synthetic",
             "synthetic-account-secret",
-            // Not the debug code's own: the sign-in engine's relay (SignInPolicy), as only the debug build has an engine yet.
-            "httprelay.pubky.app/inbox",
-            // Nor this: where the sign-up asks for its code (HomegateService), as only the debug build can sign up yet.
-            "homegate.pubky.app",
             "DebugPubkyApplication",
-            // The real feed's pictures (RealNexus): only the debug build has a real feed yet.
-            "real-account-pictures",
-            // The composer over the synthetic feed (ScriptedWrites): only the debug build has a way to write yet.
             "composer-drafts-synthetic",
+            // The launches with an extra (AccountLaunches): the other builds have one account and remember none.
+            "debug-real-account",
         )
     }
 }
@@ -319,7 +317,7 @@ androidComponents {
             val expected = when (variant.buildType) {
                 "debug" -> SyntheticFeedCheck.MARKERS
                 BENCHMARK -> SyntheticFeedCheck.FEED_MARKERS
-                else -> emptyList()
+                else -> SyntheticFeedCheck.REAL_MARKERS
             }
             required.set(expected)
             val tolerated = if (variant.buildType == BENCHMARK) listOf(SyntheticFeedCheck.PACKAGE_MARKER) else emptyList()

@@ -12,13 +12,15 @@
 #   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE
 #                                               # the same for a library's test APK, which holds the library and
 #                                               # instruments itself: PACKAGE is the test APK's own
-#   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check it is alive, take a screenshot
+#   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check that it shows its signed-out
+#                                               # screen and stays alive, take a screenshot
 #   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
 #   scripts/ci-android-emulator.sh testnet APP_APK TEST_APK # the debug app's account code against that testnet
 #                                               # (app.pubky.testnet, android/README.md): clears the debug app's data
 #                                               # and cuts the emulator off every network but this host's loopback
 #   scripts/ci-android-emulator.sh step-passed CLASS METHOD OUTPUT  # whether `am instrument -r` ran just that, and it passed
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
+#   scripts/ci-android-emulator.sh shows TAG WINDOW         # whether WINDOW, of `uiautomator dump`, has an element with that test tag
 #   scripts/ci-android-emulator.sh crashed PACKAGE LOGCAT   # print PACKAGE's crash records in LOGCAT; true if any
 #
 # Locations (environment):
@@ -201,22 +203,42 @@ cmd_crashed() {
   grep -F -e "Process: $package, PID:" -e ">>> $package <<<" "$logcat"
 }
 
+# The sign-in screen's test tag (TestTags.SCREEN_SIGN_IN), which AccountRoot hands to the system as a resource ID: so the
+# real app's first screen is recognised from outside the app, without a test APK or a keep rule for one.
+SIGNED_OUT_SCREEN="screen.signIn"
+LAUNCH_TIMEOUT_SECONDS=60
+
+cmd_shows() {
+  [[ $# -eq 2 ]] || die "shows needs TAG WINDOW"
+  grep -F "resource-id=\"$1\"" "$2" > /dev/null
+}
+
+# Dumps what is on the screen to WINDOW. A dump that fails leaves none behind, on the device or here.
+window_shows() {
+  local window="$2" on_device=/data/local/tmp/pubky-window.xml
+  rm -f "$window"
+  timeout 30 "$adb" shell "rm -f $on_device; uiautomator dump $on_device > /dev/null 2>&1; cat $on_device" > "$window" 2> /dev/null || return 1
+  cmd_shows "$1" "$window"
+}
+
 cmd_launch() {
   [[ $# -eq 2 ]] || die "launch needs APP_APK PACKAGE"
-  local apk="$1" package="$2" pid
+  local apk="$1" package="$2" pid shown=""
   "$adb" install -r -t "$apk" > /dev/null
   "$adb" shell am force-stop "$package"
   "$adb" logcat -c
   "$adb" shell am start -W -n "$package/app.pubky.MainActivity" | tr -d '\r' | tee "$out/launch-$package.txt"
   sleep 5
+  if within "$LAUNCH_TIMEOUT_SECONDS" window_shows "$SIGNED_OUT_SCREEN" "$out/launch-$package-window.xml"; then shown=yes; fi
   pid="$("$adb" shell pidof "$package" | tr -d '\r')" || true  # empty when it died; reported below, after the logs
   "$adb" exec-out screencap -p > "$out/launch-$package.png"
   "$adb" logcat -d > "$out/launch-$package-logcat.txt"  # the whole log, kept for the artifact
-  [[ -n "$pid" ]] || die "$package is not running 5 s after launch (see $out/launch-$package-logcat.txt)"
+  [[ -n "$pid" ]] || die "$package is not running after its launch (see $out/launch-$package-logcat.txt)"
   if cmd_crashed "$package" "$out/launch-$package-logcat.txt" >&2; then
     die "$package crashed at launch (see $out/launch-$package-logcat.txt)"
   fi
-  log "$package is running (pid $pid); screenshot $out/launch-$package.png"
+  [[ -n "$shown" ]] || die "$package does not show $SIGNED_OUT_SCREEN (see $out/launch-$package.png and -window.xml)"
+  log "$package is running (pid $pid) and shows $SIGNED_OUT_SCREEN; screenshot $out/launch-$package.png"
 }
 
 # --- The account against a testnet ---------------------------------------------------------------------------------
@@ -429,7 +451,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -439,10 +461,11 @@ case "$command" in
   instrument-self) cmd_instrument_self "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
+  shows) cmd_shows "$@" ;;
   crashed) cmd_crashed "$@" ;;
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

@@ -24,8 +24,6 @@ import app.pubky.preferences.ViewerPreferences
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.search.RecentSearchStore
-import app.pubky.signup.OkHttpHomegateTransport
-import app.pubky.support.SupportService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -122,7 +120,7 @@ class DebugPubkyApplication : PubkyApplication() {
         account.start(fresh)
     }
 
-    // The real account
+    // The real account: PubkyApplication's, when a launch asks for it.
 
     private val launches by lazy { AccountLaunches(this) }
 
@@ -132,19 +130,13 @@ class DebugPubkyApplication : PubkyApplication() {
     private var realScope: CoroutineScope? = null
     private var showsRealAccount = false
 
-    /** Built with the first real account and kept for the process, also when a test drops the account. */
-    private val realNexus = lazy { RealNexus(this) }
+    /** The extras decide, in [LaunchExtras]. */
+    override fun onLaunch() = Unit
 
     private fun showRealAccount(signsOut: Boolean) {
         showsRealAccount = true
         val scope = realScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { realScope = it }
-        val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
-            realAccount = it
-            // The one place where a build writes to a real homeserver, and to Pubky's support desk.
-            val composers = it.composers(RustSocialObjects, support = SupportService(OkHttpHomegateTransport()))
-            it.feed = realNexus.value.accountFeed(composers, it.recentSearches, it.notifications(), it.savedFeeds(RustSocialObjects))
-            it.engine.start()
-        }
+        val account = realAccount ?: startRealAccount(scope).also { realAccount = it }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
     }
 
@@ -170,14 +162,11 @@ class DebugPubkyApplication : PubkyApplication() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (realNexus.isInitialized()) container.trimMemory(realNexus.value.repository.cache, level)
         if (scriptedNexus.isInitialized()) container.trimMemory(scriptedNexus.value.repository.cache, level)
     }
 
     override fun onCreate() {
         super.onCreate()
-        // Before anything can be picked: a draft's attachments do not outlive the process. Few files, so on this thread.
-        AttachmentScratch.of(this).purge()
         registerActivityLifecycleCallbacks(LaunchExtras())
     }
 

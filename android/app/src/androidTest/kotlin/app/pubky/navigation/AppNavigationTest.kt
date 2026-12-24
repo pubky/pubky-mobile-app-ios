@@ -22,7 +22,7 @@ class AppNavigationTest {
     @get:Rule(order = 0)
     val compose = createEmptyComposeRule()
 
-    /** Asks the debug build for its synthetic feed, whatever account the device remembers (`AccountLaunches`). The other builds read no extra. */
+    /** Asks the debug build for its synthetic feed, whatever account the device remembers (`AccountLaunches`). Not for the minified build, which reads no extra and has no shell before a sign-in. */
     @get:Rule(order = 1)
     val activity = ActivityScenarioRule<MainActivity>(
         Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java).putExtra("pubky.account", "feed"),
@@ -30,7 +30,6 @@ class AppNavigationTest {
 
     @Test
     fun switchingDestinationsSurvivesRecreationAndBackReturnsHome() {
-        // Home is the feed in debug builds and the app's name in the others; either way it is Home's first screen.
         compose.onNodeWithTag(TestTags.SCREEN_HOME).assertIsDisplayed()
         compose.onNodeWithTag(TestTags.TAB_HOME).assertIsSelected()
 

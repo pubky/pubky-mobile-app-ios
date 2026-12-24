@@ -11,6 +11,7 @@ import app.pubky.R
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountState
 import app.pubky.account.ProfileMarkStore
+import app.pubky.account.RealAccount
 import app.pubky.account.RestoreFailure
 import app.pubky.account.SignInNotice
 import app.pubky.attachments.AttachmentUploadService
@@ -35,7 +36,6 @@ import app.pubky.compose.PostWriteService
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.TagOutcome
 import app.pubky.compose.WriteException
-import app.pubky.debug.RealNexus
 import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
@@ -108,7 +108,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The real account as the debug build runs it, [AccountGraph.on] with [RealNexus]'s feed, against a real homeserver that exists only for
+ * The real account as the app runs it, [AccountGraph.on] with [RealAccount]'s feed, against a real homeserver that exists only for
  * the run: the engine, the encrypted stores, the Keystore, the holder, the preferences, the feed, the composers, the drafts,
  * [RustGrantClient] and the crate. Two things are stand-ins: the wallet, whose link goes to the testnet's signer, and Nexus ([TestnetNexus]).
  * [TestnetWire] sees what is written and can keep the homeserver's answers from the app.
@@ -139,7 +139,7 @@ class TestnetAccountTest {
     /** All that the account and its feed do runs in children of it. Never cancelled: the process ends with the method. */
     private val accountJob = SupervisorJob()
 
-    // As DebugPubkyApplication builds it.
+    // As RealAccount.start builds it.
     private val graph by lazy {
         AccountGraph.on(
             context,
@@ -149,7 +149,7 @@ class TestnetAccountTest {
             WalletOpener(wallet),
             SignInPolicy(relay = runner.inbox),
             wire,
-        ).also { it.feed = RealNexus(context, nexus.transport).accountFeed(it.composers(RustSocialObjects)) }
+        ).also { it.feed = RealAccount(context, nexus.transport).feed(it.composers(RustSocialObjects)) }
     }
     private val engine get() = graph.engine
 

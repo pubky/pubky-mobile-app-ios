@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The account's screens over [graph], and [shell] once signed in with its preferences known: iOS `RootView`. Whoever builds
- * the graph starts its engine. Only the debug build shows this.
+ * the graph starts its engine.
  */
 @Composable
 fun AccountRoute(graph: AccountGraph, shell: @Composable () -> Unit) = AccountRoute(
