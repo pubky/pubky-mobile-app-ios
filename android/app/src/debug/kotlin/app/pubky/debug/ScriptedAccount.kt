@@ -194,6 +194,7 @@ class ScriptedAccount(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
+            support = ScriptedSupport().service,
         )
     }
 

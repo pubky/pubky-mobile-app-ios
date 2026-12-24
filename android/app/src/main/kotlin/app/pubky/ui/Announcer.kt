@@ -42,24 +42,26 @@ val LocalAnnouncer = staticCompositionLocalOf { Announcer() }
 
 /** The live region [announcer] speaks through. It is there all the time and only its words change, which is what a service is told of. */
 @Composable
-fun Announcements(announcer: Announcer) {
-    var spoken by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(announcer.count) {
-        val message = announcer.message
-        if (announcer.count == 0 || message == null) return@LaunchedEffect
+fun Announcements(announcer: Announcer) = Announcement(announcer.count, announcer.message?.let { stringResource(it) })
+
+/** The same for a window over the shell, whose own region is behind it there: says [words] whenever [occasion] is another. */
+@Composable
+internal fun Announcement(occasion: Any?, words: String?) {
+    var spoken by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(occasion) {
         // Empty for a moment, so that the same words again are a change too.
         spoken = null
+        if (words == null) return@LaunchedEffect
         delay(GAP_MILLIS)
-        spoken = message
+        spoken = words
         delay(LIFETIME_MILLIS)
         // Nothing for a reader to come across later.
         spoken = null
     }
-    val words = spoken?.let { stringResource(it) }
     Box(
         Modifier.size(1.dp).testTag(TestTags.ANNOUNCEMENT).semantics {
             liveRegion = LiveRegionMode.Polite
-            if (words != null) contentDescription = words
+            spoken?.let { contentDescription = it }
         },
     )
 }

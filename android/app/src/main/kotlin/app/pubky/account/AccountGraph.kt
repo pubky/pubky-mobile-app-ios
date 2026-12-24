@@ -49,6 +49,7 @@ import app.pubky.signup.OkHttpHomegateTransport
 import app.pubky.signup.PendingInviteStore
 import app.pubky.signup.Signup
 import app.pubky.social.SocialWriteService
+import app.pubky.support.SupportService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -176,6 +177,8 @@ class AccountGraph(
         objects: SocialObjects,
         files: MediaFiles = RustMediaFiles,
         legacyFiles: LegacyFileAddresses = RustLegacyFileAddresses,
+        /** Where messages to Pubky's support desk go. Null, as for every test, sends none. */
+        support: SupportService? = null,
     ) = Composers.Factory { reader, ownPosts, login ->
         val posts = PostWriteService(holder, login, objects)
         val tools = AttachmentTools.of(holder, login, posts, files, attachments)
@@ -184,6 +187,7 @@ class AccountGraph(
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
             DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
             BookmarkService(holder, login, objects),
+            support,
         )
     }
 
