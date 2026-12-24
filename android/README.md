@@ -105,6 +105,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/acknowledgements/` | The [licence notices](#licence-notices): their list and texts, opened from Settings. |
 | `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post or an article, the service that writes it, and the composer. Only the debug build constructs the service. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
@@ -129,6 +130,7 @@ Not yet: signing and a launcher icon.
 | `rust-adapter/src/androidTest/` | The adapter's instrumented tests: they reach its internal API and the generated bindings, so they live in the module and run from its own test APK, which holds the module. `kotlin/app/pubky/rustadapter/testhooks/` drives the test library; the test APK's own manifest and resources (a device admin, a service in a process of its own, a network security config) are here too, never in the app. |
 | `rust-adapter/proguard-test.pro` | R8 rules for that test APK in the minified run only: the test harness (runner, JUnit, test classes). |
 | `macrobenchmark/` | The performance measurements, a test APK of its own over the benchmark build (see [Performance measurements](#performance-measurements)). Nothing depends on it. |
+| `licences/` | The generator of the [licence notices](#licence-notices), and what it has to be told by hand. |
 | `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools and the NDK. |
 | `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
 | `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
@@ -729,7 +731,7 @@ checksums already fail the build if any resolved version or artifact changes. So
 are trusted without a checksum. The `aapt2` JAR is chosen by host OS, so the macOS and Windows ones were added by hand
 from Google Maven.
 
-After changing any dependency or plugin version, regenerate the file and review its diff:
+After changing any dependency or plugin version, regenerate the file and review its diff (then the [licence notices](#licence-notices), if the app ships it):
 
 ```sh
 export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so every artifact is downloaded and seen
@@ -741,6 +743,45 @@ export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so e
 
 Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
 `com/android/tools/build/aapt2/<version>/aapt2-<version>-{osx,windows}.jar`).
+
+## Licence notices
+
+What others made and the APK ships, with its licences: Settings > Terms of Service & Privacy > Acknowledgements. `licences/generate.py` writes them
+into `app/src/main/assets/licenses/generated/` (checked in): `notices.json`, which says who has which licence, and the texts. It runs on Linux
+and never needs a Mac. The iPhone's come from `scripts/generate-licence-notices.sh`, which this leaves alone.
+
+**When:** after any change of a dependency or its version, of `rust/pubky-app-specs-ffi/Cargo.lock` or of the crate's Rust release.
+`LicenceNoticesTest` (a JVM unit test, so CI's `android-build` runs it) fails until it is done.
+
+```sh
+# From the repository root, once the Android setup and scripts/build-android-rust.sh have run. Python 3.11 or later.
+cargo install --locked cargo-about --version 0.9.2 --features cli
+android/licences/generate.py      # runs Gradle's :app:writeShippedModules, then cargo-about
+git diff android/app/src/main/assets/licenses
+```
+
+What it reads:
+
+- **The Gradle modules** with a file on `:app`'s release runtime classpath, each with the licence its POM names. It opens every artifact and stops at a
+  native library it has not been told the name of, and at a licence file it has not been told about unless that is the Apache licence and nothing else.
+- **The Rust crates** of both Android targets, with the iPhone's `scripts/licences/about.toml` (its list of accepted licences holds for the
+  Gradle modules too) in a copy that names other targets. It stops at a licence file further down in a crate whose text cargo-about did not keep,
+  and at a bare licence text (`<year> <copyright holders>`), which cargo-about shows for a crate without a licence file, unless it was told what to
+  show instead.
+- **`licences/components.toml`**: what nobody can read from those. The licences accepted besides, the choice where a library offers two (JNA:
+  Apache 2.0), the code and data inside a library that have notices of their own (libffi in JNA, the Public Suffix List and Unicode's table in OkHttp,
+  parts of Kotlin's library, LMDB), the copyright lines that stand only at the top of the C and assembly files of ring, aws-lc-sys and LMDB, the
+  notices of crates whose package has none, from their repositories, where the source of the parts under the MPL is (one without stops the run),
+  Rust's own library, Inter Tight and Lucide. Each is pinned to the version it was read at, with its source beside it, and
+  the texts are in `licences/texts/`. A new version of one stops the run until someone has read it again.
+
+What the test proves: every module Gradle resolves for the release APK has an entry and no entry is left over; every crate named is in the lock
+file, and that file and the Rust release are those the notices were made from; every text exists and is used. It does not prove which crates reach
+Android (only Cargo knows: any change of the lock file asks for a new run, but one of `Cargo.toml` alone, such as a dev-dependency that becomes a
+dependency, does not), nor that a library bundles nothing the generator could not see: it does not read the heads of source files, so a new crate that compiles C has to be
+looked at by hand. None of this is legal advice.
+
+The texts are shown as they stand, a paragraph at a time in a lazy list. No build but the debug one shows Settings yet; the files are in every APK.
 
 ## Home feed
 
@@ -3031,7 +3072,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 | Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
 | Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
 | FAQ | iOS's questions, each showing its answer when tapped, "Send feedback" ([the form](#feedback)), the User Guide and Support (Telegram), and the app's version |
-| Terms of Service & Privacy | Both pages of pubky.app |
+| Terms of Service & Privacy | Both pages of pubky.app, and "Acknowledgements", the [licence notices](#licence-notices) |
 
 - Every change is [`ViewerPreferences`](#changing)' to make. One that fails is told in the banner every failed write has, and the text says whether it was taken back or kept.
 - The pages open in the browser, as the sign-in screen's do, without "Leave Pubky?", since the app names them itself.
@@ -3045,11 +3086,12 @@ Where it departs from iOS:
 - Under the FAQ none of the network diagnostics of iOS's debug build.
 - The legal pages open in the browser, where iOS shows them in a sheet of its own; Back returns to the app. An open answer survives a rotation.
 - A question says whether it is open as Android does (expanded, collapsed); on iOS it is "selected".
+- "Acknowledgements" is here; the iPhone has it in iOS Settings > Pubky, which Android has no counterpart of.
 - When Ring is missing or does not open, a notice says so, and for a missing one offers its Google Play page; iOS does nothing.
 - The text for a failed mute says it was undone. iOS says it was kept on the device, although it takes it back.
 - Before the synthetic feed has read its preferences, for a moment after the start, the tabs that need them are empty.
 
-Covered by `SettingsJourneyTest` and `HelpAndLegalJourneyTest` (emulator).
+Covered by `SettingsJourneyTest`, `HelpAndLegalJourneyTest` and `AcknowledgementsJourneyTest` (emulator).
 
 ## Feedback
 

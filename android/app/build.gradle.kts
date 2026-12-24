@@ -1,6 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.dsl.ApplicationBuildType
 import com.android.build.api.variant.BuiltArtifactsLoader
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import java.util.zip.ZipFile
 
 plugins {
@@ -268,6 +269,44 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             // The composer over the synthetic feed (ScriptedWrites): only the debug build has a way to write yet.
             "composer-drafts-synthetic",
         )
+    }
+}
+
+/**
+ * The modules whose files the release APK is made of, one `group:name:version` a line: what licences/generate.py writes notices for, and what
+ * LicenceNoticesTest checks they are complete against (README.md, "Licence notices"). A module without a file of its own ships nothing: a
+ * BOM, or a multiplatform library's root, which stands for its Android module.
+ */
+abstract class ShippedModules : DefaultTask() {
+    @get:Input
+    abstract val modules: SetProperty<String>
+
+    @get:OutputFile
+    abstract val list: RegularFileProperty
+
+    @TaskAction
+    fun write() = list.get().asFile.writeText(modules.get().sorted().joinToString("\n", postfix = "\n"))
+}
+
+val writeShippedModules = tasks.register<ShippedModules>("writeShippedModules") {
+    val classpath = configurations.named("releaseRuntimeClasspath").flatMap { configuration ->
+        configuration.incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts.resolvedArtifacts
+    }
+    modules.set(classpath.map { artifacts -> artifacts.map { it.id.componentIdentifier.displayName }.toSet() })
+    list.set(layout.buildDirectory.file("shipped-modules.txt"))
+}
+
+// LicenceNoticesTest reads them. The toolchain and the lock file are the crate's.
+tasks.withType<Test>().configureEach {
+    val crate = rootDir.resolve("../rust/pubky-app-specs-ffi")
+    for ((name, file) in mapOf(
+        "pubky.shippedModules" to writeShippedModules.flatMap { it.list }.map { it.asFile },
+        "pubky.cargoLock" to provider { crate.resolve("Cargo.lock") },
+        "pubky.rustToolchain" to provider { crate.resolve("rust-toolchain.toml") },
+        "pubky.licences" to provider { projectDir.resolve("src/main/assets/licenses") },
+    )) {
+        inputs.files(file).withPropertyName(name).withPathSensitivity(PathSensitivity.RELATIVE)
+        jvmArgumentProviders.add { listOf("-D$name=${file.get()}") }
     }
 }
 

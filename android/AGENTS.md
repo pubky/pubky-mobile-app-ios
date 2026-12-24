@@ -21,7 +21,7 @@ Paths in this file are from the repository root, and the scripts run from there;
   per checkout and again after any change under `rust/`.
 - Every version is in `android/gradle/libs.versions.toml` (and the JDK release and command-line tools in the script).
   Change a version there, never in a module's build file, then regenerate `android/gradle/verification-metadata.xml`
-  as `android/README.md` ("Dependency verification") says and review its diff.
+  as `android/README.md` ("Dependency verification") says and review its diff, and the licence notices ("Licence notices" there).
 
 ## Android commands
 

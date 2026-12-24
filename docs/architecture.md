@@ -346,7 +346,7 @@ For each `pubky` SDK release:
    bump too.
 5. Build (`scripts/bootstrap.sh`, the app, the device link) and run the device check: Ring sign-in and sign-up with an invite,
    kill the app while Ring is open then approve and relaunch within 3 minutes, a large upload.
-6. Regenerate the licence notices when the crate graph changed.
+6. Regenerate the licence notices when the crate graph changed; Android's own (`android/README.md`, "Licence notices") whenever `Cargo.lock` did.
 
 Upstream path: file the session-holder requirements and the Phase 0 evidence on pubky-core-ffi (#40/#41) and switch back
 only if it ships maintained session handles, concurrent refresh and recovery, cancellable flows and streaming uploads with a

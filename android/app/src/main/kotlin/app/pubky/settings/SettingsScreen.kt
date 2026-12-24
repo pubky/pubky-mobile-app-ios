@@ -2,6 +2,7 @@ package app.pubky.settings
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
+import app.pubky.acknowledgements.AcknowledgementsScreen
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.WalletOpener
 import app.pubky.navigation.openInBrowser
@@ -47,7 +49,7 @@ enum class SettingsSection(val rawValue: String, @param:StringRes val title: Int
 /**
  * Settings (iOS `SettingsView`): a bar of tabs under the title, then the open tab's card. A change is [preferences]' to make, which
  * whatever it affects follows at once; one that fails is told by the shell. The open tab survives a rotation, another destination and the
- * end of the process; the scroll position is the open tab's alone, as on iOS.
+ * end of the process; the scroll position is the open tab's alone, as on iOS. The licence notices take the screen's place.
  */
 @Composable
 fun SettingsRoute(
@@ -63,6 +65,13 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
 ) {
     var section by rememberSaveable { mutableStateOf(SettingsSection.ACCOUNT) }
+    var showsAcknowledgements by rememberSaveable { mutableStateOf(false) }
+    // Above the way out to the acknowledgements, which leaves the page: back from them it is where it was. Another section starts at its top.
+    val scroll = key(section) { rememberScrollState() }
+    if (showsAcknowledgements) {
+        Box(modifier.fillMaxSize().testTag(TestTags.SCREEN_SETTINGS)) { AcknowledgementsScreen(close = { showsAcknowledgements = false }) }
+        return
+    }
     val state by preferences.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val wallets = remember(context) { WalletOpener(AndroidWalletPlatform(context)) }
@@ -72,7 +81,7 @@ fun SettingsRoute(
         val tabs = SettingsSection.entries.map { IconTab(it.icon, stringResource(it.title), SettingsTags.tab(it)) }
         IconTabBar(tabs, section.ordinal) { section = SettingsSection.entries[it] }
         key(section) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Spacing.s4, vertical = Spacing.s6)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Spacing.s4, vertical = Spacing.s6)) {
                 // Known as long as there is a shell, but for the moment it takes the synthetic feed to read them.
                 val known = state as? ViewerPreferencesState.Known
                 when (section) {
@@ -83,7 +92,7 @@ fun SettingsRoute(
                         MutedUsersCard(known.mutedAuthors, reader, openProfile, unmute = { preferences.setMuted(it, false) }, unmuteAll = preferences::unmuteAll)
                     }
                     SettingsSection.HELP -> HelpCard(openPage)
-                    SettingsSection.LEGAL -> LegalCard(openPage)
+                    SettingsSection.LEGAL -> LegalCard(openPage, openAcknowledgements = { showsAcknowledgements = true })
                 }
             }
         }

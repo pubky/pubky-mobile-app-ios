@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,13 +29,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import app.pubky.BuildConfig
 import app.pubky.R
 import app.pubky.account.FooterLink
+import app.pubky.acknowledgements.AcknowledgementTags
 import app.pubky.home.CardShape
 import app.pubky.support.LocalSupport
 import app.pubky.support.SupportTags
+import app.pubky.ui.PubkyButton
+import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -87,13 +92,22 @@ internal fun HelpCard(open: (SettingsPage) -> Unit) {
     }
 }
 
-/** iOS `LegalCard`. The pages open where the sign-in screen's do. */
+/** iOS `LegalCard`. The pages open where the sign-in screen's do. The licence notices are Android's own here: iOS has them in its settings app. */
 @Composable
-internal fun LegalCard(open: (SettingsPage) -> Unit) {
+internal fun LegalCard(open: (SettingsPage) -> Unit, openAcknowledgements: () -> Unit) {
     SettingsCard(SettingsSection.LEGAL, R.string.settings_legal_detail) {
         Divider()
         PageButton(SettingsPage.TERMS, R.string.settings_terms, R.drawable.ic_file_text, open)
         PageButton(SettingsPage.PRIVACY, R.string.settings_privacy_policy, R.drawable.ic_lock_keyhole, open)
+        PubkyButton(
+            text = stringResource(R.string.acknowledgements),
+            onClick = openAcknowledgements,
+            variant = PubkyButtonVariant.Secondary,
+            icon = R.drawable.ic_library,
+            // One long word: in large text it breaks where a word may.
+            labelStyle = MaterialTheme.typography.labelLarge.copy(hyphens = Hyphens.Auto),
+            modifier = Modifier.testTag(AcknowledgementTags.OPEN),
+        )
     }
 }
 
