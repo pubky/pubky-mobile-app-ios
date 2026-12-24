@@ -47,6 +47,9 @@ class TestnetWire(private val client: GrantClient = RustGrantClient()) : GrantCl
     /** Stores [text] as the app's login, past the app: what another client left there. Neither noted nor asked about. */
     suspend fun putPastTheApp(url: String, text: String) = checkNotNull(session) { "nobody is signed in" }.putText(url, text)
 
+    /** As [putPastTheApp], a deletion. */
+    suspend fun deletePastTheApp(url: String) = checkNotNull(session) { "nobody is signed in" }.delete(url)
+
     /** Asked once the homeserver has carried a write out. The app waits for it, and gets what it throws in place of the answer. */
     @Volatile
     var onAnswer: suspend (Write) -> Unit = {}
