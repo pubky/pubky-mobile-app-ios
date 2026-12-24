@@ -11,9 +11,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -58,9 +56,9 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.FeedFilter
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
@@ -195,7 +193,7 @@ class EditProfileJourneyTest {
     @Test
     fun whatIsTypedAndASaveUnderWaySurviveARotation() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
+        restoration.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
         waitFor { exists(TestTags.HOME_LIST) }
         openForm()
         type(TestTags.EDIT_PROFILE_NAME, "New Name")
@@ -335,7 +333,7 @@ class EditProfileJourneyTest {
         val feed = checkNotNull(container.feed(context))
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f)) {
-                WithoutKeyboard { PubkyTheme { EditProfileRoute(checkNotNull(feed.composers).profile, SyntheticNexus.VIEWER.id, back = {}) } }
+                WithoutDeviceKeyboard { PubkyTheme { EditProfileRoute(checkNotNull(feed.composers).profile, SyntheticNexus.VIEWER.id, back = {}) } }
             }
         }
         waitFor { exists(TestTags.EDIT_PROFILE_NAME) }
@@ -357,13 +355,8 @@ class EditProfileJourneyTest {
 
     @Composable
     private fun WithPicker() = CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-        WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } }
+        WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } }
     }
-
-    /** The device's keyboard comes up a moment after a field is typed in and pushes the form up, between a scroll to a button and the press. */
-    @OptIn(ExperimentalComposeUiApi::class)
-    @Composable
-    private fun WithoutKeyboard(content: @Composable () -> Unit) = InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }, content = content)
 
     /** The activity's place for results, which outlives the screens as the real one does. */
     private inner class Picker :
@@ -430,7 +423,7 @@ class EditProfileJourneyTest {
         .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun show() {
-        compose.setContent { WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
+        compose.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
         waitFor { exists(TestTags.HOME_LIST) }
     }
 
