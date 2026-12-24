@@ -13,14 +13,17 @@
 #                                               # the same for a library's test APK, which holds the library and
 #                                               # instruments itself: PACKAGE is the test APK's own
 #   scripts/ci-android-emulator.sh features SHRUNK_APK      # the app's features after release's R8: FEATURE_TESTS
-#                                               # against the shrunk build; fail unless exactly those ran
-#                                               # and passed (android/README.md, "The features under R8")
+#                                               # against the shrunk build, of which exactly those have to run
+#                                               # and pass, then its testnet run, also when a test failed
+#                                               # (android/README.md, "The features under R8"). Needs what testnet needs
+#   scripts/ci-android-emulator.sh journeys SHRUNK_APK      # the first half of that alone, on any emulator
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check that it shows its signed-out
 #                                               # screen and stays alive, take a screenshot
 #   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
 #   scripts/ci-android-emulator.sh testnet APP_APK TEST_APK # the debug app's account code against that testnet
 #                                               # (app.pubky.testnet, android/README.md): clears the debug app's data
 #                                               # and cuts the emulator off every network but this host's loopback
+#   scripts/ci-android-emulator.sh testnet SHRUNK_APK       # the same for the shrunk build, which holds its tests
 #   scripts/ci-android-emulator.sh step-passed CLASS METHOD OUTPUT  # whether `am instrument -r` ran just that, and it passed
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
 #   scripts/ci-android-emulator.sh shows TAG WINDOW         # whether WINDOW, of `uiautomator dump`, has an element with that test tag
@@ -247,10 +250,60 @@ cmd_launch() {
 # --- The features under R8 -----------------------------------------------------------------------------------------
 
 SHRUNK_APP="app.pubky.mobile.shrunk"
-# CLASS or CLASS#METHOD of src/androidTest and src/androidTestDebug, without the leading "app.pubky.".
+# CLASS or CLASS#METHOD of src/androidTest and src/androidTestDebug, without the leading "app.pubky.": what behind the
+# sign-in screen reads or writes something, calls the crate or a library, or keeps something. Not every test, which would
+# take half an hour: large text, layouts and most repeated failures are left to the debug run.
 FEATURE_TESTS=(
+  # The account: its screens, the wallets, the links back, the encrypted records with Keystore keys, migration's screen.
+  account.AccountJourneyTest
+  account.RealAccountTest
+  account.AccountFeedJourneyTest
+  auth.WalletHandoffTest
+  auth.AuthCallbackDeliveryTest
   session.EncryptedStoresKeystoreTest
+  migration.MigrationScreenTest#confirmStartsTheUpdateOrSignsOut
+  migration.MigrationScreenTest#runningShowsTheStepTheCountAndWhetherItGoesOnFromBefore
+  migration.MigrationScreenTest#everyBlockedReasonSaysWhatToDoAndCanBeRetriedOrLeft
+  migration.MigrationScreenTest#theSummarySaysWhatWasLeftOutAndOnlyGoesOn
+  # Signing up, with libphonenumber's rules, and the onboarding.
   signup.SignupJourneyTest#aNewUserSignsUpWithRingAfterOneWrongCode
+  signup.SignupJourneyTest#aKilledProcessKeepsOnlyTheInviteCode
+  onboarding.OnboardingJourneyTest#aNewAccountCreatesItsProfileFollowsPeopleAndIsWelcomedAtHome
+  # Writing, with drafts, attachments, articles and covers.
+  compose.ComposerJourneyTest
+  compose.AttachmentsJourneyTest
+  compose.ArticleJourneyTest#anArticleWithACoverIsPublishedShownAtOnceAndEdited
+  compose.ArticleJourneyTest#aDraftComesBackAsAnArticleWithoutItsCover
+  collections.CoverPickerTest
+  collections.NewCollectionJourneyTest#theFirstCollectionIsMadeWithACoverAfterARefusalAndItsPageOpens
+  # The files themselves: pictures without their metadata, videos cleaned, staging and hashing.
+  attachments.PicturePreparerTest
+  attachments.StagedUploadTest
+  attachments.StagingTest#aPictureOfTheMediaStoreIsStaged
+  attachments.VideoCleanerOnDeviceTest
+  profile.DeviceAvatarToolsTest
+  profile.EditProfileJourneyTest#aPickedAvatarIsCroppedUploadedWithoutItsPlaceAndShownOnTheViewersPosts
+  # Media3.
+  media.PlaybackJourneyTest#aVideoPlaysInItsCardToItsEndAndNothingIsRequestedBefore
+  media.PlaybackJourneyTest#anAudioFilePlaysAndPausesAndStartingAnotherPausesIt
+  media.PlaybackJourneyTest#aFileThatIsBrokenOrRefusedSaysSoAndIsTriedAgainOnlyByPlay
+  media.PlaybackJourneyTest#aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd
+  # Preferences, recent searches, read marks, saved feeds.
+  settings.SettingsJourneyTest#everyNotificationIsOneSwitchThatSaysItsStateAndIsStored
+  settings.SettingsJourneyTest#aSwitchThatDidNotReachTheHomeserverStaysAndIsSentAtTheNextSync
+  settings.SettingsJourneyTest#mutedUsersAreNamedOpenTheirProfileAndCanBeUnmuted
+  search.SearchJourneyTest#aTextFindsPostsOneOpensAndBackReturnsToThePlaceAndTheSearchIsRememberedUntilCleared
+  search.SearchJourneyTest#aHolderRebuiltAfterProcessDeathReturnsToTheTextAndThePlace
+  notifications.NotificationsJourneyTest#theBadgeGoesWhenTheListIsShownWhileWhatWasNewKeepsItsDot
+  notifications.NotificationsJourneyTest#aFilterShowsOneTypeAndPagesOnUntilItFindsSome
+  notifications.NotificationsJourneyTest#aRowOpensItsPostOrProfileAndADeletedPostNothing
+  notifications.NotificationsJourneyTest#theTabAndTheFilterSurviveARotationAndTheEndOfTheProcess
+  feeds.SavedFeedsJourneyTest#aSavedFeedListsItsPostsAndLeavesTheDrawersFilterForItsOwnTab
+  feeds.SavedFeedWritesJourneyTest#aFeedIsCreatedAfterAFailureThenRenamedAndDeleted
+  # The support desk's forms, and the account's deletion.
+  support.FeedbackJourneyTest
+  support.ReportJourneyTest#aReportIsRefusedOnceThenSentAndCopyrightLeadsToTheWebsForm
+  deletion.DeleteAccountJourneyTest#cancelledFirstAndThenDeletedWithARetryOnANarrowPhoneAtTwiceTheTextSize
 )
 
 # The tests FEATURE_TESTS stands for, CLASS#METHOD a line. A class's are read from its source, not from the APK: R8 may have
@@ -281,8 +334,8 @@ ended_tests() {
     }' "$1"
 }
 
-cmd_features() {
-  [[ $# -eq 1 ]] || die "features needs SHRUNK_APK"
+cmd_journeys() {
+  [[ $# -eq 1 ]] || die "journeys needs SHRUNK_APK"
   local selected ended names output="$out/instrument-$SHRUNK_APP.txt"
   selected="$(selected_tests | LC_ALL=C sort)"
   names="$(printf ',app.pubky.%s' "${FEATURE_TESTS[@]}")"
@@ -299,11 +352,24 @@ cmd_features() {
   log "passed: exactly the $(wc -l <<< "$selected") selected tests"
 }
 
+cmd_features() {
+  [[ $# -eq 1 ]] || die "features needs SHRUNK_APK"
+  local failed=""
+  # Each as a run of this script, so that one's failure neither hides the other's nor turns `set -e` off inside it.
+  "$BASH" "${BASH_SOURCE[0]}" journeys "$1" || failed+=" the journeys;"
+  "$BASH" "${BASH_SOURCE[0]}" testnet "$1" || failed+=" the account against the testnet;"
+  [[ -z "$failed" ]] || die "failed under R8:$failed see above and $out"
+}
+
 # --- The account against a testnet ---------------------------------------------------------------------------------
 
-TESTNET_APP="app.pubky.mobile.debug"
+DEBUG_APP="app.pubky.mobile.debug"
 TESTNET_CLASS="app.pubky.testnet.TestnetAccountTest"
 TESTNET_RUNNER="app.pubky.testnet.TestnetRunner"
+# The one step of another class, and with another application, the release build's.
+APPLICATION_STEP="theAccountOutlivesItsActivity"
+APPLICATION_CLASS="app.pubky.testnet.PubkyApplicationTest"
+APPLICATION_RUNNER="app.pubky.testnet.ReleaseApplicationRunner"
 TESTNET_SERVICE="auth::testnet::networking::device::serve"
 # The test methods, one process each. A name after "+" goes on from what the step before it left on the device; the
 # others start a chain, on a device with no data of the app's.
@@ -319,6 +385,8 @@ TESTNET_STEPS=(
   onboardingTakesTheProfileThatIsThere +onboardingEndsInHome +homeAfterTheOnboarding
   signIn +signOut
   deleteAccount
+  migratesOldData
+  "$APPLICATION_STEP"
 )
 
 cmd_testnet_build() {
@@ -383,7 +451,7 @@ within() {
 # Not grep -q, here and below: it ends at the first match, and pipefail makes the broken pipe before it a failure.
 no_default_network() { quick_device shell dumpsys connectivity | tr -d '\r' | grep -x 'Active default network: none' > /dev/null; }
 # The device has to say so: no answer is not "gone".
-app_is_gone() { [[ "$(quick_device shell "pidof $TESTNET_APP || echo gone" | tr -d '\r')" == gone ]]; }
+app_is_gone() { [[ "$(quick_device shell "pidof $app || echo gone" | tr -d '\r')" == gone ]]; }
 service_ended() { ! kill -0 "$service" 2> /dev/null; }
 
 testnet_cleanup() {
@@ -397,7 +465,7 @@ testnet_cleanup() {
   [[ -n "${postgres:-}" ]] && "$postgres/pg_ctl" -D "$work/pg" -m immediate -w -t 20 stop > /dev/null
   [[ -n "${work:-}" ]] && rm -rf "$work"
   if [[ -n "${serial:-}" ]]; then
-    quick_device shell am force-stop "$TESTNET_APP"
+    quick_device shell am force-stop "$app"
     quick_device reverse --remove-all
     quick_device shell svc wifi enable
     quick_device shell svc data enable
@@ -419,25 +487,31 @@ start_testnet() {
   "$bin/initdb" -D "$work/pg" -U postgres -A trust > /dev/null
   port="$(free_port)"
   postgres="$bin"  # from here there is a cluster to stop
-  "$bin/pg_ctl" -D "$work/pg" -l "$out/testnet-postgres.log" -w -t 60 \
+  "$bin/pg_ctl" -D "$work/pg" -l "$logs-postgres.log" -w -t 60 \
     -o "-c listen_addresses=127.0.0.1 -p $port -k $work -c fsync=off" start > /dev/null
   "$bin/createuser" -h 127.0.0.1 -p "$port" -U postgres --createdb runner
 
   mkfifo "$work/stdin"
   TEST_PUBKY_CONNECTION_STRING="postgres://runner@127.0.0.1:$port/postgres" PUBKY_DEVICE_TESTNET_OUT="$work/testnet" \
-    "$binary" --ignored --exact "$TESTNET_SERVICE" --nocapture < "$work/stdin" > "$out/testnet.log" 2>&1 &
+    "$binary" --ignored --exact "$TESTNET_SERVICE" --nocapture < "$work/stdin" > "$logs.log" 2>&1 &
   service=$!
   exec {service_stdin}> "$work/stdin"  # held open for as long as this script runs
   service_is_up() { [[ -f "$work/testnet" ]] || service_ended; }
-  within 60 service_is_up && [[ -f "$work/testnet" ]] || { tail -30 "$out/testnet.log" >&2; die "the testnet did not start"; }
+  within 60 service_is_up && [[ -f "$work/testnet" ]] || { tail -30 "$logs.log" >&2; die "the testnet did not start"; }
   while IFS='=' read -r name value; do
     case "$name" in control | gate | pkarr_relay | inbox) printf -v "$name" %s "$value" ;; esac
   done < "$work/testnet"
 }
 
 cmd_testnet() {
-  [[ $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK"
-  local step method output ended count=0 failed=0 broken="" port
+  [[ $# -eq 1 || $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK, or SHRUNK_APK"
+  local step method output ended count=0 failed=0 broken="" port apk class runner
+  # Not local: testnet_cleanup reads them when the script exits.
+  if [[ $# -eq 2 ]]; then
+    app="$DEBUG_APP" tests="$DEBUG_APP.test" logs="$out/testnet"
+  else
+    app="$SHRUNK_APP" tests="$SHRUNK_APP" logs="$out/shrunk-testnet"
+  fi
   local control="" gate="" pkarr_relay="" inbox=""  # start_testnet sets them
   serial="$(testnet_device)"
   mkdir -p "$out"
@@ -445,11 +519,11 @@ cmd_testnet() {
   trap testnet_cleanup EXIT
   start_testnet
 
-  device install -r -t "$1" > /dev/null
-  device install -r -t "$2" > /dev/null
-  device shell pm list instrumentation | tr -d '\r' \
-    | grep -x "instrumentation:$TESTNET_APP.test/$TESTNET_RUNNER (target=$TESTNET_APP)" > /dev/null \
-    || die "no instrumentation $TESTNET_RUNNER targets $TESTNET_APP"
+  for apk in "$@"; do device install -r -t "$apk" > /dev/null; done
+  for runner in "$TESTNET_RUNNER" "$APPLICATION_RUNNER"; do
+    device shell pm list instrumentation | tr -d '\r' \
+      | grep -x "instrumentation:$tests/$runner (target=$app)" > /dev/null || die "no instrumentation $runner targets $app"
+  done
   # The same port numbers on the device: the homeserver's record names 127.0.0.1 and the gate's.
   for port in "$control" "$gate" "$(url_port "$pkarr_relay")" "$(url_port "$inbox")"; do
     device reverse "tcp:$port" "tcp:$port" > /dev/null
@@ -461,35 +535,37 @@ cmd_testnet() {
 
   for step in "${TESTNET_STEPS[@]}"; do
     method="${step#+}"
-    device shell am force-stop "$TESTNET_APP"
-    within 10 app_is_gone || die "$TESTNET_APP is still running"
+    class="$TESTNET_CLASS" runner="$TESTNET_RUNNER"
+    if [[ "$method" == "$APPLICATION_STEP" ]]; then class="$APPLICATION_CLASS" runner="$APPLICATION_RUNNER"; fi
+    device shell am force-stop "$app"
+    within 10 app_is_gone || die "$app is still running"
     if [[ "$step" == +* ]]; then
       if [[ -n "$broken" ]]; then
-        echo "NOT RUN  $method (after $broken)" | tee -a "$out/testnet-steps.txt"
+        echo "NOT RUN  $method (after $broken)" | tee -a "$logs-steps.txt"
         continue
       fi
     else
       broken=""
-      device shell pm clear "$TESTNET_APP" | grep Success > /dev/null || die "could not clear $TESTNET_APP"
+      device shell pm clear "$app" | grep Success > /dev/null || die "could not clear $app"
     fi
     count=$((count + 1))  # not inside $(…), whose changes are lost
-    output="$out/testnet-$(printf '%02d' "$count")-$method.txt"
+    output="$logs-$(printf '%02d' "$count")-$method.txt"
     ended=0
-    device shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
+    device shell am instrument -w -r -e class "$class#$method" \
       -e testnetControl "$control" -e testnetPkarrRelay "$pkarr_relay" -e testnetInbox "$inbox" \
-      "$TESTNET_APP.test/$TESTNET_RUNNER" > "$output" 2>&1 || ended=$?
+      "$tests/$runner" > "$output" 2>&1 || ended=$?
     # Both: a run that was cut off or lost its device after a passing result did not end well.
-    if (( ended == 0 )) && cmd_step_passed "$TESTNET_CLASS" "$method" "$output"; then
-      echo "PASS     $method" | tee -a "$out/testnet-steps.txt"
+    if (( ended == 0 )) && cmd_step_passed "$class" "$method" "$output"; then
+      echo "PASS     $method" | tee -a "$logs-steps.txt"
     else
-      echo "FAIL     $method (adb ended with $ended)" | tee -a "$out/testnet-steps.txt"
+      echo "FAIL     $method (adb ended with $ended)" | tee -a "$logs-steps.txt"
       sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15 || true  # head may close the pipe early
       grep -m1 "Process crashed" "$output" || true
       broken="$method"
       failed=1
     fi
   done
-  (( failed == 0 )) || die "the account's testnet run failed (see $out/testnet-*.txt)"
+  (( failed == 0 )) || die "the account's testnet run failed (see $logs-*.txt)"
   log "every step passed"
 }
 
@@ -509,7 +585,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -518,6 +594,7 @@ case "$command" in
   instrument) cmd_instrument "$@" ;;
   instrument-self) cmd_instrument_self "$@" ;;
   features) cmd_features "$@" ;;
+  journeys) cmd_journeys "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
   shows) cmd_shows "$@" ;;
@@ -525,6 +602,6 @@ case "$command" in
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

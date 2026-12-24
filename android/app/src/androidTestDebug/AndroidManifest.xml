@@ -14,4 +14,9 @@
         android:name="app.pubky.testnet.TestnetRunner"
         android:targetPackage="app.pubky.mobile.debug" />
 
+    <!-- The same with the release build's application (app.pubky.testnet.PubkyApplicationTest). -->
+    <instrumentation
+        android:name="app.pubky.testnet.ReleaseApplicationRunner"
+        android:targetPackage="app.pubky.mobile.debug" />
+
 </manifest>

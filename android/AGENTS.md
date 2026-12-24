@@ -36,7 +36,7 @@ From `android/`:
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests and `rust-adapter`'s instrumented tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
 | Minified Rust smoke test and Nexus tests (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest` |
-| The features under R8 (needs a running emulator) | `./gradlew :app:assembleShrunk`, then `../scripts/ci-android-emulator.sh features app/build/outputs/apk/shrunk/app-shrunk.apk` |
+| The features under R8 (needs the script's own emulator, `testnet-build` and PostgreSQL: `android/README.md`, "The features under R8") | `./gradlew :app:assembleShrunk`, then `../scripts/ci-android-emulator.sh features app/build/outputs/apk/shrunk/app-shrunk.apk` |
 | `rust-adapter`'s instrumented tests with R8 over its test APK (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 
 CI's `android-build` job runs all of these except the four that need an emulator, whose APKs it builds, and its `android-emulator` job runs

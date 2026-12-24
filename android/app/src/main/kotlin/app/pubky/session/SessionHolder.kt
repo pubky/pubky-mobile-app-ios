@@ -7,7 +7,9 @@ import app.pubky.rustadapter.GrantSession
  * Who a call runs as: the account, and which sign-in of it. [epoch] changes only when a session is installed or dropped,
  * so a sign-out followed by a sign-in to the same pubky is a different login, and a bearer refresh is not.
  */
-data class SessionLogin(val owner: String, val epoch: Long)
+data class SessionLogin(val owner: String, val epoch: Long) {
+    override fun toString(): String = "SessionLogin(<redacted>)"
+}
 
 /** The login a call was pinned to is not the current one: signed out, refused, or replaced by a later sign-in. */
 class NotSignedInException : Exception()

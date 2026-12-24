@@ -46,7 +46,9 @@ sealed interface AccountState {
      * in. The user's answers are [AccountEngine.startMigration], [AccountEngine.retryMigration],
      * [AccountEngine.acknowledgeMigrationSummary] and [AccountEngine.signOutFromMigration].
      */
-    data class Migrating(val pubky: String, val stage: MigrationStage) : AccountState
+    data class Migrating(val pubky: String, val stage: MigrationStage) : AccountState {
+        override fun toString(): String = "Migrating(<redacted>, $stage)"
+    }
 
     /**
      * The session is valid and migrated, and the homeserver has no `profile.json` for its account: iOS `onboarding`. The

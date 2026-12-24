@@ -39,6 +39,7 @@ import app.pubky.compose.WriteException
 import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.migration.MigrationStage
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusException
@@ -55,6 +56,7 @@ import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
+import app.pubky.rustadapter.MigrationStep
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.RustLegacyFileAddresses
@@ -81,6 +83,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -101,6 +104,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
@@ -207,6 +211,48 @@ class TestnetAccountTest {
         assertEquals("one bearer, for the restore", mints + 1, mints())
         assertEquals(before, records(account))
         assertEquals("1", ask("grants"))
+    }
+
+    // Migration
+
+    /**
+     * An account with something under the old paths. The app asks first; then the crate copies, and tells Kotlin of each step on a thread of
+     * its own.
+     */
+    @Test
+    fun migratesOldData() = step {
+        val account = newAccount()
+        val (old, v1) = directories(account.pubky)
+        val follow = "${old}follows/${account.muted}"
+        val post = "${old}posts/0035Q4D3H1SF0"
+        signInPastTheApp().use {
+            it.putText(follow, """{"created_at":1700000000000}""")
+            it.putText(post, """{"content":"Synthetic, old","kind":"short"}""")
+        }
+        start()
+        state<AccountState.SignedOut>()
+        // Unconfined, so that no stage is passed over: each is set on the main thread, where this then runs.
+        val stages = Collections.synchronizedList(mutableListOf<MigrationStage>())
+        val watching = launch(Dispatchers.Unconfined) {
+            engine.state.collect { state -> (state as? AccountState.Migrating)?.let { stages += it.stage } }
+        }
+
+        approveSignIn()
+        val asked = withTimeoutOrNull(SIGN_IN_TIMEOUT) { engine.state.first { it == AccountState.Migrating(account.pubky, MigrationStage.Confirm) } }
+        assertNotNull("the user is asked: ${engine.state.value}", asked)
+        assertEquals("nothing is copied yet", null, homeserver.text("${v1}follows/${account.muted}.json"))
+        onMain { engine.startMigration() }
+        assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        watching.cancel()
+
+        val reported = synchronized(stages) { stages.filterIsInstance<MigrationStage.Running>().map { it.progress } }
+        assertTrue("the crate's steps reached the app: $reported", reported.any { it.step != MigrationStep.CHECKING && it.total > 0 })
+        assertNotNull("the follow is copied", homeserver.text("${v1}follows/${account.muted}.json"))
+        val copied = wire.listPastTheApp(listOf("${v1}posts/")).map { homeserver.text(it) }
+        assertEquals("and the post", listOf("Synthetic, old"), copied.map { JSONObject(it!!).getString("content") })
+        for (url in listOf(follow, post)) assertNotNull("the old data stays", homeserver.text(url))
+        assertPreferencesSaved(account)
+        assertAllRecords(account)
     }
 
     // The homeserver out of reach
