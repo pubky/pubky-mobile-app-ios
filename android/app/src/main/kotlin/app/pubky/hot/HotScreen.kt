@@ -116,7 +116,7 @@ internal fun HotScreen(
             // Another filter's lists start from their top; Posts sees to it itself.
             when (state.section) {
                 HotSection.TAGS -> key(state.filter.cacheKeyComponent) { HotTags(state, holder, openProfile, openTag) }
-                HotSection.USERS -> key(state.filter.cacheKeyComponent) { HotUsers(state, holder, openProfile) }
+                HotSection.USERS -> key(state.filter.cacheKeyComponent) { HotUsers(state, holder, viewer, openProfile) }
                 HotSection.POSTS -> TimelineList(
                     holder = holder.posts,
                     viewer = viewer,
@@ -181,9 +181,9 @@ private fun HotTags(state: HotState, holder: HotViewModel, openProfile: (PostLin
 }
 
 @Composable
-private fun HotUsers(state: HotState, holder: HotViewModel, openProfile: (PostLink.Profile) -> Unit) {
+private fun HotUsers(state: HotState, holder: HotViewModel, viewer: String, openProfile: (PostLink.Profile) -> Unit) {
     HotListStates(state.users, TestTags.HOT_USERS, stringResource(R.string.hot_users_empty), holder) {
-        items(state.users.items, key = { it.details.id }, contentType = { "user" }) { UserCard(it, openProfile) }
+        items(state.users.items, key = { it.details.id }, contentType = { "user" }) { UserCard(it, viewer, openProfile) }
     }
 }
 

@@ -479,7 +479,7 @@ private fun Shown(
 @Composable
 private fun FoundTags(labels: List<String>, holder: SearchViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-        for (label in labels) TagButton(NexusTag(label, emptyList(), 0), TestTags.searchFoundTag(label), holder::addTag)
+        for (label in labels) TagButton(NexusTag(label, emptyList(), 0), TestTags.searchFoundTag(label), open = holder::addTag)
     }
 }
 

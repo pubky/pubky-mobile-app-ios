@@ -53,6 +53,9 @@ class UserListViewModel(
     private val source: UserStreamSource,
     private val pubky: String,
 ) : ViewModel() {
+    /** Who is reading: their own tags are marked. */
+    val viewer: String get() = reader.viewer
+
     private val mutableState = MutableStateFlow(UserListState())
     val state: StateFlow<UserListState> = mutableState.asStateFlow()
 

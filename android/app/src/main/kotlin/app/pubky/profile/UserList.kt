@@ -96,7 +96,7 @@ private fun People(holder: UserListViewModel, state: UserListState, tags: ListTa
             verticalArrangement = Arrangement.spacedBy(Spacing.s3),
             modifier = Modifier.fillMaxSize().testTag(tags.list).semantics { customActions = listOf(refreshAction) },
         ) {
-            items(state.users, key = { it.details.id }, contentType = { "user" }) { UserCard(it, openProfile) }
+            items(state.users, key = { it.details.id }, contentType = { "user" }) { UserCard(it, holder.viewer, openProfile) }
             pagingRow(state.isLoadingMore, state.pagingError != null, tags) { holder.loadMore() }
         }
     }
@@ -107,7 +107,7 @@ private fun People(holder: UserListViewModel, state: UserListState, tags: ListTa
  * profile, where on iOS only the person's row is; Follow lies on it and is a button of its own.
  */
 @Composable
-internal fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
+internal fun UserCard(user: NexusUser, viewer: String, openProfile: (PostLink.Profile) -> Unit) {
     val details = user.details
     val name = shownName(details)
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
@@ -153,21 +153,21 @@ internal fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) 
         }
         if (large) stats()
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { UserTags(user.tags.take(2)) }
+            Box(Modifier.weight(1f)) { UserTags(user.tags.take(2), viewer) }
             FollowCircle(user)
         }
     }
 }
 
-/** Each opens Search with it, as iOS's opens the tag's feed; labels where there is no Search. */
+/** Each opens Search with it, as iOS's opens the tag's feed, and those [viewer] gave them too are marked; labels where there is no Search. */
 @Composable
-private fun UserTags(tags: List<NexusTag>) {
+private fun UserTags(tags: List<NexusTag>, viewer: String) {
     val open = LocalOpenTag.current
     when {
         tags.isEmpty() -> Unit
         open == null -> Tags(tags)
         else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-            for (tag in tags) TagButton(tag, TestTags.tagChip(tag.label), open)
+            for (tag in tags) TagButton(tag, TestTags.tagChip(tag.label), tag.isTaggedBy(viewer), open)
         }
     }
 }

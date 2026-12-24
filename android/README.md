@@ -1011,6 +1011,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   width, at most 362 dp, over the dimmed profile. A tap outside the circle, system back and TalkBack's dismiss close it. It is a dialog, a window of
   its own, so nothing behind it can be reached. A [flagged](#moderation-and-mutes) picture that is still covered takes the header's first tap to be shown, and the next one enlarges it. TalkBack's
   double tap opens it covered; there a touch on it shows it, in the header too.
+- The two top tags on a person's card, here and in Hot, have the border of the viewer's own and are said to be selected when the viewer gave that person the tag too.
 - Mute, or Unmute, stands beside Follow in another person's header where the viewer can write ([Changing](#changing)). Home and the lists of posts
   follow at once; the muted person's own profile still opens.
 - Links in the Links section: a web address opens in the browser, after ["Leave Pubky?"](#leave-pubky) unless it is on pubky.app, `mailto:` and `tel:` in the mail app and the dialler, and

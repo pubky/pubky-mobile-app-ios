@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -158,20 +159,24 @@ private fun Taggers(tag: NexusHotTag, details: Map<String, NexusUserDetails>, op
 /** A tag of the cloud and how many posts carry it. */
 @Composable
 internal fun HotTagChip(tag: NexusHotTag, open: ((String) -> Unit)?) =
-    TagButton(NexusTag(tag.label, emptyList(), tag.taggedCount), TestTags.tagChip(tag.label), open)
+    TagButton(NexusTag(tag.label, emptyList(), tag.taggedCount), TestTags.tagChip(tag.label), open = open)
 
-/** A tag that leads somewhere (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch. With a count of 0 it shows and says none. */
+/**
+ * A tag that leads somewhere (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch. With a count of 0 it shows and says none. One that
+ * [isOwn], the viewer's too, has the border and is said to be selected, as in [app.pubky.home.TagChip].
+ */
 @Composable
-internal fun TagButton(tag: NexusTag, testTag: String, open: ((String) -> Unit)?) {
+internal fun TagButton(tag: NexusTag, testTag: String, isOwn: Boolean = false, open: ((String) -> Unit)?) {
     val interactions = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .testTag(testTag)
             .defaultMinSize(TARGET, TARGET)
-            .then(if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(interactions, indication = null, role = Role.Button) { open(tag.label) }),
+            .then(if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(interactions, indication = null, role = Role.Button) { open(tag.label) })
+            .then(if (isOwn) Modifier.semantics { selected = true } else Modifier),
     ) {
-        TagLabel(tag, Modifier.clip(TagShape).indication(interactions, ripple()), spoken = if (tag.taggersCount > 0) tagPhrase(tag) else tag.label)
+        TagLabel(tag, Modifier.clip(TagShape).indication(interactions, ripple()), isOwn, spoken = if (tag.taggersCount > 0) tagPhrase(tag) else tag.label)
     }
 }
 
