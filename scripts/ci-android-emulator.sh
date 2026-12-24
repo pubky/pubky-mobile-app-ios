@@ -24,6 +24,9 @@
 #                                               # (app.pubky.testnet, android/README.md): clears the debug app's data
 #                                               # and cuts the emulator off every network but this host's loopback
 #   scripts/ci-android-emulator.sh testnet SHRUNK_APK       # the same for the shrunk build, which holds its tests
+#   scripts/ci-android-emulator.sh upgrade-build DIR        # builds what upgrade installs, the shrunk build three times, into DIR
+#   scripts/ci-android-emulator.sh upgrade DIR              # an update and a recovery build over the data of the version before,
+#                                               # against the testnet (android/README.md, "An update and a recovery build")
 #   scripts/ci-android-emulator.sh step-passed CLASS METHOD OUTPUT  # whether `am instrument -r` ran just that, and it passed
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
 #   scripts/ci-android-emulator.sh shows TAG WINDOW         # whether WINDOW, of `uiautomator dump`, has an element with that test tag
@@ -67,6 +70,7 @@ RAM_MB=8192
 sdk="${PUBKY_EMULATOR_SDK:-$HOME/android-emulator-sdk}"
 out="${PUBKY_EMULATOR_OUT:-$PWD/emulator-output}"
 adb="$sdk/platform-tools/adb"
+build_sdk="${ANDROID_HOME:-}"  # the one Gradle builds with, for upgrade-build
 export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$sdk/avd"
 
 log() { echo "ci-android-emulator: $*" >&2; }
@@ -480,6 +484,7 @@ free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1
 # and inbox.
 start_testnet() {
   local binary port name value
+  control="" gate="" pkarr_relay="" inbox=""
   binary="$(cat "$out/testnet-binary.txt" 2> /dev/null)" && [[ -x "$binary" ]] || die "run '$0 testnet-build' first"
   # shellcheck disable=SC2012  # version directories
   local bin="${PUBKY_POSTGRES_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2> /dev/null | sort -V | tail -1)}"
@@ -505,25 +510,27 @@ start_testnet() {
 
 cmd_testnet() {
   [[ $# -eq 1 || $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK, or SHRUNK_APK"
-  local step method output ended count=0 failed=0 broken="" port apk class runner
+  local apk
   # Not local: testnet_cleanup reads them when the script exits.
   if [[ $# -eq 2 ]]; then
     app="$DEBUG_APP" tests="$DEBUG_APP.test" logs="$out/testnet"
   else
     app="$SHRUNK_APP" tests="$SHRUNK_APP" logs="$out/shrunk-testnet"
   fi
-  local control="" gate="" pkarr_relay="" inbox=""  # start_testnet sets them
+  open_testnet
+  for apk in "$@"; do device install -r -t "$apk" > /dev/null; done
+  require_runners
+  run_steps "${TESTNET_STEPS[@]}"
+}
+
+# The testnet, and the emulator with no way to anything else. For $app, whose steps run_steps then runs.
+open_testnet() {
+  local port
   serial="$(testnet_device)"
   mkdir -p "$out"
   work="$(mktemp -d)"
   trap testnet_cleanup EXIT
   start_testnet
-
-  for apk in "$@"; do device install -r -t "$apk" > /dev/null; done
-  for runner in "$TESTNET_RUNNER" "$APPLICATION_RUNNER"; do
-    device shell pm list instrumentation | tr -d '\r' \
-      | grep -x "instrumentation:$tests/$runner (target=$app)" > /dev/null || die "no instrumentation $runner targets $app"
-  done
   # The same port numbers on the device: the homeserver's record names 127.0.0.1 and the gate's.
   for port in "$control" "$gate" "$(url_port "$pkarr_relay")" "$(url_port "$inbox")"; do
     device reverse "tcp:$port" "tcp:$port" > /dev/null
@@ -532,8 +539,23 @@ cmd_testnet() {
   device shell svc wifi disable
   device shell svc data disable
   within 30 no_default_network || die "the emulator still has a network"
+}
 
-  for step in "${TESTNET_STEPS[@]}"; do
+require_runners() {
+  local runner
+  for runner in "$TESTNET_RUNNER" "$APPLICATION_RUNNER"; do
+    device shell pm list instrumentation | tr -d '\r' \
+      | grep -x "instrumentation:$tests/$runner (target=$app)" > /dev/null || die "no instrumentation $runner targets $app"
+  done
+}
+
+# TESTNET_STEPS or UPGRADE_STEPS, which says what a step is.
+run_steps() {
+  local step method output ended count=0 failed=0 broken="" class runner
+  for step in "$@"; do
+    case "$step" in
+      new:* | over:* | refused:*) "install_${step%%:*}" "${step#*:}"; continue ;;
+    esac
     method="${step#+}"
     class="$TESTNET_CLASS" runner="$TESTNET_RUNNER"
     if [[ "$method" == "$APPLICATION_STEP" ]]; then class="$APPLICATION_CLASS" runner="$APPLICATION_RUNNER"; fi
@@ -565,8 +587,80 @@ cmd_testnet() {
       failed=1
     fi
   done
-  (( failed == 0 )) || die "the account's testnet run failed (see $logs-*.txt)"
+  (( failed == 0 )) || die "not every step passed (see $logs-*.txt)"
   log "every step passed"
+}
+
+# --- An update and a recovery build --------------------------------------------------------------------------------
+
+# Versions A, B and C of the shrunk build, from the directory upgrade-build filled: B has a higher version number than A and other names
+# from R8, C is A again with a number above B's. "new:" installs one on a device that has none, "over:" one over the version there,
+# with its data, and "refused:" is one the system must not take, being older. The rest are test methods, as in TESTNET_STEPS.
+UPGRADE_STEPS=(
+  new:a signIn
+  over:b refused:a +restoreAfterKill
+  over:c +restoreAfterKill
+)
+
+cmd_upgrade_build() {
+  [[ $# -eq 1 ]] || die "upgrade-build needs a directory"
+  [[ -n "$build_sdk" ]] || die "upgrade-build needs ANDROID_HOME, as any Gradle build does"
+  local dir outputs
+  mkdir -p "$1"
+  dir="$(cd "$1" && pwd)"
+  cd "$(dirname "${BASH_SOURCE[0]}")/../android"
+  outputs=app/build/outputs
+  build_version() {
+    local name="$1"
+    shift
+    env -u ANDROID_SDK_ROOT ANDROID_HOME="$build_sdk" ./gradlew --stacktrace :app:assembleShrunk "$@"
+    cp "$outputs/apk/shrunk/app-shrunk.apk" "$dir/$name.apk"
+    cp "$outputs/mapping/shrunk/mapping.txt" "$dir/$name-mapping.txt"
+  }
+  build_version b -Ppubky.shrunkVersionCode=2 -Ppubky.shrunkNames=other
+  build_version c -Ppubky.shrunkVersionCode=3
+  build_version a  # last: the build's own output is then what it is without this
+}
+
+# What the device has installed of $app.
+version_code() {
+  device shell dumpsys package "$app" | tr -d '\r' | awk '
+    match($0, /versionCode=[0-9]+/) && code == "" { code = substr($0, RSTART + 12, RLENGTH - 12) }
+    END { print code }'
+}
+
+install_new() {
+  device uninstall "$app" > /dev/null 2>&1 || true  # there may be none
+  device install -t "$upgrade_dir/$1.apk" > /dev/null || die "version $1 was not installed"
+  require_runners
+  echo "NEW      $1, version $(version_code)" | tee -a "$logs-steps.txt"
+}
+
+install_over() {
+  local before after
+  before="$(version_code)"
+  device install -r -t "$upgrade_dir/$1.apk" > /dev/null || die "version $1 was not installed over version $before"
+  after="$(version_code)"
+  [[ -n "$before" && -n "$after" ]] && (( after > before )) || die "$1 is version '$after', which is not above '$before'"
+  echo "OVER     $1, version $after over version $before" | tee -a "$logs-steps.txt"
+}
+
+install_refused() {
+  local before answer
+  before="$(version_code)"
+  if answer="$(device install -r -t "$upgrade_dir/$1.apk" 2>&1)"; then die "the system took the older $1 over version $before"; fi
+  [[ "$answer" == *INSTALL_FAILED_VERSION_DOWNGRADE* ]] || die "$1 was refused, but not for its version: $answer"
+  [[ "$(version_code)" == "$before" ]] || die "version $before is not there any more"
+  echo "REFUSED  $1 over version $before, as an older one" | tee -a "$logs-steps.txt"
+}
+
+cmd_upgrade() {
+  [[ $# -eq 1 ]] || die "upgrade needs the directory upgrade-build filled"
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/android_rust.py" check-upgrade "$1" || die "the builds in $1 are not what the run needs"
+  # Not local, as in cmd_testnet.
+  upgrade_dir="$1" app="$SHRUNK_APP" tests="$SHRUNK_APP" logs="$out/upgrade"
+  open_testnet
+  run_steps "${UPGRADE_STEPS[@]}"
 }
 
 url_port() { sed -E 's|^http://127\.0\.0\.1:([0-9]+).*$|\1|' <<< "$1"; }
@@ -585,7 +679,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -601,7 +695,9 @@ case "$command" in
   crashed) cmd_crashed "$@" ;;
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
+  upgrade-build) cmd_upgrade_build "$@" ;;
+  upgrade) cmd_upgrade "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

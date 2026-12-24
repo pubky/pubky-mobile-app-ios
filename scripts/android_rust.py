@@ -12,8 +12,10 @@
     android_rust.py check-test-apk DEXDUMP APP_APK TEST_APK PREFIX...
                                                 check that the test APK's code under each class PREFIX finds every
                                                 class and member it uses in one of the two APKs or in Android itself
+    android_rust.py check-upgrade DIR           check the names R8 gave in the builds an upgrade run installs over each
+                                                other: DIR/a.apk, b.apk, c.apk and each one's <name>-mapping.txt
 
-scripts/build-android-rust.sh runs the first three; CI runs check-apk on the debug and minified APKs, and check-test-apk on
+scripts/build-android-rust.sh runs the first three; `ci-android-emulator.sh upgrade` the last; CI runs check-apk on the debug and minified APKs, and check-test-apk on
 the minified app and its instrumentation APK. The ELF and ZIP checks read the files themselves, so they need no NDK;
 check-test-apk reads the DEX files through the build tools' dexdump.
 
@@ -62,6 +64,10 @@ smoke test missing from the APK fails rather than passing on the runner's classe
 declared by its own class, and a member reached through a framework superclass or interface (other than a marker
 interface such as Serializable) is assumed to exist, because the framework's members are not read; classes loaded by
 name at run time are not seen. The emulator run covers what this cannot.
+
+What the builds of an upgrade run must be (check-upgrade), or it could not find data that is stored under a name R8 picked: every class
+and field of the app that A renamed and that B has too has another name in B, at least one of them was renamed, and C, the recovery build
+of A's code, gave exactly A's names. Each mapping must be the one of its APK, whose DEX files hold the mapping's ID.
 """
 
 from __future__ import annotations
@@ -696,6 +702,54 @@ def check_test_apk(dexdump: Path, app_apk: Path, test_apk: Path, prefixes: list[
     return unresolved_references(app, test, prefixes)
 
 
+APP_PACKAGE = "app.pubky."
+
+
+def parse_mapping(path: Path) -> tuple[str, dict[str, str]]:
+    """The ID of an R8 mapping, and the new name of each class (`package.Class`) and field (`package.Class field`) of the app that is left."""
+    identity, owner, names = "", None, {}
+    with path.open(encoding="utf-8") as lines:
+        for line in lines:
+            if line.startswith("# pg_map_id: "):
+                identity = line.split()[2]
+            if line.lstrip().startswith("#"):
+                continue
+            old, _, new = line.strip().partition(" -> ")
+            if not line.startswith(" "):
+                is_left = old.startswith(APP_PACKAGE) and "$$REMOVED$$" not in new
+                owner = old if is_left else None
+                if owner:
+                    names[owner] = new.removesuffix(":")
+            elif owner and "(" not in old:  # a field: `type name`
+                names[f"{owner} {old.split(' ')[-1]}"] = new
+    return identity, names
+
+
+def check_upgrade(directory: Path) -> list[str]:
+    problems, names = [], {}
+    for version in "abc":
+        apk, mapping = directory / f"{version}.apk", directory / f"{version}-mapping.txt"
+        try:
+            identity, names[version] = parse_mapping(mapping)
+            with zipfile.ZipFile(apk) as archive:
+                dex = [archive.read(name) for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
+        except (OSError, zipfile.BadZipFile) as error:
+            return [f"{version}: {error}"]
+        if not identity or not any(f'"pg-map-id":"{identity}"'.encode() in data for data in dex):
+            problems.append(f"{mapping.name} is not the mapping of {apk.name}")
+    a, b, c = names["a"], names["b"], names["c"]
+    # A class keeps its whole name, a field its own.
+    renamed = {name for name, new in a.items() if name in b and new != name.split(" ")[-1]}
+    same = sorted(name for name in renamed if a[name] == b[name])
+    if not renamed:
+        problems.append("R8 renamed nothing of the app that both a and b have")
+    if same:
+        problems.append(f"b gives {len(same)} of a's {len(renamed)} new names again, among them {', '.join(same[:3])}")
+    if a != c:
+        problems.append("c does not have a's names: it is not a's code")
+    return problems
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 7 and argv[0] == "internalize" and argv[1] == "--package" and argv[3] == "--library":
         package, library, source, destination = argv[2], argv[4], Path(argv[5]), Path(argv[6])
@@ -755,6 +809,14 @@ def main(argv: list[str]) -> int:
                   file=sys.stderr)
             return 1
         print(f"android_rust: {test_apk.name}: every reference from {', '.join(prefixes)} resolves", file=sys.stderr)
+        return 0
+    if len(argv) == 2 and argv[0] == "check-upgrade":
+        problems = check_upgrade(Path(argv[1]))
+        for problem in problems:
+            print(f"android_rust: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print("android_rust: b gives other names than a wherever a gave new ones, and c gives a's", file=sys.stderr)
         return 0
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2

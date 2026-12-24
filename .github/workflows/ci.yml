@@ -583,6 +583,11 @@ jobs:
           python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
             "$shrunk" "$shrunk" Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/
 
+      # The shrunk build three times: a version, one with a higher number and other names from R8, and the first again as a recovery
+      # build above that. Two more runs of R8; the first version is the one built above.
+      - name: Assemble the versions the upgrade run installs over each other
+        run: scripts/ci-android-emulator.sh upgrade-build upgrade-builds
+
       # Exactly the expected native libraries per ABI, stored uncompressed on 16 KiB boundaries, 16 KiB LOAD-aligned.
       - name: Check the APKs' native libraries
         run: |
@@ -609,6 +614,15 @@ jobs:
             android/app/build/outputs/apk/shrunk/app-shrunk.apk
             android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      # The versions of the upgrade run, with R8's mappings, which the run compares before it installs any.
+      - name: Upload the versions of the upgrade run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-upgrade-builds
+          path: upgrade-builds
           if-no-files-found: error
           retention-days: 3
 
@@ -654,13 +668,16 @@ jobs:
   # build, then
   # rust-adapter's own tests in its debug test APK and with R8 over it, then a cold start of the minified app with a
   # screenshot, then the debug build's account code against a testnet on the runner, then the app's features after
-  # release's R8 (the shrunk build). Installs the APKs android-build made, and builds that testnet. scripts/ci-android-emulator.sh
+  # release's R8 (the shrunk build), then an update and a recovery build of it over the data of the version before. Installs the
+  # APKs android-build made, and builds that testnet. scripts/ci-android-emulator.sh
   # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
   android-emulator:
     needs: [preflight, android-build]
     if: needs.preflight.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
-    # Passing runs took 18 to 29 minutes in December 2026, depending on the runner, and the tests keep growing.
+    # Passing runs took 27 to 43 minutes on 24 December 2026: 23 to 37 for the debug build's tests, which vary most with the runner and
+    # keep growing, up to 6 for the features under R8. When a passing run needs 50, split the debug build's tests over two jobs: the
+    # steps after them are too short to be worth a job, which takes 3 minutes to set up.
     timeout-minutes: 60
     defaults:
       run:
@@ -684,6 +701,12 @@ jobs:
         with:
           name: android-adapter-test-apks
           path: adapter-apks
+
+      - name: Download the versions of the upgrade run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-upgrade-builds
+          path: upgrade-builds
 
       # The host side of the account's testnet run is one of the crate's tests. rust-linux-tests owns and saves this cache.
       - name: Restore the Cargo cache
@@ -752,6 +775,10 @@ jobs:
       # Which tests, the script says. After the debug build's, so that a failure here hides none of theirs.
       - name: The features under R8
         run: scripts/ci-android-emulator.sh features apks/shrunk/app-shrunk.apk
+
+      # Last, as it uninstalls the shrunk build and leaves another version of it.
+      - name: An update and a recovery build
+        run: scripts/ci-android-emulator.sh upgrade upgrade-builds
 
       - name: Stop the emulator
         if: always()

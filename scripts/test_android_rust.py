@@ -31,6 +31,7 @@ from android_rust import (  # noqa: E402
     check_libs,
     check_test_apk,
     check_test_library,
+    check_upgrade,
     internalize_kotlin,
     retarget_kotlin,
     parse_dexdump,
@@ -806,6 +807,47 @@ class CheckTestApkTests(unittest.TestCase):
             failing.chmod(0o755)
             [problem] = check_test_apk(failing, app_apk, test_apk, ["Lapp/pubky/"])
             self.assertIn("dexdump failed: no dex", problem)
+
+
+class CheckUpgradeTests(unittest.TestCase):
+    MAPPING = """\
+# compiler: R8
+# pg_map_id: id-{name}
+app.pubky.Draft -> {draft}:
+# {{"id":"sourceFile","fileName":"Draft.kt"}}
+    java.lang.String text -> {text}
+      # {{"id":"com.android.tools.r8.residualsignature","signature":"Lx; -> y"}}
+    1:3:void save(int):4:4 -> a
+app.pubky.Gone -> R8$$REMOVED$$CLASS$$1:
+app.pubky.KeptTest -> app.pubky.KeptTest:
+    int kept -> kept
+okhttp3.Call -> c:
+    int count -> a
+"""
+
+    def check(self, b: tuple[str, str] = ("n_1", "n_0"), c: tuple[str, str] = ("x", "a"), dex_of_b: str = "id-b", mapping: str = MAPPING) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            for name, (draft, text) in {"a": ("x", "a"), "b": b, "c": c}.items():
+                Path(directory, f"{name}-mapping.txt").write_text(mapping.format(name=name, draft=draft, text=text))
+                with zipfile.ZipFile(Path(directory, f"{name}.apk"), "w") as apk:
+                    apk.writestr("classes.dex", "one without it")
+                    apk.writestr("classes2.dex", f'~~R8{{"pg-map-id":"{dex_of_b if name == "b" else f"id-{name}"}"}}')
+            return check_upgrade(Path(directory))
+
+    def test_other_names_for_the_app_wherever_it_was_renamed_pass(self) -> None:
+        self.assertEqual(self.check(), [])
+
+    def test_a_name_given_again_fails_be_it_a_class_or_a_field(self) -> None:
+        self.assertEqual(self.check(b=("x", "a")), ["b gives 2 of a's 2 new names again, among them app.pubky.Draft, app.pubky.Draft text"])
+        self.assertEqual(self.check(b=("n_1", "a")), ["b gives 1 of a's 2 new names again, among them app.pubky.Draft text"])
+
+    def test_a_recovery_build_with_other_names_fails(self) -> None:
+        self.assertEqual(self.check(c=("x", "b")), ["c does not have a's names: it is not a's code"])
+
+    def test_a_mapping_of_another_apk_or_one_that_renames_nothing_shows_nothing(self) -> None:
+        self.assertEqual(self.check(dex_of_b="id-a"), ["b-mapping.txt is not the mapping of b.apk"])
+        self.assertEqual(self.check(mapping="# pg_map_id: id-{name}\nokhttp3.Call -> {draft}:\n"), ["R8 renamed nothing of the app that both a and b have"])
+
 
 if __name__ == "__main__":
     unittest.main()
