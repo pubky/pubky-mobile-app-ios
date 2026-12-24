@@ -258,17 +258,18 @@ class NexusRepository(
         skip: Int,
         epoch: Long? = null,
     ): TimelinePage {
-        var query = filter.query(viewer)
-        if (filter.pagesByOffset) {
-            query = query.copy(skip = skip)
-        } else if (before != null) {
-            query = query.copy(start = before - 1)
-        }
+        val query = if (filter.pagesByOffset) filter.query(viewer).copy(skip = skip) else timelineQuery(filter, viewer, before)
         val pending = epoch?.let { Pending(it) } ?: Pending()
         val page = streamPage(query, viewer, pending)
         pending.commit()
         return page
     }
+
+    /** Where Nexus has the last post of the page [fetchMoreTimeline] answers with for [before], by time ([NexusPostKeys]). */
+    suspend fun lastPlaceInTimeline(filter: FeedFilter, viewer: String, before: Long): Long? =
+        client.get(NexusPostKeys.serializer(), endpoints.postKeys(timelineQuery(filter, viewer, before))).lastPostScore
+
+    private fun timelineQuery(filter: FeedFilter, viewer: String, before: Long?) = filter.query(viewer).copy(start = before?.let { it - 1 })
 
     /**
      * The posts at [uris], the viewer's own list of what they saved, newest first, from the [skip]th on (iOS `fetchBookmarkedTimeline`):
@@ -387,7 +388,7 @@ class NexusRepository(
     }
 
     /**
-     * The replies from [after] on, the `indexed_at` of the newest one loaded. iOS stops at the first page. `end` is inclusive,
+     * The replies from [after] on, the place of the last one loaded ([lastPlaceInReplies]). iOS stops at the first page. `end` is inclusive,
      * so the page starts with replies the caller has, by which none that shares their time is skipped; the web sends one
      * more (`setStreamPagination`) and skips those. A full page that holds nothing new, a page or more of replies in one
      * millisecond, cannot be paged past: the caller treats it as the end. Not stored; its authors' details are, under
@@ -405,6 +406,13 @@ class NexusRepository(
         pending.commit()
         return page
     }
+
+    /**
+     * Where Nexus has the last reply of the page that starts at [after], of the first page for null ([NexusPostKeys]). The time that reply
+     * reports is later once it was edited, and a page from there on would skip the replies in between.
+     */
+    suspend fun lastPlaceInReplies(author: String, postId: String, viewer: String?, after: Long?): Long? =
+        client.get(NexusPostKeys.serializer(), endpoints.postKeys(repliesQuery(author, postId, viewer).copy(end = after))).lastPostScore
 
     private fun repliesQuery(author: String, postId: String, viewer: String?) = PostStreamQuery(
         source = StreamSource.POST_REPLIES,

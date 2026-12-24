@@ -44,6 +44,10 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
  * - Every replacement of the list starts a new generation. A page asked for against an earlier list is dropped when it
  *   lands: appended to the new one it would leave a gap (its cursor was the old tail) or repeat what is there. It no
  *   longer holds up paging of the new list, and only the page of the current generation clears the paging flag.
+ * - By time, a page starts below the smallest `indexed_at` listed. An edit raises the one a post reports and leaves it in its place, so
+ *   the last post's own can be too high, and the smallest can only be too high as well, never too low: posts repeat, none is skipped.
+ *   When a full page repeats nothing but listed posts, as where all of them were edited, Nexus is asked where that page ends, and the
+ *   next one starts there.
  * - A page keeps only the posts not already listed, so rows stay unique when pages overlap. A short page from Nexus is
  *   the end; so are full pages that add nothing new ([PagingEnd]), which iOS asks for again. A failed page is not.
  * - [loadMore] runs the page in this holder's own scope, never the caller's: a row leaving the composition cannot
@@ -82,6 +86,9 @@ class HomeTimelineViewModel(
     private var loadToken = 0
 
     private var end = pagingEnd()
+
+    /** By time, what Nexus has above this is listed; null until a page of repeats made it say so ([lowerPlace]). */
+    private var listedDownTo: Long? = null
 
     /**
      * Where a screen rebuilt from saved state (after process death) should return to, once the list shows; null when
@@ -174,7 +181,8 @@ class HomeTimelineViewModel(
             return null
         }
         val requested = current.generation
-        val before = current.posts.last().details.indexedAt
+        val smallest = current.posts.minOf { it.details.indexedAt }
+        val before = minOf(smallest, listedDownTo ?: smallest)
         // What Nexus returned, not what was kept: a popularity feed's ranking shifts between requests, and counting only
         // the posts kept would ask for the overlap again.
         val skip = current.consumed
@@ -307,6 +315,7 @@ class HomeTimelineViewModel(
 
     private fun apply(page: TimelinePage) {
         val isEnd = end.isFirstPageTheEnd(page.count)
+        listedDownTo = null
         mutableState.update {
             it.copy(
                 posts = page.posts,
@@ -330,6 +339,14 @@ class HomeTimelineViewModel(
             if (requested != state.value.generation) return
             val known = state.value.posts.mapTo(HashSet()) { it.id }
             val new = older.posts.filter { it.id !in known }
+            if (new.isEmpty() && older.count >= NexusPolicy.POSTS_PER_PAGE && !filter.pagesByOffset) {
+                val lower = lowerPlace(filter, before)
+                if (requested != state.value.generation) return
+                if (lower != null) {
+                    listedDownTo = lower
+                    return loadNextPage(filter, requested, lower, skip)
+                }
+            }
             // Counted before malformed and repeated posts are left out: one bad entry in a full page does not end the
             // list, as it does on iOS.
             val isEnd = end.isEnd(returned = older.count, added = new.size)
@@ -353,6 +370,13 @@ class HomeTimelineViewModel(
             if (requested == state.value.generation) mutableState.update { it.copy(isLoadingMore = false) }
         }
     }
+
+    /**
+     * What to ask for in place of [before], whose page brought nothing new: the page from its last post's place on, that place included, so
+     * that a post a deletion has just moved up to it is not skipped. Null when that is no lower: a page or more of posts in one millisecond.
+     */
+    private suspend fun lowerPlace(filter: FeedFilter, before: Long): Long? =
+        reader.read { repository, _ -> repository.lastPlaceInTimeline(filter, reader.viewer, before) }?.let { it + 1 }?.takeIf { it < before }
 
     companion object {
         private const val KEY_VIEWER = "home.viewer"

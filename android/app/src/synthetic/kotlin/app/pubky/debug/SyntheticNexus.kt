@@ -11,6 +11,7 @@ import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusHttpRequest
 import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusPost
+import app.pubky.nexus.NexusPostKeys
 import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
@@ -43,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
+ * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`, `v1/stream/posts/keys`,
  * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/ids`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
@@ -265,6 +266,7 @@ class SyntheticNexus(
                     else -> stream(it)
                 }
             }
+            "v1/stream/posts/keys" -> keys(query(url))
             "v1/stream/users" -> query(url).let { if (it["source"] == "influencers") activePeople(it) else userStream(it) }
             "v1/tags/hot" -> hotTags(query(url))
             "v1/search/users/by_tags" -> peopleTagged(query(url))
@@ -325,9 +327,20 @@ class SyntheticNexus(
         } else if (script.repliesToFail.failsNext()) {
             throw IOException("synthetic replies failure")
         }
-        val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return NOT_FOUND
-        val later = repliesTo(parent.details.uri).filter { end == null || it.details.indexedAt >= end }
-        return ok(ListSerializer(NexusPost.serializer()), later.take(query["limit"]?.toIntOrNull() ?: PAGE))
+        return replyPage(query)?.let { ok(ListSerializer(NexusPost.serializer()), it) } ?: NOT_FOUND
+    }
+
+    /** The page of replies [query] asks for; null when there is no such post. */
+    private fun replyPage(query: Map<String, String>): List<NexusPost>? {
+        val end = query["end"]?.toLongOrNull()
+        val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return null
+        return repliesTo(parent.details.uri).filter { end == null || it.details.indexedAt >= end }.take(query["limit"]?.toIntOrNull() ?: PAGE)
+    }
+
+    /** Where the last reply of a page is. No post here reports another time than its place, so a feed never asks. */
+    private fun keys(query: Map<String, String>): NexusHttpResponse {
+        if (query["source"] != "post_replies") return NOT_FOUND
+        return ok(NexusPostKeys.serializer(), NexusPostKeys(replyPage(query)?.lastOrNull()?.details?.indexedAt))
     }
 
     /** The replies to the post at [uri], oldest first: those of the feed, then those that were [index]ed. */

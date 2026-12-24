@@ -4,8 +4,8 @@ package app.pubky.home
  * When a paged list is over: after a page shorter than [pageSize], as Nexus returned it, or after [limit] full pages in a
  * row that added nothing new.
  *
- * By offset the next page is a different one, so a list goes past a few pages of repeats. By timestamp the cursor is the
- * last row's, which has not moved: the same request would bring the same page, so the first one is the end.
+ * By offset the next page is a different one, so a list goes past a few pages of repeats. By timestamp such a page is the end when Nexus
+ * has nowhere lower to go on from ([HomeTimelineViewModel]): the same request would bring the same page.
  */
 internal class PagingEnd(private val pageSize: Int, byOffset: Boolean) {
     private val limit = if (byOffset) MAX_PAGES_WITHOUT_NEWS else 1

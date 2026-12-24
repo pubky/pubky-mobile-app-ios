@@ -40,6 +40,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import java.io.File
+import java.io.IOException
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -233,6 +234,62 @@ class HomeTimelineViewModelTest {
         assertEquals(holder.ids.size, holder.ids.toSet().size)
         assertFalse("a full page is not the end, repeats or not", holder.state.value.reachedEnd)
         assertEquals("the cursor is the last post's time, less one", "2999990", nexus.olderPageRequests.single().queryValue("start"))
+    }
+
+    /** Loads [nexus]'s list and pages it to its end, or gives up. */
+    private fun TestScope.pagedToTheEnd(nexus: FakeNexus): HomeTimelineViewModel {
+        val holder = holder(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        repeat(10) {
+            holder.loadMore()
+            advanceUntilIdle()
+        }
+        assertTrue(holder.state.value.reachedEnd)
+        return holder
+    }
+
+    /** P9, the last post of the first page, was edited: by its new time it would stand above the whole page. */
+    @Test
+    fun anEditedLastPostNeitherRepeatsAPageNorEndsTheList() = test {
+        val posts = (0 until 34).map { PlacedPost("P$it", 10_000L - it, reports = if (it == 9) 20_000 else 10_000L - it) }
+        val nexus = listOfPlaced(posts)
+        val holder = pagedToTheEnd(nexus)
+
+        assertEquals("each post once, in Nexus's order", posts.map { "$AUTHOR:${it.id}" }, holder.ids)
+        assertEquals("the smallest time loaded, less one", listOf("9991", "9981", "9971"), nexus.olderPageRequests.map { it.queryValue("start") })
+        assertTrue("nothing more to ask Nexus", nexus.keysRequests.isEmpty())
+    }
+
+    /** As a list of collections, which every addition edits: no time loaded says where the first two pages end. */
+    @Test
+    fun aListWhosePostsWereAllEditedGoesOnFromWhereNexusHasThem() = test {
+        val posts = (0 until 34).map { PlacedPost("P$it", 10_000L - it, reports = if (it < 25) 20_000L + it else 10_000L - it) }
+        val nexus = listOfPlaced(posts)
+        val holder = pagedToTheEnd(nexus)
+
+        assertEquals("each post once, in Nexus's order", posts.map { "$AUTHOR:${it.id}" }, holder.ids)
+        assertTrue("Nexus is asked where a page ends", nexus.keysRequests.isNotEmpty())
+    }
+
+    @Test
+    fun whenNexusCannotSayWhereAPageEndsThePageFailedAndCanBeAskedAgain() = test {
+        val nexus = listOfPlaced((0 until 15).map { PlacedPost("P$it", 10_000L - it, reports = 20_000L + it) })
+        val answer = nexus.lastScore
+        nexus.lastScore = { throw IOException("no route to host") }
+        val holder = holder(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.pagingError is NexusException.Network)
+        assertFalse(holder.state.value.reachedEnd || holder.state.value.isLoadingMore)
+
+        nexus.lastScore = answer
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(15, holder.ids.size)
+        assertTrue(holder.state.value.reachedEnd)
     }
 
     @Test

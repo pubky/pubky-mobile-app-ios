@@ -751,12 +751,14 @@ and release builds show the app's name on Home, as before, until they get sign-i
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
   fails keeps the posts and shows why above them. Pull to refresh, and the list's Refresh action for TalkBack.
-- Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`) or, for the popularity
-  sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
+- Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`, below the
+  smallest `indexed_at` listed, as an edit raises the one a post reports but leaves the post in its place) or, for the
+  popularity sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
   page's length is what Nexus returned, malformed and repeated entries included (iOS counts what it kept, so one bad entry
   in a full page ends its list); a failed page shows "Couldn't load more." with Try again and is not the end.
-- A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, the cursor has not
-  moved and the same request would bring the same page, so the list ends there. Paged by offset (popularity, people,
+- A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, every post of it
+  may have been edited, so Nexus is asked where the page ends (`last_post_score` of `v1/stream/posts/keys`) and the next one starts
+  there; when that is no lower, the same request would bring the same page, and the list ends. Paged by offset (popularity, people,
   tags), the next page is another one: the list asks for it by itself, without the reader scrolling away and back, and
   ends after three such pages in a row. iOS ends in neither case: when the last row comes back into view it
   asks for the same page again by time, and for the next one by offset.
@@ -961,8 +963,9 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
   and the cached post and replies show before the first request. A post Home has loaded shows at once. A failure shows only where
   there is nothing to show instead; a refresh that fails leaves what is there without a word. Pull to refresh, or the
   list's Refresh action, is the retry, as on iOS: the errors have no button.
-- Paging: replies come 50 at a time, the next page when the last reply is on screen, from the time the last reply was
-  indexed (`end`, which is inclusive), so replies indexed in the same millisecond are not skipped at a page boundary. The
+- Paging: replies come 50 at a time, the next page when the last reply is on screen, from the last reply's place in
+  the thread, which Nexus is asked for first (`last_post_score`: an edit raises the time a reply reports, and a page from then on would
+  skip replies), on (`end`, which is inclusive), so replies indexed in the same millisecond are not skipped at a page boundary. The
   web starts one millisecond later and skips them. As on Home, a page asked for before a refresh is dropped, repeats are
   left out, and a failed page shows "Couldn't load more." with Try again. The end is an answer with fewer than 50 entries,
   counting malformed and repeated ones (the count is cached with the first page), or a full one that brings nothing new:
