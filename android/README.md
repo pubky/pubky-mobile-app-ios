@@ -2618,7 +2618,7 @@ they are stale. A failure of a section is read out by TalkBack. A write whose lo
 
 Where nothing can be written there is no Follow and no Delete, and Collections stays "Coming soon".
 
-Tests: `CollectionRulesTest`, `CollectionCurationTest`, `CollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
+Tests: `CollectionRulesTest`, `CollectionCurationTest`, `CollectionPageTest`, `OwnCollectionPageTest`, `CollectionsDestinationTest`, `BookmarksTest` and `BookmarksListTest` (JVM), and
 `SocialObjectsContractTest`, `CollectionsJourneyTest` and `OwnCollectionJourneyTest` (CI's emulator).
 
 ### What Nexus does not know yet
