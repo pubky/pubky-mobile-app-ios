@@ -46,6 +46,7 @@ import app.pubky.media.MediaViewer
 import app.pubky.media.MediaViewerHolder
 import app.pubky.media.ViewedMedia
 import app.pubky.navigation.PubkyApp
+import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusFileUrls
@@ -336,7 +337,9 @@ class MediaViewerJourneyTest {
         val post = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY).map { SyntheticNexus.compositeId(it, 28) }.single { it in nexus.compositeIds }
         val film = nexus.filesOf(post).first { it.extension == "mp4" }
         nexus.media.corrupt += mainPath(film)
-        val media = checkNotNull(ViewedMedia.of(post, nexus.filesOf(post).map { checkNotNull(it.details) }, checkNotNull(film.details)))
+        // The film, and a v1 picture, which Nexus has no details of: they are built from its address, as in the app.
+        val files = nexus.filesOf(post).map { checkNotNull(it.details ?: NexusFileDetails.v1Media(it.uri, CrateV1MediaNames)) }
+        val media = checkNotNull(ViewedMedia.of(post, files, checkNotNull(film.details)))
         compose.setContent {
             NarrowPhoneWithLargeText {
                 CompositionLocalProvider(LocalPictures provides container.pictures(context)) { PubkyTheme { MediaViewer(media, close = {}, turnedTo = {}) } }
@@ -347,7 +350,8 @@ class MediaViewerJourneyTest {
         inViewer(TestTags.MEDIA_VIEWER_CLOSE).assertIsDisplayed().assertTouchable()
         inViewer(TestTags.MEDIA_VIEWER_COUNTER).assertIsDisplayed()
         inViewer(TestTags.mediaPlay(film.uri)).assertIsDisplayed().assertTouchable().performClick()
-        waitFor { exists(TestTags.mediaFailed(film.uri)) }
+        // The player starts and gives up: as long as `PlaybackJourneyTest` waits for that.
+        compose.waitUntil(timeoutMillis = 20_000L) { exists(TestTags.mediaFailed(film.uri)) }
         inViewer(TestTags.mediaFailed(film.uri)).performScrollTo().assertIsDisplayed()
         assertEquals(1, compose.assertTextsAreWhole(TestTags.mediaFailed(film.uri)))
         inViewer(TestTags.mediaPlay(film.uri)).performScrollTo().assertIsDisplayed().assertTouchable()
