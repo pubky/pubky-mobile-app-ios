@@ -633,7 +633,10 @@ internal fun Tags(tags: List<NexusTag>) {
     }
 }
 
-/** One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. */
+/**
+ * One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. It needs a greatest width: in a row that scrolls
+ * sideways, which has none, the label would get no room.
+ */
 @Composable
 internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boolean = false, spoken: String = tagPhrase(tag)) {
     val colour = remember(tag.label) { tagColour(tag.label) }

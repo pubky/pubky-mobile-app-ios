@@ -1,6 +1,7 @@
 package app.pubky.collections
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -25,6 +26,11 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -39,6 +45,7 @@ import app.pubky.compose.ComposerDraftStore
 import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
+import app.pubky.home.TagStyle
 import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.openPost
 import app.pubky.post.ROW_POST
@@ -75,6 +82,10 @@ class CollectionTagJourneyTest {
     private val container =
         AppContainer(syntheticHomeFeed(root, nexus, login = writes.login, composers = writes.composers(ComposerDraftStore(File(root, "drafts")), scope)))
     private lateinit var navigation: NavHostController
+
+    /** At the size and font scale of [show]. */
+    private lateinit var measurer: TextMeasurer
+    private lateinit var density: Density
 
     /** Ada's, tagged "gathered" by the viewer and somebody else. */
     private val collection = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.COLLECTIONS_FROM + 1)
@@ -154,6 +165,33 @@ class CollectionTagJourneyTest {
         // The row is an item that says its tags. Without that the card itself would be said to scroll.
         assertEquals(listOf(phrase(GATHERED, 2), phrase("one-more-label", 1)), row.fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
         assertFalse(SemanticsProperties.HorizontalScrollAxisRange in card(collection).fetchSemanticsNode().config)
+    }
+
+    /** What is drawn, where the other tests read what is said: a chip is as wide as its label and count, and at most as the row. */
+    @Test
+    fun onItsPageEachChipHasRoomForItsLabel() {
+        show(NARROW_AND_LARGE)
+        openPage(collection)
+        val long = "w".repeat(20)
+        add(collection, long)
+        val row = node(TestTags.TAG_ROW).getUnclippedBoundsInRoot().width
+        assertTrue("$row", row > 200.dp && row <= 320.dp)
+        val short = compose.runOnIdle { chipWidth(GATHERED, 2) }
+        assertTrue("$short is less than the row", short < row)
+        assertEquals(short.value, widthOf(GATHERED), 2f)
+        assertTrue("longer than the row", compose.runOnIdle { chipWidth(long, 1) } > row)
+        assertEquals("cut to the row", row.value, widthOf(long), 2f)
+    }
+
+    /** Drawn, in dp. */
+    private fun widthOf(label: String): Float =
+        within(collection, TestTags.tagChip(label)).performScrollTo().getUnclippedBoundsInRoot().width.value
+
+    /** How wide the chip has to be to show all of [label]: 12 dp on either side and 6 dp between it and the [count]. */
+    private fun chipWidth(label: String, count: Int): Dp {
+        val texts = measurer.measure(label, TagStyle, maxLines = 1).size.width +
+            measurer.measure(count.toString(), TagStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1).size.width
+        return with(density) { texts.toDp() } + 30.dp
     }
 
     @Test
@@ -282,7 +320,11 @@ class CollectionTagJourneyTest {
     private fun show(size: DeviceConfigurationOverride = DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 720.dp))) {
         compose.setContent {
             navigation = rememberNavController()
-            DeviceConfigurationOverride(size) { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, navigation) } } }
+            DeviceConfigurationOverride(size) {
+                measurer = rememberTextMeasurer()
+                density = LocalDensity.current
+                WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, navigation) } }
+            }
         }
         waitFor { exists(TestTags.HOME_LIST) }
     }

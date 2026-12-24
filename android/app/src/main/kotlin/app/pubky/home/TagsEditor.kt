@@ -8,6 +8,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -120,14 +122,15 @@ internal fun PostTags(post: TimelinePost, tagging: PostTagging?, openProfile: ((
 
 /**
  * A chip for each tag of [target], of which Nexus gave [nexus]: a tap adds the viewer's tag or removes it, and the "+" at the end opens a field
- * for another. No more than [limit] of them, and then how many are left out. They wrap, or with [isSingleRow] stay on one row that scrolls sideways.
+ * for another. No more than [limit] of them, and then how many are left out. They wrap, or with [isSingleRow] stay on one row that scrolls sideways,
+ * each no wider than the row.
  */
 @Composable
 internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>, isPartOfCard: Boolean, limit: Int = Int.MAX_VALUE, isSingleRow: Boolean = false) {
     val tags = tagging.own.shown(target, nexus)
     var isAdding by rememberSaveable(target) { mutableStateOf(false) }
-    val chips = @Composable {
-        for (tag in tags.take(limit)) TagChip(tagging, target, tag, nexus, TestTags.tagChip(tag.label), isPartOfCard)
+    val chips = @Composable { chip: Modifier ->
+        for (tag in tags.take(limit)) TagChip(tagging, target, tag, nexus, TestTags.tagChip(tag.label), chip, isPartOfCard)
         if (tags.size > limit) {
             Text(
                 stringResource(R.string.profile_more_taggers, tags.size - limit),
@@ -144,25 +147,29 @@ internal fun TagChips(tagging: Tagging, target: TagTarget, nexus: List<NexusTag>
     // Each chip brings the space above and below it.
     val spacing = Arrangement.spacedBy(Spacing.s2)
     if (isSingleRow) {
-        Row(
-            horizontalArrangement = spacing,
-            verticalAlignment = Alignment.CenterVertically,
-            // An item of its own, which says its tags, or the card would be said to scroll.
-            modifier = Modifier.testTag(TestTags.TAG_ROW).semantics(mergeDescendants = true) {}.horizontalScroll(rememberScrollState()),
-        ) { chips() }
+        BoxWithConstraints {
+            // What scrolls is measured without a width, of which [TagLabel] would give its label none.
+            val chip = Modifier.widthIn(max = maxWidth)
+            Row(
+                horizontalArrangement = spacing,
+                verticalAlignment = Alignment.CenterVertically,
+                // An item of its own, which says its tags, or the card would be said to scroll.
+                modifier = Modifier.testTag(TestTags.TAG_ROW).semantics(mergeDescendants = true) {}.horizontalScroll(rememberScrollState()),
+            ) { chips(chip) }
+        }
     } else {
-        FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) { chips() }
+        FlowRow(horizontalArrangement = spacing, itemVerticalAlignment = Alignment.CenterVertically) { chips(Modifier) }
     }
 }
 
 /** A tag that is a button (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch, bordered when it is the viewer's too, and faded while its write is out. */
 @Composable
-internal fun TagChip(tagging: Tagging, target: TagTarget, tag: NexusTag, nexus: List<NexusTag>, testTag: String, isPartOfCard: Boolean = false) {
+internal fun TagChip(tagging: Tagging, target: TagTarget, tag: NexusTag, nexus: List<NexusTag>, testTag: String, modifier: Modifier = Modifier, isPartOfCard: Boolean = false) {
     val isOwn = tagging.own.isOwn(tag)
     val hint = stringResource(if (isOwn) R.string.tag_a11y_remove else R.string.tag_a11y_add)
     val spoken = tagPhrase(tag)
     val interactions = remember { MutableInteractionSource() }
-    Box(if (isPartOfCard) Modifier.testTag(testTag).spokenText(spoken) else Modifier) {
+    Box(if (isPartOfCard) modifier.testTag(testTag).spokenText(spoken) else modifier) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
