@@ -18,7 +18,7 @@
         <package android:name="to.bitkit" />
     </queries>
 
-    <!-- Nothing is backed up or transferred to another device until the account data rules exist (plan M3):
+    <!-- Nothing is backed up or transferred to another device: what the app keeps belongs to a login on this one.
          data_extraction_rules covers Android 12 and later, backup_rules earlier versions.
          The icon is the platform's default until the design provides the launcher icon. -->
     <application

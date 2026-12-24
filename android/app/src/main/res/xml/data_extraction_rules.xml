@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12 and later: nothing goes to cloud backup or device-to-device transfer until the account data rules
-     exist (plan M3). Earlier versions are covered by android:allowBackup="false". -->
+<!-- Android 12 and later: nothing goes to cloud backup or device-to-device transfer, as what the app keeps belongs to a
+     login on this device. Earlier versions are covered by android:allowBackup="false". -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

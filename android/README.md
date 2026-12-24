@@ -1,7 +1,7 @@
 # Pubky for Android
 
-The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the same Rust crate as the iPhone app
-(`../rust/pubky-app-specs-ffi/`) and do what the iPhone app does, journey by journey, as listed in
+The Android app: Kotlin and Jetpack Compose, built with Gradle. It calls the same Rust crate as the iPhone app
+(`../rust/pubky-app-specs-ffi/`) and is to do what the iPhone app does, journey by journey, as listed in
 [`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`AGENTS.md`](AGENTS.md), and
 the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 
@@ -93,7 +93,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
-- The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
+- The real account in the debug build, on request, with the real Nexus behind Home and the other screens (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
   [The account against a testnet](#the-account-against-a-testnet)).
@@ -991,7 +991,7 @@ Where it departs from iOS:
 - Common named character references (`&amp;`, `&mdash;`…) are read, not all of HTML's; numeric ones are.
 - Line breaks and spaces inside inline code are kept as typed. What iOS does with them was not checked.
 - A web link asks ["Leave Pubky?"](#leave-pubky) first, as on iOS.
-- Text cannot be selected, and the viewer's own mention takes Nexus's name (iOS prefers the profile saved on the device).
+- Text cannot be selected.
 
 ### Leave Pubky?
 
@@ -1001,7 +1001,7 @@ say where it goes. `ExternalLinkGate` (`app.pubky.navigation`) wraps the shell, 
 opens web links: those of post text, articles, bios and a profile's Links section, and a post's files.
 
 - It follows the viewer's `privacy.showConfirm`, on unless they turned it off ([Viewer preferences](#viewer-preferences)), and reads it
-  at each tap. Nothing on Android changes it yet.
+  at each tap. [Settings](#settings) changes it.
 - iOS opens pages of pubky.app without asking in one place, a profile's Links section, and so does this. The web app skips the question for
   them everywhere. `mailto:` and `tel:`, which only that section opens, do not ask.
 - The question survives a rotation and closes with the shell, at a login's end say. Its address is never in Android's saved state, since a
@@ -1167,8 +1167,8 @@ network it only reads.
   know yet is not added.
 - A tag opens Search from post text, from Hot, from a person's card and from the button beside a tag on a profile (`LocalOpenTag`). It opens on top of the
   screen it was tapped on, on that destination's back stack (`TagRoute`), so Back returns there; the bottom bar's own Search stays as it was.
-- What is found opens on the same back stack, by [Home's rules](#post-detail). A collection opens as one in Home does: its post, titled "Post", with
-  its card and its replies; the collection's own screen comes later.
+- What is found opens on the same back stack, by [Home's rules](#post-detail). A collection opens as one in Home does, on
+  [its own page](#collections).
 - Coming back, another destination and rotation keep the text, the chips and the place, and ask for nothing. After process death they come
   back too, over results that are asked for again; as on Home, later pages are not cached, so a place past the first page of posts comes back as the top.
 - Accessibility: each chip's "x" says "Remove #…"; what was found, nothing found and a failure are under headings or announced. Everything that can be touched is
@@ -1572,8 +1572,9 @@ The bootstrap comes in a later slice. Nexus is never asked what the viewer saved
   asks it. iOS records its uploads there too; Android's are all v1 files, which that never deletes.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
-- What that lets a reader see offline: the first page of each Home filter and profile list read before, each post opened (with its
-  parent and the first page of its replies), each profile opened, and the pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
+- What that lets a reader see offline: the first page of each list of posts read before, whatever its filter, and of each list of people on a profile, each post opened (with its
+  parent and the first page of its replies), the posts of each collection opened, each profile opened, the tags and people of each Hot filter read, Search's hot tags,
+  the newest notifications, and the pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
   A post Home lists opens from Home's page without its replies. Not kept: later pages and a profile's tags. A mention or a tagger looked
   up more than ten minutes ago shows its short key offline.
 - Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
@@ -2905,7 +2906,7 @@ permission. It is not there in an edit, and off while a post is published and on
   the photo library is copied and turns out to be one), and Post waits until
   every one is checked. What is refused leaves, and the line over the toolbar says why, one line to a reason with its count, as on iOS, and is announced. What
   was picked beyond ten is counted as such. The next pick or removal clears the line.
-- **The row** has a tile for each, with its picture or its icon and name, and a button to remove it, 48 dp like every other. None can be
+- **The row** has a tile for each, with its picture or its icon and name, and a button to remove it, 48 dp to touch. None can be
   removed while a post is published. A listener hears "Image 1 of 3", the file's name, "Loading …" and "Remove attachment".
   A video of the photo library is "Video 1 of 3": its random name is not said.
 - **Trying again.** A failure keeps the text and the row. When the post may be stored, the next Post sends the same one and uploads nothing; a
@@ -3126,7 +3127,7 @@ destination is still "Coming soon". A bar of tabs, then the open tab's card, in 
 | Tab | Holds |
 |-----|-------|
 | Account | Sign out (a signed-in account only, at once, as on the own profile), Edit profile ([the form](#edit-profile)), "Backup your account", which opens Pubky Ring, and "Delete your account" ([below](#deleting-the-account)) |
-| Platform notifications | Nine switches. They are only stored: Android has no list of notifications yet |
+| Platform notifications | Nine switches. They are only stored, for the other clients: as on iOS, the app's own [list](#notifications) leaves nothing out for them |
 | Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
 | Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
 | FAQ | iOS's questions, each showing its answer when tapped, "Send feedback" ([the form](#feedback)), the User Guide and Support (Telegram), and the app's version |
