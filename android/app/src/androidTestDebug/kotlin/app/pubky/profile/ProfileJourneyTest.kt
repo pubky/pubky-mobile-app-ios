@@ -39,6 +39,7 @@ import app.pubky.R
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.RowKey
+import app.pubky.home.assertShownWhole
 import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.openProfile
 import app.pubky.posttext.PostLink
@@ -265,7 +266,7 @@ class ProfileJourneyTest {
             for (line in 0 until label.lineCount - 1) {
                 assertTrue("between words at $scale", label.layoutInput.text[label.getLineEnd(line) - 1].isWhitespace())
             }
-            assertFalse("cut at $scale", label.hasVisualOverflow)
+            assertShownWhole(label)
             for (other in listOf(TestTags.PROFILE_AVATAR, TestTags.PROFILE_NAME, TestTags.PROFILE_PUBKY, TestTags.PROFILE_COPY)) {
                 val bounds = compose.onNodeWithTag(other).fetchSemanticsNode().boundsInRoot
                 assertFalse("$other at $scale", bounds.overlaps(followers.boundsInRoot))
